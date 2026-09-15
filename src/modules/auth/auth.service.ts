@@ -1,0 +1,124 @@
+import {
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcrypt';
+import { PrismaService } from '../../prisma/prisma.service';
+
+const MAX_INTENTOS_FALLIDOS = 5;
+const MINUTOS_BLOQUEO = 15;
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async login(email: string, password: string) {
+    const usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { email },
+      include: { rol: true },
+    });
+
+    // Mensaje genérico a propósito: no revelamos si el email existe o no.
+    if (!usuario || !usuario.estado) {
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    if (usuario.bloqueadoHasta && usuario.bloqueadoHasta > new Date()) {
+      throw new UnauthorizedException(
+        `Cuenta bloqueada temporalmente. Intenta de nuevo después de ${usuario.bloqueadoHasta.toLocaleTimeString()}`,
+      );
+    }
+
+    const passwordValida = await bcrypt.compare(password, usuario.passwordHash);
+
+    if (!passwordValida) {
+      await this.registrarIntentoFallido(usuario.id, usuario.intentosFallidos);
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    // login correcto: reseteamos contador de intentos fallidos
+    await this.prisma.usuarioSistema.update({
+      where: { id: usuario.id },
+      data: { intentosFallidos: 0, bloqueadoHasta: null },
+    });
+
+    return this.emitirTokens(usuario.id, usuario.email, usuario.rol.nombre);
+  }
+
+  private async registrarIntentoFallido(usuarioId: number, intentosActuales: number) {
+    const intentos = intentosActuales + 1;
+    const data: { intentosFallidos: number; bloqueadoHasta?: Date } = {
+      intentosFallidos: intentos,
+    };
+
+    if (intentos >= MAX_INTENTOS_FALLIDOS) {
+      data.bloqueadoHasta = new Date(Date.now() + MINUTOS_BLOQUEO * 60_000);
+    }
+
+    await this.prisma.usuarioSistema.update({ where: { id: usuarioId }, data });
+  }
+
+  async refresh(refreshToken: string) {
+    let payload: { sub: number };
+    try {
+      payload = this.jwt.verify(refreshToken, {
+        secret: this.config.get<string>('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Refresh token inválido o expirado');
+    }
+
+    const usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { id: payload.sub },
+      include: { rol: true },
+    });
+
+    if (!usuario || !usuario.estado || !usuario.refreshTokenHash) {
+      throw new UnauthorizedException('Sesión inválida');
+    }
+
+    // el refresh token se guarda hasheado en BD, igual que una contraseña,
+    // así si la BD se filtra no se pueden generar sesiones nuevas con esos valores.
+    const coincide = await bcrypt.compare(refreshToken, usuario.refreshTokenHash);
+    if (!coincide) {
+      throw new UnauthorizedException('Sesión inválida');
+    }
+
+    return this.emitirTokens(usuario.id, usuario.email, usuario.rol.nombre);
+  }
+
+  async logout(usuarioId: number) {
+    await this.prisma.usuarioSistema.update({
+      where: { id: usuarioId },
+      data: { refreshTokenHash: null },
+    });
+  }
+
+  private async emitirTokens(id: number, email: string, rol: string) {
+    const payload = { sub: id, email, rol };
+
+    const accessToken = this.jwt.sign(payload, {
+      secret: this.config.get<string>('JWT_ACCESS_SECRET'),
+      expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN'),
+    });
+
+    const refreshToken = this.jwt.sign(payload, {
+      secret: this.config.get<string>('JWT_REFRESH_SECRET'),
+      expiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES_IN'),
+    });
+
+    const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+    await this.prisma.usuarioSistema.update({
+      where: { id },
+      data: { refreshTokenHash },
+    });
+
+    return { accessToken, refreshToken };
+  }
+}

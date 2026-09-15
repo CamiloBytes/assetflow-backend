@@ -1,0 +1,59 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { validate } from './config/env.validation';
+import { PrismaModule } from './prisma/prisma.module';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RolesGuard } from './common/guards/roles.guard';
+
+import { AuthModule } from './modules/auth/auth.module';
+import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { RolesModule } from './modules/roles/roles.module';
+import { AreasModule } from './modules/areas/areas.module';
+import { EmpleadosModule } from './modules/empleados/empleados.module';
+import { ProveedoresModule } from './modules/proveedores/proveedores.module';
+import { LotesComprasModule } from './modules/lotes-compras/lotes-compras.module';
+import { CategoriasActivoModule } from './modules/categorias-activo/categorias-activo.module';
+import { EstadosModule } from './modules/estados/estados.module';
+import { ActivosModule } from './modules/activos/activos.module';
+import { AsignacionesModule } from './modules/asignaciones/asignaciones.module';
+import { ActasModule } from './modules/actas/actas.module';
+import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
+import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
+import { MailModule } from './shared/mail/mail.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, validate }),
+
+    // Rate limiting global: 100 requests/min por IP como default razonable.
+    // Endpoints sensibles (login) usan @Throttle propio y más restrictivo.
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+
+    PrismaModule,
+    MailModule,
+
+    AuthModule,
+    UsuariosModule,
+    RolesModule,
+    AreasModule,
+    EmpleadosModule,
+    ProveedoresModule,
+    LotesComprasModule,
+    CategoriasActivoModule,
+    EstadosModule,
+    ActivosModule,
+    AsignacionesModule,
+    ActasModule,
+    SolicitudesModule,
+    HistorialActivosModule,
+  ],
+  providers: [
+    // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
+})
+export class AppModule {}

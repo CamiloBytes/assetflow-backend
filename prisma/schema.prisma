@@ -1,0 +1,267 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================================
+// ENUMS
+// ==========================================================
+
+enum EstadoLaboral {
+  ACTIVO
+  INACTIVO
+}
+
+enum EstadoActivo {
+  DISPONIBLE
+  ASIGNADO
+  EN_GARANTIA
+  DADO_DE_BAJA
+}
+
+enum TipoSolicitud {
+  BAJA
+  DESCUENTO
+}
+
+enum EstadoSolicitud {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+}
+
+enum TipoMovimiento {
+  ASIGNACION
+  DEVOLUCION
+}
+
+enum RolNombre {
+  ADMIN_SISTEMA
+  ADMIN_ACTIVOS_TI
+  TECNICO
+}
+
+// ==========================================================
+// SEGURIDAD / USUARIOS
+// ==========================================================
+
+model Rol {
+  id          Int      @id @default(autoincrement())
+  nombre      RolNombre @unique
+  descripcion String?
+  usuarios    UsuarioSistema[]
+  createdAt   DateTime @default(now()) @map("create_up")
+  updatedAt   DateTime @updatedAt @map("update_up")
+
+  @@map("roles")
+}
+
+model UsuarioSistema {
+  id                    Int      @id @default(autoincrement())
+  email                 String   @unique
+  passwordHash          String   @map("password_hash")
+  idRol                 Int      @map("id_rol")
+  rol                   Rol      @relation(fields: [idRol], references: [id])
+  estado                Boolean  @default(true)
+  refreshTokenHash      String?  @map("refresh_token_hash")
+  intentosFallidos      Int      @default(0) @map("intentos_fallidos")
+  bloqueadoHasta        DateTime? @map("bloqueado_hasta")
+  createdAt             DateTime @default(now()) @map("create_up")
+  updatedAt             DateTime @updatedAt @map("update_up")
+
+  solicitudesCreadas    Solicitud[] @relation("solicitante")
+  solicitudesResueltas  Solicitud[] @relation("aprobador")
+  actasGeneradas        Acta[]
+  historial             HistorialActivo[]
+
+  @@map("usuarios_sistema")
+}
+
+// ==========================================================
+// EMPLEADOS / AREAS
+// ==========================================================
+
+model Area {
+  id        Int    @id @default(autoincrement())
+  nombre    String @map("nombre_area")
+  empleados Empleado[]
+
+  @@map("areas")
+}
+
+model Empleado {
+  id                    Int       @id @default(autoincrement())
+  identificacion        String    @unique
+  nombre                String
+  idArea                Int?      @map("id_area")
+  area                  Area?     @relation(fields: [idArea], references: [id])
+  cargo                 String?
+  estadoLaboral         EstadoLaboral @default(ACTIVO) @map("estado_laboral")
+  fechaDesactivacion    DateTime? @map("fecha_desactivacion")
+  ultimaSincronizacion  DateTime? @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
+  asignaciones          Asignacion[]
+
+  @@map("empleados")
+}
+
+// ==========================================================
+// PROVEEDORES / LOTES / CATEGORIAS / ESTADOS
+// ==========================================================
+
+model Proveedor {
+  id        Int    @id @default(autoincrement())
+  nombre    String
+  nit       String @unique
+  contacto  String?
+  telefono  String?
+  estado    Boolean @default(true)
+  createdAt DateTime @default(now()) @map("create_up")
+  updatedAt DateTime @updatedAt @map("update_up")
+
+  lotes     LoteCompra[]
+
+  @@map("proveedores")
+}
+
+model LoteCompra {
+  id                  Int       @id @default(autoincrement())
+  idProveedor         Int       @map("id_provedor")
+  proveedor           Proveedor @relation(fields: [idProveedor], references: [id])
+  ordenCompra         String?   @map("orden_de_compra")
+  numeroFactura       String?   @map("numero_factura")
+  fechaIngreso         DateTime  @map("fecha_ingreso")
+  fechaInicioGarantia DateTime? @map("fecha_inicio_garantia")
+  fechaFinGarantia    DateTime? @map("fecha_final_garantia")
+  valorTotal          Decimal?  @map("valor_total") @db.Decimal(14, 2)
+
+  activos             Activo[]
+
+  @@map("lotes_compras")
+}
+
+model CategoriaActivo {
+  id                Int    @id @default(autoincrement())
+  nombreCategoria   String @unique @map("nombre_categoria")
+  descripcion       String?
+
+  activos           Activo[]
+
+  @@map("categorias_activo")
+}
+
+model Estado {
+  id            Int    @id @default(autoincrement())
+  nombreEstado  EstadoActivo @unique @map("nombre_estado")
+
+  activos       Activo[]
+
+  @@map("estados")
+}
+
+// ==========================================================
+// ACTIVOS (Etapa 1: diademas; especificacionesTecnicas listo para Etapa 2)
+// ==========================================================
+
+model Activo {
+  id                    Int       @id @default(autoincrement())
+  numeroActivo          String    @unique @map("numero_activo")
+  idCategoriaActivo     Int       @map("id_categoria_activo")
+  categoria             CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
+  idLoteCompra          Int?      @map("id_lote_compra")
+  loteCompra            LoteCompra? @relation(fields: [idLoteCompra], references: [id])
+  marca                 String
+  modelo                String?
+  serial                String?   @unique
+  fechaIngreso          DateTime  @map("fecha_ingreso")
+  valorActivo           Decimal?  @map("valor_activo") @db.Decimal(14, 2)
+  valorDescuento        Decimal?  @map("valor_descuento") @db.Decimal(14, 2)
+  idEstado              Int       @map("id_estado")
+  estado                Estado    @relation(fields: [idEstado], references: [id])
+  especificacionesTecnicas Json?  @map("especificaciones_tecnicas") // libre, usado desde Etapa 2
+  createdAt             DateTime  @default(now()) @map("create_up")
+  updatedAt             DateTime  @updatedAt @map("update_up")
+
+  asignaciones          Asignacion[]
+  solicitudes           Solicitud[]
+  historial             HistorialActivo[]
+
+  @@map("activos")
+}
+
+// ==========================================================
+// ASIGNACIONES / ACTAS
+// ==========================================================
+
+model Asignacion {
+  id                    Int       @id @default(autoincrement())
+  idActivo              Int       @map("id_activo")
+  activo                Activo    @relation(fields: [idActivo], references: [id])
+  idEmpleado            Int       @map("id_empleado")
+  empleado              Empleado  @relation(fields: [idEmpleado], references: [id])
+  fechaAsignacion       DateTime  @map("fecha_asignacion")
+  fechaDevolucion       DateTime? @map("fecha_devolucion")
+  observacionesEntrega  String?   @map("observaciones_entrega")
+  observacionesDevolucion String? @map("observaciones_devolucion")
+  origenHistorico       Boolean   @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
+
+  actas                 Acta[]
+
+  @@map("asignaciones")
+}
+
+model Acta {
+  id                  Int       @id @default(autoincrement())
+  idAsignacion        Int       @map("id_asignacion")
+  asignacion          Asignacion @relation(fields: [idAsignacion], references: [id])
+  tipoMovimiento      TipoMovimiento @map("tipo_movimiento")
+  fechaGeneracion     DateTime  @default(now()) @map("fecha_generacion")
+  generadoPorUsuario  Int       @map("generado_por_usuario")
+  usuario             UsuarioSistema @relation(fields: [generadoPorUsuario], references: [id])
+  contenidoActa       String?   @map("contenido_acta") // ruta/URL del PDF generado
+  observaciones       String?
+
+  @@map("actas")
+}
+
+// ==========================================================
+// SOLICITUDES (baja / descuento)
+// ==========================================================
+
+model Solicitud {
+  id                Int             @id @default(autoincrement())
+  idActivo          Int             @map("id_activo")
+  activo            Activo          @relation(fields: [idActivo], references: [id])
+  idUsuarioSolicita Int             @map("id_usuario_solicita")
+  usuarioSolicita   UsuarioSistema  @relation("solicitante", fields: [idUsuarioSolicita], references: [id])
+  idUsuarioAprueba  Int?            @map("id_usuario_aprueba")
+  usuarioAprueba    UsuarioSistema? @relation("aprobador", fields: [idUsuarioAprueba], references: [id])
+  tipoSolicitud     TipoSolicitud   @map("tipo_solicitud")
+  motivo            String
+  estadoSolicitud   EstadoSolicitud @default(PENDIENTE) @map("estado_solicitud")
+  fechaSolicitud    DateTime        @default(now()) @map("fecha_solicitud")
+  fechaRespuesta    DateTime?       @map("fecha_respuesta")
+  observacionesRespuesta String?    @map("observaciones_respuesta")
+
+  @@map("solicitudes")
+}
+
+// ==========================================================
+// HISTORIAL (auditoría de todo movimiento por activo)
+// ==========================================================
+
+model HistorialActivo {
+  id          Int      @id @default(autoincrement())
+  idActivo    Int      @map("id_activo")
+  activo      Activo   @relation(fields: [idActivo], references: [id])
+  idUsuario   Int?     @map("id_usuario")
+  usuario     UsuarioSistema? @relation(fields: [idUsuario], references: [id])
+  accion      String   // "INGRESO", "ASIGNACION", "DEVOLUCION", "SOLICITUD_BAJA", "APROBACION", etc.
+  detalles    Json?
+  fechaAccion DateTime @default(now()) @map("fecha_accion")
+
+  @@map("historial_activos")
+}

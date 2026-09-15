@@ -1,0 +1,5 @@
+export enum RolNombre {
+  ADMIN_SISTEMA = 'ADMIN_SISTEMA',
+  ADMIN_ACTIVOS_TI = 'ADMIN_ACTIVOS_TI',
+  TECNICO = 'TECNICO',
+}
