@@ -39,6 +39,11 @@ enum TipoMovimiento {
   DEVOLUCION
 }
 
+enum TipoAsignacion {
+  PERMANENTE
+  TEMPORAL
+}
+
 enum RolNombre {
   ADMIN_SISTEMA
   ADMIN_ACTIVOS_TI
@@ -63,6 +68,7 @@ model Rol {
 model UsuarioSistema {
   id                    Int      @id @default(autoincrement())
   email                 String   @unique
+  nombre                String?
   passwordHash          String   @map("password_hash")
   idRol                 Int      @map("id_rol")
   rol                   Rol      @relation(fields: [idRol], references: [id])
@@ -207,6 +213,7 @@ model Asignacion {
   observacionesEntrega  String?   @map("observaciones_entrega")
   observacionesDevolucion String? @map("observaciones_devolucion")
   origenHistorico       Boolean   @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
+  tipoAsignacion        TipoAsignacion @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
 
   actas                 Acta[]
 

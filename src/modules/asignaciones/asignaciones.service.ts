@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoActivo, EstadoLaboral, TipoMovimiento } from '@prisma/client';
+import { EstadoActivo, EstadoLaboral, TipoAsignacion, TipoMovimiento } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
 import { DevolucionDto } from './dto/devolucion.dto';
@@ -21,8 +21,13 @@ export class AsignacionesService {
       throw new BadRequestException('El activo no está disponible para asignación');
     }
 
-    // Regla de negocio: un empleado inactivo no puede recibir nuevas asignaciones.
-    if (empleado.estadoLaboral === EstadoLaboral.INACTIVO) {
+    const tipoAsignacion = dto.tipoAsignacion ?? TipoAsignacion.PERMANENTE;
+
+    // Regla de negocio: un empleado inactivo no puede recibir nuevas asignaciones
+    // PERMANENTES. Las TEMPORALES sí se permiten (ej. asesor de campaña hispana
+    // aún no contratado formalmente por RRHH); cuando RRHH lo active, la
+    // asignación ya creada queda vinculada sin necesidad de recrearla.
+    if (empleado.estadoLaboral === EstadoLaboral.INACTIVO && tipoAsignacion !== TipoAsignacion.TEMPORAL) {
       throw new BadRequestException('No se puede asignar un activo a un empleado inactivo');
     }
 
@@ -37,6 +42,7 @@ export class AsignacionesService {
           idEmpleado: dto.idEmpleado,
           fechaAsignacion: new Date(),
           observacionesEntrega: dto.observacionesEntrega,
+          tipoAsignacion,
         },
       });
 
