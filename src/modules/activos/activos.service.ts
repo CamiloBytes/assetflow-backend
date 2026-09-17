@@ -9,14 +9,24 @@ export class ActivosService {
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll(filtros?: { estado?: EstadoActivo; idCategoriaActivo?: number }) {
-    return this.prisma.activo.findMany({
+    const activos = await this.prisma.activo.findMany({
       where: {
         estado: filtros?.estado ? { nombreEstado: filtros.estado } : undefined,
         idCategoriaActivo: filtros?.idCategoriaActivo,
       },
-      include: { estado: true, categoria: true, loteCompra: true },
+      include: {
+        estado: true,
+        categoria: true,
+        loteCompra: true,
+        asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
+      },
       orderBy: { createdAt: 'desc' },
     });
+
+    return activos.map(({ asignaciones, ...activo }) => ({
+      ...activo,
+      ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
+    }));
   }
 
   async findOne(id: number) {
@@ -34,7 +44,33 @@ export class ActivosService {
       },
     });
     if (!activo) throw new NotFoundException('Activo no encontrado');
-    return activo;
+
+    const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
+    return {
+      ...activo,
+      ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignacionAbierta?.empleado.nombre ?? null),
+    };
+  }
+
+  /**
+   * Reglas de inventario: quién es responsable de un equipo y si tiene "puesto" depende del
+   * TIPO de equipo (categoría), no se rellenan por obligación.
+   * - Diademas: solo importa quién la tiene asignada ahora mismo ("Sin asignar" si no hay
+   *   nadie); no tienen puesto de trabajo -> siempre "No aplica".
+   * - Otras categorías (PC, pantallas, etc.) son de Etapa 2: todavía no existen en el sistema,
+   *   así que no se inventa nada -> "No identificado" hasta que se modele esa categoría.
+   */
+  private calcularResponsableYPuesto(
+    nombreCategoria: string,
+    nombreEmpleadoAsignado: string | null,
+  ): { responsable: string; puesto: string } {
+    if (nombreCategoria === 'Diademas') {
+      return {
+        responsable: nombreEmpleadoAsignado ?? 'Sin asignar',
+        puesto: 'No aplica',
+      };
+    }
+    return { responsable: 'No identificado', puesto: 'No identificado' };
   }
 
   async create(dto: CreateActivoDto, usuarioId: number) {

@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { IsEnum, IsNumber, IsString, MinLength, validateSync } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, MinLength, validateSync } from 'class-validator';
 
 enum Environment {
   Development = 'development',
@@ -33,6 +33,12 @@ class EnvironmentVariables {
 
   @IsString()
   CORS_ORIGIN: string;
+
+  // Ruta única y centralizada del cubo de empleados (RRHH); opcional porque hoy se usa una
+  // copia local y todavía no hay un cubo "oficial" conectado en todos los entornos.
+  @IsOptional()
+  @IsString()
+  CUBO_EMPLEADOS_PATH?: string;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.

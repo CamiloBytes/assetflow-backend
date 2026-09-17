@@ -44,6 +44,24 @@ enum TipoAsignacion {
   TEMPORAL
 }
 
+enum EstadoDevolucion {
+  SIN_NOVEDAD
+  CON_NOVEDAD
+}
+
+// Resultado de cruzar una asignación (empleado + diadema) contra el cubo de RRHH y la
+// observación de devolución. Ver ClasificarObservacionService para las reglas (configurables).
+enum ClasificacionMovimiento {
+  DEVOLUCION_OK           // devuelta sin novedad
+  DANO_FISICO             // devuelta con novedad atribuible al usuario -> sujeta a descuento
+  DESGASTE_USO            // devuelta con novedad por desgaste/falla normal -> NO genera descuento
+  DEFECTO                 // devuelta con novedad pero el texto no calza con daño ni desgaste
+  PERDIDA                 // extravío/robo reportado
+  SIN_DEVOLUCION          // empleado retirado, activo nunca devuelto -> revisar/posible descuento
+  DESCUENTO_YA_REALIZADO  // ya existe una Solicitud de tipo DESCUENTO aprobada para este activo
+  PENDIENTE_REVISION      // no hay suficiente información para clasificar automáticamente
+}
+
 enum RolNombre {
   ADMIN_SISTEMA
   ADMIN_ACTIVOS_TI
@@ -109,6 +127,14 @@ model Empleado {
   estadoLaboral         EstadoLaboral @default(ACTIVO) @map("estado_laboral")
   fechaDesactivacion    DateTime? @map("fecha_desactivacion")
   ultimaSincronizacion  DateTime? @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
+  // Datos de referencia del cubo de RRHH (no se usan para matchear identidad: identificacion
+  // ya es la llave única confiable; IdEmployee_Request en la práctica es un id de requisición/
+  // posición que se repite entre personas distintas, NO un id de empleado).
+  winuser               String?
+  idEmployeeRequest     String?   @map("id_employee_request")
+  sede                  String?
+  ciudad                String?
+  fechaContratacion     DateTime? @map("fecha_contratacion")
   asignaciones          Asignacion[]
 
   @@map("empleados")
@@ -168,6 +194,21 @@ model Estado {
   @@map("estados")
 }
 
+// Lote de carga histórica (por sede), distinto de LoteCompra (que es de proveedor/factura).
+// Ej: "Lote 1" de la sede 772 = primera carga histórica del Excel asignación y retorno de esa sede.
+model LoteCarga {
+  id            Int      @id @default(autoincrement())
+  numero        Int
+  sede          String
+  fechaCarga    DateTime @default(now()) @map("fecha_carga")
+  archivoOrigen String?  @map("archivo_origen")
+
+  activos       Activo[]
+
+  @@unique([numero, sede])
+  @@map("lotes_carga")
+}
+
 // ==========================================================
 // ACTIVOS (Etapa 1: diademas; especificacionesTecnicas listo para Etapa 2)
 // ==========================================================
@@ -179,6 +220,8 @@ model Activo {
   categoria             CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
   idLoteCompra          Int?      @map("id_lote_compra")
   loteCompra            LoteCompra? @relation(fields: [idLoteCompra], references: [id])
+  idLoteCarga           Int?      @map("id_lote_carga")
+  loteCarga             LoteCarga? @relation(fields: [idLoteCarga], references: [id])
   marca                 String
   modelo                String?
   serial                String?   @unique
@@ -212,6 +255,8 @@ model Asignacion {
   fechaDevolucion       DateTime? @map("fecha_devolucion")
   observacionesEntrega  String?   @map("observaciones_entrega")
   observacionesDevolucion String? @map("observaciones_devolucion")
+  estadoDevolucion      EstadoDevolucion? @map("estado_devolucion") // SIN_NOVEDAD = ok, CON_NOVEDAD = dañada (no puede quedar DISPONIBLE)
+  clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion")
   origenHistorico       Boolean   @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
   tipoAsignacion        TipoAsignacion @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
 
