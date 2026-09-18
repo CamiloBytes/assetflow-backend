@@ -1,7 +1,9 @@
 import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import compression from 'compression';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
@@ -12,7 +14,13 @@ async function bootstrap() {
 
   app.use(helmet());
   app.use(compression());
+  // Necesario para leer las cookies de sesión (aqi_access_token / aqi_refresh_token) en
+  // JwtStrategy y en el controller de auth.
+  app.use(cookieParser());
 
+  // `credentials: true` + origen explícito (nunca "*") son obligatorios para que el navegador
+  // acepte cookies en requests cross-origin (el frontend corre en otro puerto en desarrollo, y
+  // probablemente en otro subdominio en producción).
   app.enableCors({
     origin: config.get<string>('CORS_ORIGIN')?.split(',') ?? [],
     credentials: true,
@@ -34,8 +42,18 @@ async function bootstrap() {
 
   app.useGlobalFilters(new AllExceptionsFilter());
 
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('AQI AssesFlow API')
+    .setDescription('API de gestión de activos, asignaciones e inventario de diademas')
+    .setVersion('1')
+    .addCookieAuth('aqi_access_token')
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api/docs', app, document);
+
   const port = config.get<number>('PORT') ?? 3000;
   await app.listen(port);
   Logger.log(`🚀 AQI AssesFlow corriendo en http://localhost:${port}/api/v1`, 'Bootstrap');
+  Logger.log(`📖 Swagger UI disponible en http://localhost:${port}/api/docs`, 'Bootstrap');
 }
 bootstrap();

@@ -12,12 +12,8 @@ export class CreateActivoDto {
   @IsInt()
   idLoteCompra?: number;
 
-  @IsString()
-  marca: string;
-
-  @IsOptional()
-  @IsString()
-  modelo?: string;
+  @IsInt()
+  idTipoActivo: number;
 
   @IsOptional()
   @IsString()

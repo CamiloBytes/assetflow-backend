@@ -49,12 +49,10 @@ export class CreateLoteActivosDto {
   @IsInt()
   idCategoriaActivo: number;
 
-  @IsString()
-  marca: string;
-
-  @IsOptional()
-  @IsString()
-  modelo?: string;
+  // Todas las unidades del lote comparten el mismo tipo/referencia (marca+modelo salen de ahí).
+  // Debe pertenecer a la misma idCategoriaActivo (se valida en el service).
+  @IsInt()
+  idTipoActivo: number;
 
   // cada unidad conserva su propio número de activo único, aunque el lote sea uno solo
   @IsArray()

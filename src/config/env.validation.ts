@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, MinLength, validateSync } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, MinLength, ValidateIf, validateSync } from 'class-validator';
 
 enum Environment {
   Development = 'development',
@@ -39,6 +39,24 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   CUBO_EMPLEADOS_PATH?: string;
+
+  // Raíz de almacenamiento persistente de actas y firmas (dentro se crean actas/ y firmas/).
+  // OBLIGATORIA en producción: debe apuntar a un directorio FUERA del directorio de despliegue
+  // (ej. /var/lib/aqi-assesflow/storage o D:\AQI-AssesFlow\storage), para que actualizar la
+  // aplicación no borre los documentos. En desarrollo, si se omite, se usa "<cwd>/storage".
+  @ValidateIf((o: EnvironmentVariables) => o.NODE_ENV === Environment.Production)
+  @IsString({
+    message:
+      'ACTAS_STORAGE_PATH es obligatoria cuando NODE_ENV=production. Debe apuntar a un directorio persistente fuera del directorio de la aplicación (ver DEPLOYMENT.md).',
+  })
+  @MinLength(1)
+  ACTAS_STORAGE_PATH?: string;
+
+  // Carpeta de trabajo temporal del generador de actas. Opcional: por defecto
+  // <ACTAS_STORAGE_PATH>/.tmp. Se limpia después de cada generación; excluir de los backups.
+  @IsOptional()
+  @IsString()
+  ACTAS_TEMP_PATH?: string;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.

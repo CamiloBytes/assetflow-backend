@@ -3,21 +3,65 @@ import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
+import { AvailableAssetsDto } from './dto/available-assets.dto';
+
+export interface FiltrosActivo {
+  estado?: EstadoActivo;
+  idCategoriaActivo?: number;
+  idTipoActivo?: number;
+  identificadorPadre?: string;
+  marca?: string;
+  modelo?: string;
+  idLoteCompra?: number;
+  idLoteCarga?: number;
+  // Búsqueda libre: numeroActivo, serial, identificadorPadre, marca o modelo (todo "contains",
+  // sin distinguir mayúsculas) — permite que "LOGI" encuentre "LOGITECH"/"LOGITECH-H390" y que
+  // "DIA-000002" encuentre esa unidad puntual, con el mismo parámetro.
+  q?: string;
+}
 
 @Injectable()
 export class ActivosService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(filtros?: { estado?: EstadoActivo; idCategoriaActivo?: number }) {
+  private construirWhere(filtros?: FiltrosActivo): Prisma.ActivoWhereInput {
+    return {
+      estado: filtros?.estado ? { nombreEstado: filtros.estado } : undefined,
+      idCategoriaActivo: filtros?.idCategoriaActivo,
+      idTipoActivo: filtros?.idTipoActivo,
+      idLoteCompra: filtros?.idLoteCompra,
+      idLoteCarga: filtros?.idLoteCarga,
+      tipoActivo:
+        filtros?.identificadorPadre || filtros?.marca || filtros?.modelo
+          ? {
+              identificadorPadre: filtros?.identificadorPadre ? { equals: filtros.identificadorPadre, mode: 'insensitive' } : undefined,
+              marca: filtros?.marca ? { contains: filtros.marca, mode: 'insensitive' } : undefined,
+              modelo: filtros?.modelo ? { contains: filtros.modelo, mode: 'insensitive' } : undefined,
+            }
+          : undefined,
+      ...(filtros?.q
+        ? {
+            OR: [
+              { numeroActivo: { contains: filtros.q, mode: 'insensitive' } },
+              { serial: { contains: filtros.q, mode: 'insensitive' } },
+              { tipoActivo: { identificadorPadre: { contains: filtros.q, mode: 'insensitive' } } },
+              { tipoActivo: { marca: { contains: filtros.q, mode: 'insensitive' } } },
+              { tipoActivo: { modelo: { contains: filtros.q, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
+  }
+
+  async findAll(filtros?: FiltrosActivo) {
     const activos = await this.prisma.activo.findMany({
-      where: {
-        estado: filtros?.estado ? { nombreEstado: filtros.estado } : undefined,
-        idCategoriaActivo: filtros?.idCategoriaActivo,
-      },
+      where: this.construirWhere(filtros),
       include: {
         estado: true,
         categoria: true,
+        tipoActivo: true,
         loteCompra: true,
+        loteCarga: true,
         asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
       },
       orderBy: { createdAt: 'desc' },
@@ -25,8 +69,57 @@ export class ActivosService {
 
     return activos.map(({ asignaciones, ...activo }) => ({
       ...activo,
+      marca: activo.tipoActivo.marca,
+      modelo: activo.tipoActivo.modelo,
+      identificadorPadre: activo.tipoActivo.identificadorPadre,
       ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
     }));
+  }
+
+  /**
+   * Conteos combinables (puntos 11/12/13 del requerimiento): mismos filtros que findAll, pero
+   * agregados en vez de listar cada unidad. agruparPor='estado' (default) da el resumen tipo
+   * "Disponibles/Asignadas/...". agruparPor='tipoActivo' da el desglose por identificador padre
+   * (útil para ver, dentro de un lote, cuántas unidades hay de cada tipo).
+   */
+  async estadisticas(filtros: FiltrosActivo, agruparPor: 'estado' | 'tipoActivo' = 'estado') {
+    const where = this.construirWhere(filtros);
+    const total = await this.prisma.activo.count({ where });
+
+    if (agruparPor === 'tipoActivo') {
+      const grupos = await this.prisma.activo.groupBy({ by: ['idTipoActivo'], where, _count: true });
+      const tipos = await this.prisma.tipoActivo.findMany({ where: { id: { in: grupos.map((g) => g.idTipoActivo) } } });
+      const tiposPorId = new Map(tipos.map((t) => [t.id, t]));
+      return {
+        total,
+        porTipoActivo: grupos.map((g) => ({
+          idTipoActivo: g.idTipoActivo,
+          identificadorPadre: tiposPorId.get(g.idTipoActivo)?.identificadorPadre ?? null,
+          marca: tiposPorId.get(g.idTipoActivo)?.marca ?? null,
+          modelo: tiposPorId.get(g.idTipoActivo)?.modelo ?? null,
+          cantidad: g._count,
+        })),
+      };
+    }
+
+    const grupos = await this.prisma.activo.groupBy({ by: ['idEstado'], where, _count: true });
+    const estados = await this.prisma.estado.findMany();
+    const nombrePorId = new Map(estados.map((e) => [e.id, e.nombreEstado]));
+
+    const assigned = grupos.find((g) => nombrePorId.get(g.idEstado) === EstadoActivo.ASIGNADO)?._count ?? 0;
+    const available = grupos.find((g) => nombrePorId.get(g.idEstado) === EstadoActivo.DISPONIBLE)?._count ?? 0;
+    const rma = grupos.find((g) => nombrePorId.get(g.idEstado) === EstadoActivo.EN_GARANTIA)?._count ?? 0;
+
+    return {
+      total,
+      assigned,
+      available,
+      assignedRatio: total > 0 ? Math.round((assigned / total) * 1000) / 10 : 0,
+      availableRatio: total > 0 ? Math.round((available / total) * 1000) / 10 : 0,
+      rma,
+      totalInventoryValue: null,
+      inventoryValueAvailable: false,
+    };
   }
 
   async findOne(id: number) {
@@ -35,7 +128,9 @@ export class ActivosService {
       include: {
         estado: true,
         categoria: true,
+        tipoActivo: true,
         loteCompra: { include: { proveedor: true } },
+        loteCarga: true,
         asignaciones: {
           include: { empleado: true },
           orderBy: { fechaAsignacion: 'desc' },
@@ -48,6 +143,9 @@ export class ActivosService {
     const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
     return {
       ...activo,
+      marca: activo.tipoActivo.marca,
+      modelo: activo.tipoActivo.modelo,
+      identificadorPadre: activo.tipoActivo.identificadorPadre,
       ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignacionAbierta?.empleado.nombre ?? null),
     };
   }
@@ -73,8 +171,21 @@ export class ActivosService {
     return { responsable: 'No identificado', puesto: 'No identificado' };
   }
 
+  /** Valida que el tipo de activo exista y pertenezca a la categoría indicada. */
+  private async resolverTipoActivo(idTipoActivo: number, idCategoriaActivo: number) {
+    const tipoActivo = await this.prisma.tipoActivo.findUnique({ where: { id: idTipoActivo } });
+    if (!tipoActivo) throw new BadRequestException(`No existe el tipo de activo (idTipoActivo=${idTipoActivo}).`);
+    if (tipoActivo.idCategoriaActivo !== idCategoriaActivo) {
+      throw new BadRequestException(
+        `El tipo de activo "${tipoActivo.identificadorPadre}" pertenece a otra categoría (idCategoriaActivo=${tipoActivo.idCategoriaActivo}), no a ${idCategoriaActivo}.`,
+      );
+    }
+    return tipoActivo;
+  }
+
   async create(dto: CreateActivoDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
+    await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
 
     return this.prisma.$transaction(async (tx) => {
       const activo = await tx.activo.create({
@@ -82,8 +193,7 @@ export class ActivosService {
           numeroActivo: dto.numeroActivo,
           idCategoriaActivo: dto.idCategoriaActivo,
           idLoteCompra: dto.idLoteCompra,
-          marca: dto.marca,
-          modelo: dto.modelo,
+          idTipoActivo: dto.idTipoActivo,
           serial: dto.serial,
           fechaIngreso: new Date(dto.fechaIngreso),
           valorActivo: dto.valorActivo,
@@ -113,6 +223,7 @@ export class ActivosService {
    */
   async createLote(dto: CreateLoteActivosDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
+    await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
 
     return this.prisma.$transaction(async (tx) => {
       const lote = await tx.loteCompra.create({
@@ -136,9 +247,8 @@ export class ActivosService {
             numeroActivo: unidad.numeroActivo,
             serial: unidad.serial,
             idCategoriaActivo: dto.idCategoriaActivo,
+            idTipoActivo: dto.idTipoActivo,
             idLoteCompra: lote.id,
-            marca: dto.marca,
-            modelo: dto.modelo,
             fechaIngreso: new Date(dto.fechaIngreso),
             valorActivo: valorUnitario,
             idEstado: estadoDisponible,
@@ -199,6 +309,54 @@ export class ActivosService {
 
       return actualizado;
     });
+  }
+
+  async findDisponibles(dto: AvailableAssetsDto) {
+    const page = dto.page ?? 1;
+    const limit = Math.min(dto.limit ?? 20, 100);
+    const skip = (page - 1) * limit;
+
+    const estadoDisponible = await this.prisma.estado.findUniqueOrThrow({
+      where: { nombreEstado: EstadoActivo.DISPONIBLE },
+    });
+
+    const where: Prisma.ActivoWhereInput = {
+      idEstado: estadoDisponible.id,
+      ...(dto.q
+        ? {
+            OR: [
+              { numeroActivo: { contains: dto.q, mode: 'insensitive' } },
+              { serial: { contains: dto.q, mode: 'insensitive' } },
+              { tipoActivo: { identificadorPadre: { contains: dto.q, mode: 'insensitive' } } },
+              { tipoActivo: { marca: { contains: dto.q, mode: 'insensitive' } } },
+              { tipoActivo: { modelo: { contains: dto.q, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.activo.findMany({
+        where,
+        include: { tipoActivo: true },
+        skip,
+        take: limit,
+        orderBy: { numeroActivo: 'asc' },
+      }),
+      this.prisma.activo.count({ where }),
+    ]);
+
+    return {
+      items: items.map((a) => ({
+        id: a.id,
+        numeroActivo: a.numeroActivo,
+        serial: a.serial,
+        marca: a.tipoActivo.marca,
+        modelo: a.tipoActivo.modelo,
+        identificadorPadre: a.tipoActivo.identificadorPadre,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
   }
 
   private async getEstadoDisponibleId(): Promise<number> {

@@ -48,6 +48,7 @@ import { EstadoActivo, EstadoDevolucion, EstadoLaboral, PrismaClient, RolNombre,
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import * as XLSX from 'xlsx';
+import { normalizarMarcaDiadema } from './lib/normalizar-marca-diadema';
 
 const prisma = new PrismaClient();
 
@@ -448,6 +449,25 @@ async function main() {
   const empleadoCache = new Map<string, number>();
   const activoCache = new Map<string, { id: number; idEstado: number }>();
   const loteCache = new Map<string, number>();
+  const tipoActivoCache = new Map<string, number>();
+
+  async function getOCrearTipoActivo(marcaCruda: string): Promise<number> {
+    const identificadorPadre = normalizarMarcaDiadema(marcaCruda);
+    const cacheado = tipoActivoCache.get(identificadorPadre);
+    if (cacheado) return cacheado;
+
+    const tipoActivo = await prisma.tipoActivo.upsert({
+      where: { idCategoriaActivo_identificadorPadre: { idCategoriaActivo: categoria.id, identificadorPadre } },
+      update: {},
+      create: {
+        idCategoriaActivo: categoria.id,
+        identificadorPadre,
+        marca: identificadorPadre === 'SIN_ESPECIFICAR' ? 'SIN ESPECIFICAR' : marcaCruda.trim().toUpperCase(),
+      },
+    });
+    tipoActivoCache.set(identificadorPadre, tipoActivo.id);
+    return tipoActivo.id;
+  }
 
   async function getOCrearArea(nombre: string | null): Promise<number | null> {
     if (!nombre) return null;
@@ -526,12 +546,13 @@ async function main() {
           serial = null;
         }
       }
+      const idTipoActivo = await getOCrearTipoActivo(fila.marca);
       activo = await prisma.activo.create({
         data: {
           numeroActivo: fila.numeroActivo,
           idCategoriaActivo: categoria.id,
           idLoteCarga: idLoteCarga ?? undefined,
-          marca: fila.marca,
+          idTipoActivo,
           serial: serial ?? undefined,
           fechaIngreso: fila.fecha,
           valorActivo: fila.precio ?? undefined,

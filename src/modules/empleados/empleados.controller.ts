@@ -1,12 +1,15 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
+import { EmployeeSearchDto } from './dto/employee-search.dto';
 import { SincronizarEmpleadosDto } from './dto/sincronizar-empleados.dto';
 import { EmpleadosService } from './empleados.service';
 import { ExcelEmpleadosService } from './integrations/excel-empleados.service';
 import { RevisarDescuentosService } from './integrations/revisar-descuentos.service';
 
+@ApiTags('Empleados')
 @Controller({ path: 'empleados', version: '1' })
 export class EmpleadosController {
   constructor(
@@ -16,8 +19,17 @@ export class EmpleadosController {
   ) {}
 
   @Get()
+  @ApiOperation({ summary: 'Listar todos los empleados' })
   findAll() {
     return this.empleadosService.findAll();
+  }
+
+  // Debe ir ANTES de ":id" para evitar conflicto de ruta.
+  @Get('buscar')
+  @ApiOperation({ summary: 'Buscar empleados por nombre, identificación o cargo (paginado)' })
+  @ApiResponse({ status: 200, description: 'Lista paginada de empleados que coinciden con la búsqueda' })
+  buscar(@Query() dto: EmployeeSearchDto) {
+    return this.empleadosService.buscar(dto);
   }
 
   // Alta manual, útil para pruebas mientras se define la conexión real al cubo de RRHH.

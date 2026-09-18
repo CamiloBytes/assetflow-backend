@@ -1,0 +1,895 @@
+# Guía de consumo de la API — AQI AssesFlow (para el frontend)
+
+Esta guía documenta **todos** los endpoints disponibles hoy en el backend, cómo autenticarse,
+qué rol necesita cada uno y ejemplos reales de request/response. Está pensada para que el equipo
+de frontend pueda integrar sin tener que leer el código del backend.
+
+> Para poner el backend a correr localmente, ver `README.md`. Para desplegarlo en un servidor,
+> ver `DEPLOYMENT.md`. Este documento es solo sobre **cómo consumir la API ya corriendo**.
+
+---
+
+## 1. Fundamentos
+
+- **Base URL:** `http://<host>:<puerto>/api/v1` (en desarrollo local: `http://localhost:3001/api/v1`).
+- **Content-Type:** `application/json` en todos los endpoints **excepto** la descarga de actas
+  (`GET /actas-generador/:id/archivo`), que devuelve el binario del PDF.
+- **Autenticación:** cookie de sesión `HttpOnly` en **todas** las rutas excepto `POST /auth/login`
+  y `POST /auth/refresh` (las dos únicas rutas públicas). Ver sección 2 para el detalle completo —
+  el frontend nunca maneja el JWT directamente, solo manda `credentials: 'include'`.
+- **Formato de fechas:** ISO 8601 (`"2026-09-17"` o `"2026-09-17T00:00:00.000Z"`) tanto para
+  enviar como para recibir.
+
+### 1.1. Errores
+
+Todos los errores (sin excepción) tienen esta forma, y **nunca** incluyen stack traces ni detalle
+interno de SQL/Prisma:
+
+```json
+{
+  "statusCode": 400,
+  "path": "/api/v1/activos",
+  "timestamp": "2026-09-17T18:09:19.223Z",
+  "message": "Descripción legible del error (o un arreglo de strings si son varios errores de validación)"
+}
+```
+
+Códigos que vas a ver: `400` (validación / regla de negocio), `401` (no autenticado / token
+inválido o expirado), `403` (autenticado pero sin el rol requerido), `404` (no existe), `409`
+(conflicto, ej. duplicado), `500` (error interno).
+
+### 1.2. Filtros por query string
+
+Los endpoints de listado que soportan filtros los reciben como **query params opcionales**; se
+pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
+
+**Algunos endpoints ya soportan paginación:**
+
+| Endpoint | Paginado | Params |
+|---|---|---|
+| `GET /activos/disponibles` | Sí | `q`, `page`, `limit` |
+| `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral` |
+| `GET /activos` | No | Filtros combinables, devuelve el set completo |
+| `GET /empleados` | No | Devuelve todos los empleados |
+
+La paginación se indica mediante `page` y `limit` en el query string. La respuesta incluye un
+objeto `pagination` con `page`, `limit`, `total` y `totalPages`.
+
+---
+
+## 2. Autenticación
+
+**La sesión viaja en cookies `HttpOnly`, no en el body.** El frontend nunca lee ni guarda el JWT:
+todas las llamadas de auth (y de cualquier endpoint protegido) deben ir con
+`credentials: 'include'` (fetch) o `withCredentials: true` (axios) para que el navegador adjunte
+las cookies automáticamente.
+
+### `POST /auth/login` — público
+
+```json
+// Request
+{ "email": "admin@tuempresa.com", "password": "ClaveSegura123!" }
+```
+```json
+// Response 200 (el JWT NO va en el body — solo la identidad del usuario)
+{ "user": { "id": 1, "email": "admin@tuempresa.com", "rol": "ADMIN_SISTEMA" } }
+```
+El backend pone dos cookies en la respuesta:
+
+| Cookie | Vida | `Path` | Uso |
+|---|---|---|---|
+| `aqi_access_token` | `JWT_ACCESS_EXPIRES_IN` (15 min) | `/` | Se envía en cada request a la API |
+| `aqi_refresh_token` | `JWT_REFRESH_EXPIRES_IN` (7 días) | `/api/v1/auth` | Solo viaja hacia `/auth/*` |
+
+Ambas son `HttpOnly` (inaccesibles desde JS), `SameSite=Lax`, y `Secure` solo cuando
+`NODE_ENV=production` (los navegadores descartan cookies `Secure` fuera de HTTPS, así que en
+`http://localhost` tiene que ir en `false`).
+
+- Límite: **5 intentos por minuto por IP** (`429` si se excede).
+- Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos
+  (`401` con mensaje indicando la hora de desbloqueo).
+- El mensaje de error es genérico ("Credenciales inválidas") tanto si el email no existe como si
+  la contraseña es incorrecta — el frontend no puede (ni debe intentar) distinguir cuál fue.
+
+### `POST /auth/refresh` — público
+
+Sin body: el backend lee `aqi_refresh_token` de su propia cookie. Responde `{ "user": {...} }`
+igual que login, y reemplaza ambas cookies (rotación). `401` si no hay cookie de refresh o es
+inválida/expirada — en ese caso, a `/login`.
+
+Estrategia recomendada: interceptor HTTP que, ante un `401`, llama a `/auth/refresh` una vez
+(con `credentials: 'include'`) y reintenta la request original; si el refresh también falla,
+redirigir a login.
+
+### `POST /auth/logout` — requiere sesión
+
+Sin body. Invalida el `refreshToken` en el servidor y limpia (`clearCookie`) ambas cookies.
+Responde `{ "success": true }`.
+
+### `GET /auth/me` — requiere sesión
+
+Sin params. Responde `{ "user": { "id", "email", "rol" } }` según la cookie actual, o `401` si no
+hay sesión válida. Es la forma correcta de saber "quién está logueado" al cargar la app — nunca
+decodificar el JWT en el cliente (ni se puede: la cookie es `HttpOnly`).
+
+### Roles del sistema
+
+| Rol | Uso típico |
+|---|---|
+| `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización del cubo de RRHH |
+| `ADMIN_ACTIVOS_TI` | Operación diaria: inventario, asignaciones, aprobación de solicitudes, actas |
+| `TECNICO` | Crear solicitudes de baja/descuento, asignar/devolver activos, generar actas |
+| `INVITADO` | Solo lectura/consulta — sin acceso a ningún endpoint de creación, edición ni generación de actas |
+
+El rol del usuario viaja dentro del JWT, pero el frontend nunca lo decodifica directamente (la
+cookie es `HttpOnly`): usa `GET /auth/me` para saber el rol y adaptar la UI (mostrar/ocultar
+acciones). La autorización real siempre la aplica el backend — nunca confiar solo en el frontend
+para eso.
+
+---
+
+## 3. Usuarios del sistema — `ADMIN_SISTEMA`
+
+| Método | Ruta | Body | Notas |
+|---|---|---|---|
+| GET | `/usuarios` | — | Lista todos |
+| POST | `/usuarios` | `{ email, nombre?, password (≥8), idRol }` | Crea un usuario del sistema |
+| PATCH | `/usuarios/:id` | `{ nombre?, email? }` | Actualiza datos básicos |
+| PATCH | `/usuarios/:id/desactivar` | — | Desactiva el usuario (no puede loguear) |
+
+Todo el controller exige `ADMIN_SISTEMA`.
+
+---
+
+## 4. Roles — `ADMIN_SISTEMA`
+
+| Método | Ruta | Notas |
+|---|---|---|
+| GET | `/roles` | Lista `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` con su `id` (usar el `id` para `idRol` al crear usuarios) |
+
+---
+
+## 5. Áreas (campañas/departamentos de empleados)
+
+| Método | Ruta | Rol | Body |
+|---|---|---|---|
+| GET | `/areas` | cualquiera autenticado | — |
+| POST | `/areas` | `ADMIN_SISTEMA` | `{ nombre }` |
+
+---
+
+## 6. Proveedores
+
+| Método | Ruta | Rol | Body |
+|---|---|---|---|
+| GET | `/proveedores` | cualquiera | — |
+| POST | `/proveedores` | `ADMIN_ACTIVOS_TI` | `{ nombre, nit, contacto?, telefono? }` |
+
+---
+
+## 7. Categorías de activo
+
+Hoy solo existe la categoría "Diademas" (Etapa 1); el modelo ya soporta agregar más para PC/Pantallas en etapas futuras.
+
+| Método | Ruta | Rol | Body |
+|---|---|---|---|
+| GET | `/categorias-activo` | cualquiera | — |
+| POST | `/categorias-activo` | `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI` | `{ nombreCategoria, descripcion? }` |
+
+---
+
+## 8. Estados de activo
+
+Catálogo fijo, solo lectura: `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA`.
+
+| Método | Ruta | Rol |
+|---|---|---|
+| GET | `/estados` | cualquiera |
+
+---
+
+## 9. Tipos de activo ("identificador padre")
+
+Agrupa unidades físicas por marca/modelo dentro de una categoría (ej. `LOGITECH`,
+`LOGITECH-H390`). **No se crea automáticamente** al dar de alta un activo — es un paso previo y
+explícito.
+
+| Método | Ruta | Rol | Notas |
+|---|---|---|---|
+| GET | `/tipos-activo?idCategoriaActivo=&marca=&q=` | cualquiera | `q` busca por coincidencia parcial en identificadorPadre/marca/modelo (ej. `q=LOGI` encuentra `LOGITECH`) |
+| GET | `/tipos-activo/:id` | cualquiera | |
+| POST | `/tipos-activo` | `ADMIN_ACTIVOS_TI` | `{ idCategoriaActivo, identificadorPadre, marca, modelo?, descripcion? }` |
+
+```json
+// POST /tipos-activo
+{ "idCategoriaActivo": 1, "identificadorPadre": "LOGITECH-H390", "marca": "LOGITECH", "modelo": "H390" }
+```
+```json
+// Response 201
+{ "id": 10, "idCategoriaActivo": 1, "identificadorPadre": "LOGITECH-H390", "marca": "LOGITECH", "modelo": "H390", "descripcion": null, "createdAt": "...", "updatedAt": "..." }
+```
+`409` si `identificadorPadre` ya existe en esa categoría.
+
+---
+
+## 10. Lotes de compra
+
+| Método | Ruta | Rol |
+|---|---|---|
+| GET | `/lotes-compras` | cualquiera |
+
+(La creación de lotes de compra ocurre implícitamente al dar de alta un lote de activos, ver
+sección 11 — no hay un `POST /lotes-compras` independiente.)
+
+---
+
+## 11. Activos (inventario de diademas)
+
+El corazón del inventario. Cada `Activo` pertenece a un `TipoActivo` (sección 9), opcionalmente a
+un `LoteCompra` (compra formal a proveedor) o `LoteCarga` (carga histórica por sede/Excel), y
+tiene un `Estado`.
+
+### `GET /activos` — cualquiera autenticado
+
+Filtros combinables (todos opcionales, en query string):
+
+| Filtro | Ejemplo | Efecto |
+|---|---|---|
+| `estado` | `DISPONIBLE` | Estado exacto |
+| `idCategoriaActivo` | `1` | Categoría exacta |
+| `idTipoActivo` | `10` | Tipo/padre exacto por id |
+| `identificadorPadre` | `LOGITECH-H390` | Tipo/padre exacto por nombre |
+| `marca` | `LOGI` | Coincidencia parcial en la marca del tipo |
+| `modelo` | `H390` | Coincidencia parcial en el modelo del tipo |
+| `idLoteCompra` / `idLoteCarga` | `1` | Filtra por lote |
+| `q` | `LOGI` o `1528-38059` | Búsqueda libre: numeroActivo, serial, identificadorPadre, marca o modelo — **un solo parámetro** cubre "buscar toda una marca" y "buscar una unidad puntual" |
+
+```
+GET /activos?q=LOGI
+GET /activos?idLoteCarga=1&marca=LOGI
+GET /activos?identificadorPadre=LOGITECH-H390&estado=DISPONIBLE
+```
+
+```json
+// Response 200 (array)
+[
+  {
+    "id": 7854,
+    "numeroActivo": "1528-38059",
+    "idCategoriaActivo": 1,
+    "idLoteCompra": null,
+    "idLoteCarga": 1,
+    "idTipoActivo": 2,
+    "serial": null,
+    "fechaIngreso": "2026-09-14T00:00:00.000Z",
+    "valorActivo": "99000",
+    "valorDescuento": null,
+    "idEstado": 2,
+    "especificacionesTecnicas": null,
+    "estado": { "id": 2, "nombreEstado": "ASIGNADO" },
+    "categoria": { "id": 1, "nombreCategoria": "Diademas" },
+    "tipoActivo": { "id": 2, "identificadorPadre": "LOGITECH", "marca": "LOGITECH", "modelo": null },
+    "loteCompra": null,
+    "loteCarga": { "id": 1, "numero": 1, "sede": "772" },
+    "marca": "LOGITECH",
+    "modelo": null,
+    "identificadorPadre": "LOGITECH",
+    "responsable": "YEISER RANGEL ALVARINO",
+    "puesto": "No aplica"
+  }
+]
+```
+`marca`/`modelo`/`identificadorPadre` vienen "aplanados" en la raíz del objeto (además del
+`tipoActivo` completo) para no obligar al frontend a navegar la relación en los casos simples.
+
+`responsable`/`puesto` se calculan según el tipo de activo (para diademas: el empleado con
+asignación abierta, o `"Sin asignar"`; `puesto` siempre `"No aplica"` — las diademas no tienen
+puesto de trabajo).
+
+### `GET /activos/estadisticas` — cualquiera autenticado
+
+Mismos filtros que `GET /activos`, más `agruparPor` (`estado` por defecto, o `tipoActivo`).
+
+**Cuando `agruparPor=estado` (default):** retorna el formato del dashboard con ratios calculados
+por el backend. **No calculates los ratios en el frontend** — el backend es la fuente de verdad.
+
+```
+GET /activos/estadisticas
+```
+```json
+{
+  "total": 3831,
+  "assigned": 3637,
+  "available": 194,
+  "assignedRatio": 94.9,
+  "availableRatio": 5.1,
+  "rma": 0,
+  "totalInventoryValue": null,
+  "inventoryValueAvailable": false
+}
+```
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `total` | number | Total de activos que coinciden con los filtros |
+| `assigned` | number | Activos con estado `ASIGNADO` |
+| `available` | number | Activos con estado `DISPONIBLE` |
+| `assignedRatio` | number | `(assigned / total) * 100` — un decimal |
+| `availableRatio` | number | `(available / total) * 100` — un decimal |
+| `rma` | number | Activos con estado `EN_GARANTIA` |
+| `totalInventoryValue` | null | Por ahora `null` — no hay datos de valor disponibles |
+| `inventoryValueAvailable` | boolean | Siempre `false` hoy |
+
+> **Nota:** el campo `porEstado` ya no se retorna en el formato default. Si necesitas el
+> desglose por nombre de estado, usa `agruparPor=tipoActivo` (ver más abajo).
+
+**Con filtros:**
+```
+GET /activos/estadisticas?estado=DISPONIBLE&idCategoriaActivo=1
+GET /activos/estadisticas?q=LOGI
+```
+
+**Cuando `agruparPor=tipoActivo`:** retorna el desglose por tipo (compatibilidad con usos
+avanzados de filtrado):
+```
+GET /activos/estadisticas?idLoteCarga=1&agruparPor=tipoActivo
+```
+```json
+{
+  "total": 1631,
+  "porTipoActivo": [
+    { "idTipoActivo": 2, "identificadorPadre": "LOGITECH", "marca": "LOGITECH", "modelo": null, "cantidad": 1424 },
+    { "idTipoActivo": 3, "identificadorPadre": "JABRA", "marca": "JABRA", "modelo": null, "cantidad": 9 }
+  ]
+}
+```
+
+### `GET /activos/:id` — cualquiera autenticado
+
+Igual que un elemento de la lista, pero además incluye `asignaciones` (historial completo,
+`empleado` incluido) y `historial` (bitácora de acciones sobre el activo).
+
+### `POST /activos` — `ADMIN_ACTIVOS_TI`
+
+```json
+{
+  "numeroActivo": "DIA-000026",
+  "idCategoriaActivo": 1,
+  "idTipoActivo": 10,
+  "serial": "ABC123",
+  "fechaIngreso": "2026-09-17",
+  "valorActivo": 150000,
+  "especificacionesTecnicas": {}
+}
+```
+Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría.
+
+### `POST /activos/lote` — `ADMIN_ACTIVOS_TI`
+
+Da de alta un `LoteCompra` (a un proveedor) y todas sus unidades de una sola vez. Todas las
+unidades comparten `idTipoActivo` (y por lo tanto marca/modelo).
+
+```json
+{
+  "idProveedor": 3,
+  "numeroFactura": "F-00123",
+  "fechaIngreso": "2026-09-17",
+  "valorTotal": 1500000,
+  "idCategoriaActivo": 1,
+  "idTipoActivo": 10,
+  "unidades": [
+    { "numeroActivo": "DIA-000030" },
+    { "numeroActivo": "DIA-000031", "serial": "XYZ987" }
+  ]
+}
+```
+
+### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
+
+Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
+es el flujo diario). `{ filePath, idCategoriaActivo }` — `filePath` debe apuntar a un archivo ya
+depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador.
+
+### `GET /activos/disponibles` — cualquiera autenticado
+
+Devuelve **únicamente** activos con estado `DISPONIBLE` (listos para asignación), con paginación.
+**Este es el endpoint que debe usar el frontend para el selector de activos al crear una
+asignación.** No uses `GET /activos?estado=DISPONIBLE` para esto — este endpoint está optimizado
+y paginado.
+
+**Parámetros (query string, todos opcionales):**
+
+| Param | Tipo | Default | Descripción |
+|---|---|---|---|
+| `q` | string | — | Búsqueda por número de activo, serial, marca, modelo o identificador padre |
+| `page` | number | 1 | Página (mínimo 1) |
+| `limit` | number | 20 | Elementos por página (máximo 100) |
+
+```
+GET /activos/disponibles
+GET /activos/disponibles?q=DIA-003&page=1&limit=20
+GET /activos/disponibles?q=LOGI&limit=50
+```
+
+```json
+// Response 200
+{
+  "items": [
+    {
+      "id": 7854,
+      "numeroActivo": "1528-38059",
+      "serial": "SN123456",
+      "marca": "LOGITECH",
+      "modelo": "H390",
+      "identificadorPadre": "LOGITECH-H390"
+    },
+    {
+      "id": 7855,
+      "numeroActivo": "1528-38060",
+      "serial": null,
+      "marca": "JABRA",
+      "modelo": "Evolve2 40",
+      "identificadorPadre": "JABRA-EVOLVE2"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 194,
+    "totalPages": 10
+  }
+}
+```
+
+> **Importante:** los activos que aparecen aquí están **realmente disponibles** en la base de
+> datos. No es un filtro del frontend sobre todos los activos.
+
+---
+
+## 12. Asignaciones (entregar / devolver un activo)
+
+### `POST /asignaciones` — `TECNICO` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "idActivo": 7854, "idEmpleado": 42, "observacionesEntrega": "Entrega inicial", "tipoAsignacion": "PERMANENTE" }
+```
+- `tipoAsignacion`: `"PERMANENTE"` (default) o `"TEMPORAL"` (para empleados que RRHH aún no
+  activó formalmente).
+- `400` si el activo no está `DISPONIBLE`, o si el empleado está `INACTIVO` y la asignación no es
+  `TEMPORAL`.
+- Efecto: crea la `Asignacion`, pasa el activo a `ASIGNADO`, genera una `Acta` (tipo
+  `ASIGNACION`) y una entrada de `historial-activos`. Todo dentro de una **transacción** — si algo
+  falla, se hace rollback automático.
+
+```json
+// Response 201
+{
+  "success": true,
+  "message": "Activo asignado correctamente",
+  "assignment": {
+    "id": 501,
+    "idActivo": 7854,
+    "idEmpleado": 42,
+    "fechaAsignacion": "2026-09-18T16:00:00.000Z",
+    "tipoAsignacion": "PERMANENTE"
+  }
+}
+```
+
+**Errores posibles:**
+- `400` — `"El activo no está disponible para asignación"` (el activo no tiene estado `DISPONIBLE`)
+- `400` — `"No se puede asignar un activo a un empleado inactivo"` (empleado `INACTIVO` + asignación `PERMANENTE`)
+- `404` — `"Activo no encontrado"` o `"Empleado no encontrado"`
+
+> **Flujo en el frontend después de un 201:** refresca las estadísticas
+> (`GET /activos/estadisticas`) y la lista de activos disponibles
+> (`GET /activos/disponibles`). Los números habrán cambiado automáticamente.
+
+### `PATCH /asignaciones/:id/devolucion` — `TECNICO` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "observacionesDevolucion": "Sin novedad" }
+```
+`400` si esa asignación ya fue devuelta antes. Efecto: marca `fechaDevolucion`, pasa el activo a
+`DISPONIBLE`, genera `Acta` tipo `DEVOLUCION` + historial.
+
+> Nota: esta es la devolución "simple" del flujo diario (solo cambia estados y dispara el acta
+> de trazabilidad interna). Para el **documento PDF oficial** con firmas digitales, ver la
+> sección 16 (`actas-generador`) — son dos cosas complementarias, no la misma.
+
+### `GET /asignaciones/empleado/:idEmpleado/activas` — cualquiera autenticado
+
+Asignaciones abiertas (sin devolver) de un empleado, con el `activo` incluido.
+
+---
+
+## 13. Solicitudes (baja / descuento)
+
+### `POST /solicitudes` — `TECNICO` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "idActivo": 7854, "tipoSolicitud": "BAJA", "motivo": "Diadema con daño físico irreparable" }
+```
+`tipoSolicitud`: `"BAJA"` o `"DESCUENTO"`. `motivo` mínimo 10 caracteres. `400` si el activo ya
+está `DADO_DE_BAJA`, o si ya existe una solicitud `PENDIENTE` para ese activo. Envía un correo de
+notificación al administrador de activos TI.
+
+### `GET /solicitudes/pendientes` — `ADMIN_ACTIVOS_TI`
+
+Lista las solicitudes en estado `PENDIENTE`, con `activo` y `usuarioSolicita` incluidos.
+
+### `PATCH /solicitudes/:id/aprobar` / `PATCH /solicitudes/:id/rechazar` — `ADMIN_ACTIVOS_TI`
+
+```json
+{ "observacionesRespuesta": "Aprobado, se confirma daño irreparable" }
+```
+Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA` de forma **irreversible** (nunca
+vuelve a cambiar de estado desde el sistema). `400` si la solicitud ya fue resuelta antes. Envía
+correo al solicitante con la decisión.
+
+---
+
+## 14. Historial de activos
+
+### `GET /historial-activos/activo/:idActivo` — cualquiera autenticado
+
+Bitácora completa de acciones sobre un activo (`INGRESO`, `ASIGNACION`, `DEVOLUCION`,
+`SOLICITUD_BAJA`, `CAMBIO_ESTADO_...`, etc.), ordenada de más reciente a más antigua, con
+`detalles` (JSON libre según la acción).
+
+---
+
+## 15. Empleados
+
+### `GET /empleados` — cualquiera autenticado
+
+Devuelve **todos** los empleados sin paginación. Solo úsalo para catálogos pequeños. Para el
+selector de empleados al crear una asignación, usa `GET /empleados/buscar`.
+
+### `GET /empleados/buscar` — cualquiera autenticado
+
+**Endpoint principal para buscar empleados.** Realiza la búsqueda en el backend, nunca descarga
+todos los empleados al frontend.
+
+**Parámetros (query string, todos opcionales):**
+
+| Param | Tipo | Default | Descripción |
+|---|---|---|---|
+| `q` | string | — | Búsqueda por nombre, identificación, winuser o cargo (coincidencia parcial, insensible a mayúsculas) |
+| `page` | number | 1 | Página (mínimo 1) |
+| `limit` | number | 10 | Elementos por página (máximo 50) |
+| `estadoLaboral` | string | — | Filtrar por `ACTIVO` o `INACTIVO` |
+
+```
+GET /empleados/buscar?q=jose&page=1&limit=10
+GET /empleados/buscar?q=12345&estadoLaboral=ACTIVO
+GET /empleados/buscar?q=perez&limit=20
+```
+
+```json
+// Response 200
+{
+  "items": [
+    {
+      "id": 42,
+      "identificacion": "1234567890",
+      "nombre": "Jose Luis Fandiño",
+      "area": "OPERACIONES",
+      "cargo": "Soporte IT",
+      "estadoLaboral": "ACTIVO"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 10,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+
+> **Importante:** los campos `area` y `cargo` pueden ser `null` si el empleado no tiene área
+> asignada o no tiene cargo registrado.
+
+### `GET /empleados/:id` — cualquiera autenticado (incluye `area` y sus `asignaciones` con `activo`)
+
+### `POST /empleados` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "identificacion": "1234567890", "nombre": "Juan Pérez", "idArea": 3, "cargo": "Analista", "estadoLaboral": "ACTIVO" }
+```
+
+### `GET /empleados/inactivos-con-activos` — `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA`
+
+Empleados inactivos que todavía tienen activos sin devolver — vista de control para gestión de
+retiros.
+
+```json
+[
+  {
+    "id": 45, "nombre": "...", "identificacion": "...", "area": "OPERACIONES", "cargo": "...",
+    "estadoLaboral": "INACTIVO", "diasDesdeDesactivacion": 12,
+    "activosPendientes": [
+      { "numeroActivo": "1528-38535", "marca": "LOGITECH", "modelo": null, "identificadorPadre": "LOGITECH", "estadoActual": "ASIGNADO", "fechaUltimaAsignacion": "..." }
+    ]
+  }
+]
+```
+
+### `POST /empleados/sincronizar` — `ADMIN_SISTEMA` (el "botón" de actualizar el cubo de RRHH)
+
+```json
+{}
+```
+Body opcional (`{ "filePath": "..." }` solo para apuntar a un archivo distinto al configurado en
+`CUBO_EMPLEADOS_PATH`). Es de **solo lectura** sobre el Excel del cubo. Hace todo el pipeline:
+lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
+retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
+registrado.
+
+```json
+// Response 200
+{
+  "sincronizacionCubo": { "archivo": "...", "totalFilas": 34174, "nuevos": 0, "actualizados": 12, "retirados": 3, "sinCambios": 34150, "inconsistencias": [] },
+  "analisisDescuentos": {
+    "empleadosRetiradosConDiademas": 2291,
+    "asignacionesAnalizadas": 1652,
+    "clasificaciones": { "SIN_DEVOLUCION": 1266, "DEFECTO": 207, "DESGASTE_USO": 164, "DANO_FISICO": 14, "PERDIDA": 1 },
+    "casosParaRevision": [
+      { "empleado": { "id": 45, "identificacion": "...", "nombre": "..." }, "activo": { "id": 45, "numeroActivo": "1528-38535" }, "clasificacion": "SIN_DEVOLUCION", "fechaAsignacion": "...", "fechaDevolucion": null, "observacionesDevolucion": null }
+    ]
+  }
+}
+```
+**Importante:** esto **no crea descuentos automáticamente** — solo clasifica y lista candidatos
+para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
+`tipoSolicitud: "DESCUENTO"`).
+
+### `GET /empleados/casos-descuento` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
+
+Igual al bloque `analisisDescuentos` de arriba, pero sin releer el Excel (para refrescar la lista
+tras ajustar reglas, sin volver a sincronizar todo el cubo).
+
+---
+
+## 16. Actas — dos sistemas distintos, no confundir
+
+### 16.1. `GET /actas` (trazabilidad interna, ligada a Asignacion)
+
+Cada asignación/devolución del flujo diario (sección 12) genera automáticamente una fila aquí —
+es un log interno, no el documento PDF firmado.
+
+```
+GET /actas?desde=2026-01-01&hasta=2026-12-31
+```
+```json
+[
+  { "id": 301, "tipoMovimiento": "ASIGNACION", "fechaGeneracion": "...", "asignacion": { "activo": {...}, "empleado": {...} }, "usuario": {...} }
+]
+```
+`desde`/`hasta` opcionales (ISO). No requiere rol especial además de estar autenticado.
+
+### 16.2. `/actas-generador` (el PDF oficial, con firmas) — `ADMIN_ACTIVOS_TI`  `ADMIN_SISTEMA`  `TECNICO`
+
+Este es el que genera el **documento Excel→PDF real**, con las plantillas oficiales de la
+empresa, firmas digitales incrustadas, y lo guarda en almacenamiento persistente (ver
+`DEPLOYMENT.md` para el detalle de dónde vive físicamente).
+
+### 16.2.1. Generación ASÍNCRONA — leer antes de integrar
+
+`POST /actas-generador/generar` **ya no espera a que el PDF esté listo para responder**. La
+conversión real (Excel → PDF vía LibreOffice) tarda unos ~20 segundos; el backend responde de
+inmediato (bajo 100ms) con el acta en estado `"PROCESANDO"`, y el frontend debe hacer **polling**
+a `GET /actas-generador/:id/estado` hasta que quede `"LISTA"` (o `"ERROR"`).
+
+Flujo esperado en el frontend:
+
+```
+1. POST /actas-generador/generar        -> { id, estado: "PROCESANDO", urlEstado, ... }
+2. Mostrar "Generando acta..." (spinner/estado de carga)
+3. Cada 1-2s: GET /actas-generador/:id/estado (usa el mismo "urlEstado" que devolvió el paso 1)
+4. Cuando estado === "LISTA"  -> usar "urlDescarga" para mostrar/descargar el PDF
+   Cuando estado === "ERROR"  -> mostrar "mensajeError" y ofrecer reintentar
+```
+
+`POST /actas-generador/generar` y `GET /actas-generador/:id/estado` devuelven **exactamente el
+mismo shape** — el frontend puede reutilizar un solo tipo/parser para ambos:
+
+```json
+{
+  "id": 15,
+  "success": true,
+  "estado": "PROCESANDO",
+  "yaExistia": false,
+  "tipoActivo": "DIADEMA",
+  "tipoOperacion": "DEVOLUCION",
+  "consecutivo": "772-180926-4444",
+  "version": 1,
+  "archivo": null,
+  "ruta": null,
+  "firmaQuienEntrega": null,
+  "firmaQuienRecibe": null,
+  "urlDescarga": null,
+  "urlEstado": "/api/v1/actas-generador/15/estado",
+  "mensajeError": null
+}
+```
+
+`estado` es uno de `"PROCESANDO"` / `"LISTA"` / `"ERROR"`:
+- **`PROCESANDO`**: `archivo`, `ruta` y `urlDescarga` vienen `null`. Seguir haciendo polling.
+- **`LISTA`**: ya están pobladas todas las rutas y `urlDescarga` apunta al PDF descargable.
+- **`ERROR`**: la generación falló (ej. LibreOffice no pudo convertir); `mensajeError` trae el
+  detalle. Ofrecer al usuario volver a intentar (mismo `POST /generar` con el mismo body — ver
+  comportamiento de reintento más abajo).
+
+**Doble-click / reintentar el mismo request mientras está `PROCESANDO`:** el backend detecta que
+ya existe un acta con el mismo `tipoActivo`+`tipoOperacion`+`consecutivo` en curso y devuelve el
+mismo registro (mismo `id`, `estado: "PROCESANDO"`) en vez de disparar una segunda conversión —
+es seguro reintentar el `POST` sin duplicar trabajo.
+
+#### `POST /actas-generador/generar`
+
+```json
+{
+  "tipoActivo": "DIADEMA",
+  "tipoOperacion": "ASIGNACION",
+  "sede": "772",
+  "idRegistro": 1234,
+  "fecha": "2026-09-17",
+  "activo": {
+    "marca": "Logitech",
+    "serial": "ABC123",
+    "placaActivo": "AQ-00123",
+    "valor": 150000,
+    "tipoDiadema": "USB"
+  },
+  "asignacion": { "tipo": "PERMANENTE" },
+  "empleadoEntrega": { "nombre": "(se ignora en ASIGNACION, ver nota)", "documento": "900123456", "cargo": "Administrador de Activos TI" },
+  "empleadoRecibe": { "nombre": "Juan Perez", "documento": "789012", "cargo": "Analista", "companiaProceso": "Operaciones" },
+  "firmaQuienEntrega": "data:image/png;base64,iVBORw0KGgo...",
+  "firmaQuienRecibe": "data:image/png;base64,iVBORw0KGgo..."
+}
+```
+
+Campos por `tipoOperacion`:
+
+| Campo | ASIGNACION | DEVOLUCION |
+|---|---|---|
+| `asignacion.tipo` | **obligatorio** (`TEMPORAL`/`PERMANENTE`) | no aplica |
+| `activo.estadoDiadema` | no aplica | **obligatorio** (`"CON NOVEDAD"` / `"SIN NOVEDAD"`) |
+| `observaciones` | no aplica | opcional, texto libre |
+| `firmaQuienEntrega` / `firmaQuienRecibe` | **ambas obligatorias** | opcionales |
+
+**Importante sobre `empleadoEntrega` en una ASIGNACION:** el backend **ignora** el `nombre` que
+mandes ahí y lo reemplaza por el nombre del usuario autenticado (quien está logueado con el
+token). Esto es intencional — el frontend no puede hacerse pasar por otra persona como "quien
+entrega"; solo captura la firma, la identidad la determina el token.
+
+**Formato de las firmas:** string `data:image/<png|jpeg>;base64,<contenido>` — típicamente lo que
+devuelve un `<canvas>.toDataURL('image/png')` en el navegador. Máximo ~3MB decodificado.
+
+Toda la validación (DTO, firmas, identidad de quien entrega) sigue siendo **síncrona**: si algo
+está mal formado, la respuesta sigue siendo un `400` inmediato, igual que antes. Solo la
+conversión a PDF en sí pasó a ser asíncrona.
+
+```json
+// Response 201 — recién creada, todavía generándose
+{
+  "id": 15,
+  "success": true,
+  "estado": "PROCESANDO",
+  "yaExistia": false,
+  "tipoActivo": "DIADEMA",
+  "tipoOperacion": "DEVOLUCION",
+  "consecutivo": "772-180926-4444",
+  "version": 1,
+  "archivo": null,
+  "ruta": null,
+  "firmaQuienEntrega": null,
+  "firmaQuienRecibe": null,
+  "urlDescarga": null,
+  "urlEstado": "/api/v1/actas-generador/15/estado",
+  "mensajeError": null
+}
+```
+- Si ya existe un acta **LISTA** para el mismo `tipoActivo`+`tipoOperacion`+`consecutivo` (mismo
+  `sede`+`fecha`+`idRegistro`), la llamada **no duplica** — devuelve de inmediato
+  `"yaExistia": true`, `"estado": "LISTA"` y los datos del acta ya generada (sin pasar por
+  `PROCESANDO`). Para forzar una nueva versión (ej. corrigiendo un dato), agregar
+  `"regenerar": true` al body.
+- `ruta`/`firmaQuien...` son rutas internas del servidor — **el frontend no las usa
+  directamente**, son solo informativas. Para mostrar/descargar el PDF, usar siempre
+  `urlDescarga` (una vez `estado === "LISTA"`).
+
+Errores propios de este endpoint (`400`, síncronos, antes de que empiece a generarse):
+- `Falta "firmaQuienEntrega": es obligatoria para generar el acta de entrega de diadema.`
+- `Falta "firmaQuienRecibe": es obligatoria...`
+- `firmaQuienEntrega debe ser una imagen PNG o JPEG en base64: "data:image/png;base64,...."`
+  (formato del string mal armado)
+- `firmaQuienEntrega: el contenido de la imagen no corresponde a un PNG/JPEG válido...`
+  (el string decodifica a algo que no es realmente una imagen)
+- `No hay un generador de actas registrado para tipoActivo="PC" + tipoOperacion="ASIGNACION"`
+  (combinación aún no implementada — hoy solo existe DIADEMA×ASIGNACION y DIADEMA×DEVOLUCION)
+
+#### `GET /actas-generador/:id/estado`
+
+Consulta el estado de un acta sin volver a generarla (es lo que se usa para el polling). Mismo
+shape de respuesta que `POST /generar` (ver arriba). `404` si el `id` no existe.
+
+#### `GET /actas-generador/:id/archivo`
+
+Descarga el PDF ya generado (no genera nada nuevo). Devuelve el binario con
+`Content-Type: application/pdf` y `Content-Disposition: inline`. En el navegador, para
+mostrarlo o descargarlo:
+
+```js
+const res = await fetch(`${BASE_URL}/actas-generador/${id}/archivo`, {
+  headers: { Authorization: `Bearer ${accessToken}` },
+});
+const blob = await res.blob();
+const url = URL.createObjectURL(blob);
+window.open(url); // o asignarlo a un <a download> / <iframe>
+```
+- `404` si el acta no existe, o si el archivo ya no está en el almacenamiento del servidor.
+- **`409`** si el acta todavía está `PROCESANDO` (no llamar este endpoint hasta que
+  `GET /:id/estado` devuelva `"LISTA"`) o si terminó en `"ERROR"` (el mensaje del `409` trae el
+  detalle del fallo).
+
+---
+
+## 17. Catálogo de enums (valores exactos, sensibles a mayúsculas)
+
+| Enum | Valores |
+|---|---|
+| `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
+| `EstadoLaboral` | `ACTIVO`, `INACTIVO` |
+| `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
+| `TipoSolicitud` | `BAJA`, `DESCUENTO` |
+| `EstadoSolicitud` | `PENDIENTE`, `APROBADA`, `RECHAZADA` |
+| `TipoMovimiento` (actas internas) | `ASIGNACION`, `DEVOLUCION` |
+| `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `INVITADO` |
+| `ClasificacionMovimiento` (cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION` |
+| `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
+| `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
+| `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
+
+---
+
+## 18. Flujo end-to-end recomendado: asignar una diadema con acta firmada
+
+```
+1. GET /empleados/buscar?q=nombre                → buscar y seleccionar el empleado receptor
+2. GET /activos/disponibles?q=LOGI                → elegir la unidad física disponible a entregar
+3. POST /asignaciones                             → registra la asignación en el sistema
+     { idActivo, idEmpleado, tipoAsignacion }
+4. Capturar en el frontend (canvas) la firma de quien entrega y de quien recibe
+5. POST /actas-generador/generar                  → genera el PDF oficial firmado
+     { tipoActivo: "DIADEMA", tipoOperacion: "ASIGNACION", sede, idRegistro, fecha,
+       activo: {...}, asignacion: { tipo }, empleadoEntrega, empleadoRecibe,
+       firmaQuienEntrega, firmaQuienRecibe }
+6. Usar la "urlDescarga" de la respuesta para mostrar/descargar el PDF al usuario
+7. GET /activos/estadisticas                      → refrescar las tarjetas del dashboard
+```
+
+Para la devolución, el mismo patrón con `PATCH /asignaciones/:id/devolucion` (paso 3) y
+`tipoOperacion: "DEVOLUCION"` (paso 5) — las firmas ahí son opcionales.
+
+---
+
+## 19. Swagger UI (Documentación interactiva)
+
+El backend expone Swagger UI en:
+
+```
+http://localhost:3001/api/docs
+```
+
+Allí puedes:
+- Ver todos los endpoints disponibles con sus parámetros.
+- Probar requests directamente desde el navegador.
+- Ver los DTOs de request/response documentados.
+- Copiar ejemplos de cURL.
+
+> **Nota:** para autenticarte en Swagger, primero haz login vía `POST /auth/login` y copia el
+> valor de la cookie `aqi_access_token` desde las DevTools del navegador (Application → Cookies).
+> Luego en Swagger, haz clic en "Authorize" y pega el token.

@@ -1,0 +1,324 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import * as path from 'path';
+import * as fs from 'fs/promises';
+import { randomUUID } from 'crypto';
+import { ActaDocumento, EstadoActaDocumento, TipoOperacionActa } from '@prisma/client';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { GenerarActaDto } from '../dto/generar-acta.dto';
+import { ACTA_GENERATORS, FirmasParaActa } from '../interfaces/acta-generator.interface';
+import type { ActaGenerator } from '../interfaces/acta-generator.interface';
+import { ConsecutivoService } from './consecutivo.service';
+import { TemplateService } from './template.service';
+import { PdfService } from './pdf.service';
+import { StorageService } from './storage.service';
+import { FirmaService } from './firma.service';
+import { construirNombreActa, construirNombreFirma } from './nombre-archivo.util';
+
+export interface ResultadoGeneracionActa {
+  id: number;
+  success: true;
+  estado: EstadoActaDocumento;
+  yaExistia: boolean;
+  tipoActivo: string;
+  tipoOperacion: string;
+  consecutivo: string;
+  version: number;
+  /** null mientras estado="PROCESANDO" o "ERROR" (todavía no hay archivo). */
+  archivo: string | null;
+  /** Ruta RELATIVA a ACTAS_STORAGE_PATH. No se expone la ruta absoluta del servidor. */
+  ruta: string | null;
+  firmaQuienEntrega: string | null;
+  firmaQuienRecibe: string | null;
+  /** Endpoint autenticado para descargar el PDF. Solo presente cuando estado="LISTA". */
+  urlDescarga: string | null;
+  /** Endpoint para hacer polling del estado mientras se genera. */
+  urlEstado: string;
+  /** Detalle del fallo cuando estado="ERROR". */
+  mensajeError: string | null;
+}
+
+/**
+ * Orquestador (ActaService del requerimiento): determina tipo de activo + operación, calcula
+ * el consecutivo, elige el generador correspondiente, rellena la plantilla, genera el PDF, lo
+ * guarda en la carpeta compartida y registra el documento. No conoce el detalle de ningún tipo
+ * de activo en particular (eso vive en cada Generator).
+ */
+@Injectable()
+export class ActasGeneradorService {
+  private readonly logger = new Logger(ActasGeneradorService.name);
+  private readonly generadoresPorClave = new Map<string, ActaGenerator>();
+
+  constructor(
+    @Inject(ACTA_GENERATORS) generadores: ActaGenerator[],
+    private readonly prisma: PrismaService,
+    private readonly consecutivoService: ConsecutivoService,
+    private readonly templateService: TemplateService,
+    private readonly pdfService: PdfService,
+    private readonly storageService: StorageService,
+    private readonly firmaService: FirmaService,
+  ) {
+    for (const g of generadores) {
+      this.generadoresPorClave.set(`${g.tipoActivo}:${g.tipoOperacion}`, g);
+    }
+  }
+
+  async generarActa(dto: GenerarActaDto, usuarioId?: number): Promise<ResultadoGeneracionActa> {
+    const generador = this.generadoresPorClave.get(`${dto.tipoActivo}:${dto.tipoOperacion}`);
+    if (!generador) {
+      throw new BadRequestException(
+        `No hay un generador de actas registrado para tipoActivo="${dto.tipoActivo}" + tipoOperacion="${dto.tipoOperacion}". ` +
+          `Tipos disponibles: ${[...this.generadoresPorClave.keys()].join(', ')}`,
+      );
+    }
+    generador.validar(dto);
+
+    const fecha = new Date(dto.fecha);
+    if (Number.isNaN(fecha.getTime())) {
+      throw new BadRequestException(`"fecha" inválida: ${dto.fecha}`);
+    }
+    const consecutivo = this.consecutivoService.generar(dto.sede, fecha, dto.idRegistro);
+
+    const existente = await this.prisma.actaDocumento.findFirst({
+      where: { tipoActivo: dto.tipoActivo, tipoOperacion: dto.tipoOperacion, consecutivo },
+      orderBy: { version: 'desc' },
+    });
+
+    // Ya está lista, o ya se está generando (evita disparar una segunda conversión si el
+    // frontend reintenta/doble-clic mientras la primera sigue en curso): se devuelve el mismo
+    // registro tal cual está, sin volver a hacer nada.
+    if (existente && !dto.regenerar && existente.estado !== EstadoActaDocumento.ERROR) {
+      return this.mapearResultado(existente, consecutivo, true);
+    }
+
+    // Identidad de quien entrega, en una ASIGNACIÓN: el backend NO confía en el nombre que
+    // mande el frontend en "empleadoEntrega" — lo reemplaza por el del usuario autenticado
+    // (JWT), que es a quien también queda asociada la firma y el registro (generadoPorUsuario).
+    if (dto.tipoOperacion === TipoOperacionActa.ASIGNACION) {
+      if (!usuarioId) {
+        throw new BadRequestException('No se pudo identificar al usuario autenticado que realiza la entrega.');
+      }
+      const usuarioAutenticado = await this.prisma.usuarioSistema.findUnique({ where: { id: usuarioId } });
+      if (!usuarioAutenticado) {
+        throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir la entrega.');
+      }
+      dto.empleadoEntrega = {
+        ...dto.empleadoEntrega,
+        nombre: usuarioAutenticado.nombre || usuarioAutenticado.email,
+      };
+    }
+
+    // Firmas: se decodifican/validan (tamaño, magic bytes) antes de responder o tocar la
+    // plantilla/el disco, para seguir devolviendo 400 de inmediato si vienen mal formadas.
+    // Cada Generator ya validó en generador.validar() si son obligatorias para este tipo.
+    const firmas: FirmasParaActa = {
+      quienEntrega: dto.firmaQuienEntrega ? this.firmaService.decodificar(dto.firmaQuienEntrega, 'firmaQuienEntrega') : undefined,
+      quienRecibe: dto.firmaQuienRecibe ? this.firmaService.decodificar(dto.firmaQuienRecibe, 'firmaQuienRecibe') : undefined,
+    };
+
+    // A partir de aquí ya no hay más validación síncrona: se reserva el registro en PROCESANDO
+    // y se responde de inmediato. La parte lenta (plantilla -> LibreOffice -> storage, ~20s)
+    // corre en segundo plano; el cliente hace polling a GET /actas-generador/:id/estado.
+    let registro: ActaDocumento;
+    if (existente && existente.estado === EstadoActaDocumento.ERROR && !dto.regenerar) {
+      // Reintento sobre el mismo intento fallido: esa versión nunca llegó a tener archivo.
+      registro = await this.prisma.actaDocumento.update({
+        where: { id: existente.id },
+        data: {
+          estado: EstadoActaDocumento.PROCESANDO,
+          mensajeError: null,
+          sede: dto.sede,
+          idRegistro: dto.idRegistro,
+          fecha,
+          generadoPorUsuario: usuarioId,
+        },
+      });
+    } else {
+      const version = existente ? existente.version + 1 : 1;
+      registro = await this.prisma.actaDocumento.create({
+        data: {
+          tipoActivo: dto.tipoActivo,
+          tipoOperacion: dto.tipoOperacion,
+          sede: dto.sede,
+          idRegistro: dto.idRegistro,
+          fecha,
+          consecutivo,
+          version,
+          estado: EstadoActaDocumento.PROCESANDO,
+          generadoPorUsuario: usuarioId,
+        },
+      });
+    }
+
+    this.procesarEnSegundoPlano(registro.id, dto, generador, consecutivo, fecha, registro.version, firmas).catch((err) => {
+      this.logger.error(`Fallo no controlado generando el acta id=${registro.id}: ${(err as Error).message}`);
+    });
+
+    return this.mapearResultado(registro, consecutivo, Boolean(existente));
+  }
+
+  /**
+   * Trabajo pesado (plantilla -> PDF vía LibreOffice -> storage), corrido sin bloquear la
+   * respuesta HTTP de generarActa(). Deja el registro en LISTA (con el archivo) o en ERROR
+   * (con el detalle), nunca lo deja en PROCESANDO para siempre salvo caída del proceso.
+   */
+  private async procesarEnSegundoPlano(
+    id: number,
+    dto: GenerarActaDto,
+    generador: ActaGenerator,
+    consecutivo: string,
+    fecha: Date,
+    version: number,
+    firmas: FirmasParaActa,
+  ): Promise<void> {
+    const directorioTemporal = path.join(this.storageService.raizTemporal(), randomUUID());
+    await fs.mkdir(directorioTemporal, { recursive: true });
+
+    // Se lleva registro de lo que ya se escribió en disco para poder deshacerlo si falla un paso
+    // posterior: nunca debe quedar un archivo huérfano sin su registro en BD, ni al revés.
+    const archivosEscritos: string[] = [];
+
+    try {
+      const { workbook, worksheet } = await this.templateService.cargar(generador.plantillaArchivo, generador.plantillaHoja);
+      generador.rellenar(worksheet, dto, consecutivo, firmas);
+
+      const rutaXlsxTemporal = path.join(directorioTemporal, 'acta.xlsx');
+      await this.templateService.guardarTemporal(workbook, rutaXlsxTemporal);
+
+      const rutaPdfTemporal = await this.pdfService.convertirAPdf(rutaXlsxTemporal, directorioTemporal);
+
+      const nombreArchivo = construirNombreActa({
+        tipoActivo: dto.tipoActivo,
+        tipoOperacion: dto.tipoOperacion,
+        consecutivo,
+        fecha,
+        version,
+      });
+      // El registro de este id/versión todavía no tiene archivo propio (o falló antes de
+      // tenerlo), así que siempre se permite escribir en su ruta destino.
+      const { rutaRelativa, tamanoBytes } = await this.storageService.guardarActa(rutaPdfTemporal, fecha, nombreArchivo, true);
+      archivosEscritos.push(rutaRelativa);
+
+      let rutaFirmaQuienEntrega: string | null = null;
+      let rutaFirmaQuienRecibe: string | null = null;
+      if (firmas.quienEntrega) {
+        rutaFirmaQuienEntrega = await this.storageService.guardarFirma(
+          firmas.quienEntrega.buffer,
+          'ENTREGA',
+          fecha,
+          construirNombreFirma({ quien: 'ENTREGA', consecutivo, fecha, version, extension: firmas.quienEntrega.extension }),
+        );
+        archivosEscritos.push(rutaFirmaQuienEntrega);
+      }
+      if (firmas.quienRecibe) {
+        rutaFirmaQuienRecibe = await this.storageService.guardarFirma(
+          firmas.quienRecibe.buffer,
+          'RECIBE',
+          fecha,
+          construirNombreFirma({ quien: 'RECIBE', consecutivo, fecha, version, extension: firmas.quienRecibe.extension }),
+        );
+        archivosEscritos.push(rutaFirmaQuienRecibe);
+      }
+
+      try {
+        await this.prisma.actaDocumento.update({
+          where: { id },
+          data: {
+            estado: EstadoActaDocumento.LISTA,
+            mensajeError: null,
+            nombreArchivo,
+            rutaArchivo: rutaRelativa,
+            archivoMimeType: 'application/pdf',
+            archivoTamanoBytes: tamanoBytes,
+            rutaFirmaQuienEntrega,
+            rutaFirmaQuienRecibe,
+          },
+        });
+      } catch (err) {
+        // El archivo se guardó pero la BD falló: se revierte el almacenamiento para no dejar
+        // documentos sin registro (el acta NO queda "generada correctamente").
+        for (const ruta of archivosEscritos) await this.storageService.eliminar(ruta);
+        this.logger.error(`Se revirtieron ${archivosEscritos.length} archivo(s) tras fallar el registro en BD: ${(err as Error).message}`);
+        throw new InternalServerErrorException('No se pudo registrar el acta generada; no se guardó ningún documento.');
+      }
+    } catch (err) {
+      for (const ruta of archivosEscritos) await this.storageService.eliminar(ruta);
+      const mensaje = err instanceof Error ? err.message : 'Error desconocido generando el acta.';
+      this.logger.error(`Error generando acta id=${id}: ${mensaje}`);
+      await this.prisma.actaDocumento
+        .update({ where: { id }, data: { estado: EstadoActaDocumento.ERROR, mensajeError: mensaje } })
+        .catch((e) => this.logger.error(`No se pudo marcar el acta id=${id} como ERROR: ${(e as Error).message}`));
+    } finally {
+      await fs.rm(directorioTemporal, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  private mapearResultado(doc: ActaDocumento, consecutivo: string, yaExistia: boolean): ResultadoGeneracionActa {
+    return {
+      id: doc.id,
+      success: true,
+      estado: doc.estado,
+      yaExistia,
+      tipoActivo: doc.tipoActivo,
+      tipoOperacion: doc.tipoOperacion,
+      consecutivo,
+      version: doc.version,
+      archivo: doc.nombreArchivo,
+      ruta: doc.rutaArchivo,
+      firmaQuienEntrega: doc.rutaFirmaQuienEntrega,
+      firmaQuienRecibe: doc.rutaFirmaQuienRecibe,
+      urlDescarga: doc.estado === EstadoActaDocumento.LISTA ? `/api/v1/actas-generador/${doc.id}/archivo` : null,
+      urlEstado: `/api/v1/actas-generador/${doc.id}/estado`,
+      mensajeError: doc.mensajeError,
+    };
+  }
+
+  /** Para que el frontend haga polling mientras estado="PROCESANDO". */
+  async obtenerEstado(id: number): Promise<ResultadoGeneracionActa> {
+    const documento = await this.prisma.actaDocumento.findUnique({ where: { id } });
+    if (!documento) {
+      throw new NotFoundException(`No existe un acta con id=${id}.`);
+    }
+    return this.mapearResultado(documento, documento.consecutivo, true);
+  }
+
+  /**
+   * Lectura del PDF ya generado (no vuelve a generarlo). Solo resuelve la ruta guardada en
+   * ActaDocumento y confirma que el archivo todavía exista en la carpeta compartida.
+   */
+  async obtenerArchivo(
+    id: number,
+  ): Promise<{ ruta: string; nombreArchivo: string; mimeType: string; tamanoBytes: number | null }> {
+    const documento = await this.prisma.actaDocumento.findUnique({ where: { id } });
+    if (!documento) {
+      throw new NotFoundException(`No existe un acta generada con id=${id}.`);
+    }
+    if (documento.estado === EstadoActaDocumento.PROCESANDO) {
+      throw new ConflictException(`El acta id=${id} todavía se está generando. Consulta GET /actas-generador/${id}/estado.`);
+    }
+    if (documento.estado === EstadoActaDocumento.ERROR || !documento.rutaArchivo || !documento.nombreArchivo) {
+      throw new ConflictException(`La generación del acta id=${id} falló: ${documento.mensajeError ?? 'error desconocido'}.`);
+    }
+
+    // La ruta NUNCA viene del cliente: se toma de la BD y se resuelve contra la raíz de
+    // almacenamiento, que además valida que no se escape de ella (path traversal).
+    const rutaAbsoluta = this.storageService.resolverRutaAbsoluta(documento.rutaArchivo);
+    if (!(await this.storageService.existe(documento.rutaArchivo))) {
+      throw new NotFoundException(`El archivo del acta id=${id} ya no existe en el almacenamiento.`);
+    }
+
+    return {
+      ruta: rutaAbsoluta,
+      nombreArchivo: documento.nombreArchivo,
+      mimeType: documento.archivoMimeType,
+      tamanoBytes: documento.archivoTamanoBytes ?? (await this.storageService.tamanoBytes(documento.rutaArchivo)),
+    };
+  }
+}

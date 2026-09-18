@@ -1,13 +1,22 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
+import type { Request } from 'express';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { ACCESS_TOKEN_COOKIE } from '../cookies.util';
 
 export interface JwtPayload {
   sub: number;
   email: string;
   rol: string;
+}
+
+// La cookie HttpOnly es el mecanismo real (el frontend web nunca ve el token); el header
+// Authorization queda como fallback para clientes no-navegador (curl, un futuro cliente
+// móvil) que no pueden usar cookies.
+function extraerDeCookie(req: Request): string | null {
+  return req.cookies?.[ACCESS_TOKEN_COOKIE] ?? null;
 }
 
 @Injectable()
@@ -17,7 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly prisma: PrismaService,
   ) {
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: ExtractJwt.fromExtractors([extraerDeCookie, ExtractJwt.fromAuthHeaderAsBearerToken()]),
       ignoreExpiration: false,
       secretOrKey: config.get<string>('JWT_ACCESS_SECRET')!,
     });

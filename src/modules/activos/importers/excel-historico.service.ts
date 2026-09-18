@@ -69,6 +69,25 @@ export class ExcelHistoricoActivosService {
     let devolucionesCreadas = 0;
     let empleadosNoEncontrados = 0;
 
+    // Cache de TipoActivo por identificadorPadre normalizado, para no repetir upserts por cada fila.
+    const tipoActivoCache = new Map<string, number>();
+    const resolverIdTipoActivo = async (marcaCruda: string | undefined, modeloCrudo: string | undefined): Promise<number> => {
+      const marca = (marcaCruda ?? 'No especificada').trim() || 'No especificada';
+      const modelo = modeloCrudo?.trim() || undefined;
+      const identificadorPadre = (modelo ? `${marca}-${modelo}` : marca).toUpperCase();
+
+      const cacheado = tipoActivoCache.get(identificadorPadre);
+      if (cacheado) return cacheado;
+
+      const tipoActivo = await this.prisma.tipoActivo.upsert({
+        where: { idCategoriaActivo_identificadorPadre: { idCategoriaActivo: categoriaActivoId, identificadorPadre } },
+        update: {},
+        create: { idCategoriaActivo: categoriaActivoId, identificadorPadre, marca: marca.toUpperCase(), modelo },
+      });
+      tipoActivoCache.set(identificadorPadre, tipoActivo.id);
+      return tipoActivo.id;
+    };
+
     // Agrupamos asignaciones por activo y las ordenamos por fecha para procesarlas en orden.
     const asignacionesPorActivo = new Map<string, FilaAsignacionExcel[]>();
     for (const fila of asignaciones) {
@@ -84,12 +103,12 @@ export class ExcelHistoricoActivosService {
 
       let activo = await this.prisma.activo.findUnique({ where: { numeroActivo } });
       if (!activo) {
+        const idTipoActivo = await resolverIdTipoActivo(filasAsignacion[0].marca, filasAsignacion[0].modelo);
         activo = await this.prisma.activo.create({
           data: {
             numeroActivo,
             idCategoriaActivo: categoriaActivoId,
-            marca: filasAsignacion[0].marca ?? 'No especificada',
-            modelo: filasAsignacion[0].modelo,
+            idTipoActivo,
             fechaIngreso: this.parseFecha(filasAsignacion[0].fecha_asignacion),
             idEstado: estadoDisponible.id,
           },

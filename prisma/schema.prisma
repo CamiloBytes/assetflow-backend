@@ -66,6 +66,29 @@ enum RolNombre {
   ADMIN_SISTEMA
   ADMIN_ACTIVOS_TI
   TECNICO
+  INVITADO
+}
+
+// ==========================================================
+// GENERADOR DE ACTAS PDF (servicio independiente, por tipo de activo)
+// ==========================================================
+
+enum TipoActivoActa {
+  DIADEMA
+  PC
+  PANTALLA
+  OTRO
+}
+
+enum TipoOperacionActa {
+  ASIGNACION
+  DEVOLUCION
+}
+
+enum EstadoActaDocumento {
+  PROCESANDO // fila creada, generación (plantilla -> PDF -> storage) corriendo en segundo plano
+  LISTA      // archivo generado y disponible para descarga
+  ERROR      // falló la generación; ver mensajeError. No hay archivo asociado.
 }
 
 // ==========================================================
@@ -101,6 +124,7 @@ model UsuarioSistema {
   solicitudesResueltas  Solicitud[] @relation("aprobador")
   actasGeneradas        Acta[]
   historial             HistorialActivo[]
+  actasDocumentosGenerados ActaDocumento[]
 
   @@map("usuarios_sistema")
 }
@@ -181,8 +205,32 @@ model CategoriaActivo {
   descripcion       String?
 
   activos           Activo[]
+  tiposActivo       TipoActivo[]
 
   @@map("categorias_activo")
+}
+
+// Agrupa unidades físicas (Activo) por tipo/referencia dentro de una categoría: "LOGITECH",
+// "LOGITECH-H390", "JABRA-EVOLVE2". El identificador físico de cada unidad sigue siendo
+// Activo.numeroActivo; TipoActivo es el "padre" que agrupa, no reemplaza nada.
+// No se relaciona con LoteCompra/LoteCarga directamente: un mismo TipoActivo puede tener
+// unidades repartidas en varios lotes distintos (eso ya lo resuelve Activo.idLoteCompra/idLoteCarga).
+model TipoActivo {
+  id                 Int             @id @default(autoincrement())
+  idCategoriaActivo  Int             @map("id_categoria_activo")
+  categoria          CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
+  identificadorPadre String          @map("identificador_padre")
+  marca              String
+  modelo             String?
+  descripcion        String?
+  createdAt          DateTime        @default(now()) @map("create_up")
+  updatedAt          DateTime        @updatedAt @map("update_up")
+
+  activos            Activo[]
+
+  @@unique([idCategoriaActivo, identificadorPadre])
+  @@index([marca, modelo])
+  @@map("tipos_activo")
 }
 
 model Estado {
@@ -222,8 +270,8 @@ model Activo {
   loteCompra            LoteCompra? @relation(fields: [idLoteCompra], references: [id])
   idLoteCarga           Int?      @map("id_lote_carga")
   loteCarga             LoteCarga? @relation(fields: [idLoteCarga], references: [id])
-  marca                 String
-  modelo                String?
+  idTipoActivo          Int       @map("id_tipo_activo")
+  tipoActivo            TipoActivo @relation(fields: [idTipoActivo], references: [id])
   serial                String?   @unique
   fechaIngreso          DateTime  @map("fecha_ingreso")
   valorActivo           Decimal?  @map("valor_activo") @db.Decimal(14, 2)
@@ -238,6 +286,9 @@ model Activo {
   solicitudes           Solicitud[]
   historial             HistorialActivo[]
 
+  @@index([idTipoActivo, idEstado])
+  @@index([idLoteCarga, idTipoActivo])
+  @@index([idLoteCompra, idTipoActivo])
   @@map("activos")
 }
 
@@ -316,4 +367,46 @@ model HistorialActivo {
   fechaAccion DateTime @default(now()) @map("fecha_accion")
 
   @@map("historial_activos")
+}
+
+// ==========================================================
+// DOCUMENTOS GENERADOS POR EL GENERADOR DE ACTAS PDF
+// ==========================================================
+
+// Registro de cada acta PDF generada por el servicio independiente de actas (ver módulo
+// actas-generador). Consecutivo propio (SEDE-DDMMAA-ID), independiente de Acta/HistorialActivo.
+// "version" permite regenerar explícitamente sin duplicar silenciosamente (ver punto 20 del
+// requerimiento: no crear duplicados sin una acción explícita de regeneración).
+model ActaDocumento {
+  id                Int               @id @default(autoincrement())
+  tipoActivo        TipoActivoActa    @map("tipo_activo")
+  tipoOperacion     TipoOperacionActa @map("tipo_operacion")
+  sede              String
+  idRegistro        Int               @map("id_registro")
+  fecha             DateTime
+  consecutivo       String
+  version           Int               @default(1)
+  // La generación real (plantilla -> LibreOffice -> storage) corre en segundo plano y puede
+  // tardar ~20s; el registro se crea en PROCESANDO antes de eso y el cliente hace polling a
+  // GET /actas-generador/:id/estado. nombreArchivo/rutaArchivo quedan null hasta quedar LISTA.
+  estado            EstadoActaDocumento @default(PROCESANDO)
+  mensajeError      String?           @map("mensaje_error")
+  nombreArchivo     String?           @map("nombre_archivo")
+  // Ruta RELATIVA a ACTAS_STORAGE_PATH (ej. "actas/2026/09/ACTA-....pdf"). Nunca absoluta: si
+  // cambia la ubicación física del almacenamiento no hay que tocar ningún registro.
+  rutaArchivo       String?           @map("ruta_archivo")
+  archivoMimeType   String            @default("application/pdf") @map("archivo_mime_type")
+  archivoTamanoBytes Int?             @map("archivo_tamano_bytes")
+  generadoPorUsuario Int?             @map("generado_por_usuario")
+  usuario           UsuarioSistema?   @relation(fields: [generadoPorUsuario], references: [id])
+  // Firmas capturadas en el frontend (canvas), guardadas como archivo de imagen (no Base64 en la
+  // fila) y referenciadas aquí por ruta RELATIVA a ACTAS_STORAGE_PATH (ej. "firmas/entrega/...").
+  // Nullable: las actas históricas y las de tipos/operaciones que no piden firma (ej. devolución)
+  // quedan sin estos valores sin romper nada.
+  rutaFirmaQuienEntrega String?        @map("ruta_firma_quien_entrega")
+  rutaFirmaQuienRecibe  String?        @map("ruta_firma_quien_recibe")
+  createdAt         DateTime          @default(now()) @map("create_up")
+
+  @@unique([tipoActivo, tipoOperacion, consecutivo, version])
+  @@map("actas_documentos")
 }

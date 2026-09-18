@@ -9,6 +9,7 @@ async function main() {
     { nombre: RolNombre.ADMIN_SISTEMA, descripcion: 'Administra cuentas, accesos y roles de la plataforma' },
     { nombre: RolNombre.ADMIN_ACTIVOS_TI, descripcion: 'Administra el inventario de activos de TI y resuelve solicitudes' },
     { nombre: RolNombre.TECNICO, descripcion: 'Realiza asignaciones y devoluciones diarias de activos' },
+    { nombre: RolNombre.INVITADO, descripcion: 'Acceso de solo lectura/consulta, sin permisos de creación o edición' },
   ];
 
   for (const rol of roles) {
