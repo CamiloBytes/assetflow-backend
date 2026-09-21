@@ -1,11 +1,20 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoLaboral, Prisma } from '@prisma/client';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EstadoAsignacion, EstadoLaboral, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
 
+export interface ResultadoDeteccionContratacion {
+  asignacionId: number;
+  identificacion: string;
+  nombre: string;
+  idEmpleadoReal: number;
+}
+
 @Injectable()
 export class EmpleadosService {
+  private readonly logger = new Logger(EmpleadosService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   // Alta manual: útil hoy mientras se define la conexión real al cubo de RRHH.
@@ -18,6 +27,26 @@ export class EmpleadosService {
         idArea: dto.idArea,
         cargo: dto.cargo,
         estadoLaboral: dto.estadoLaboral ?? EstadoLaboral.ACTIVO,
+      },
+    });
+  }
+
+  /**
+   * Crea un registro de empleado temporal (no es empleado real del cubo RRHH).
+   * Se usa cuando se asigna una diadema a una persona que aún no está formalmente contratada.
+   */
+  async crearEmpleadoTemporal(identificacion: string, nombre: string) {
+    const existente = await this.prisma.empleado.findUnique({
+      where: { identificacion },
+    });
+    if (existente) return existente;
+
+    return this.prisma.empleado.create({
+      data: {
+        identificacion,
+        nombre,
+        estadoLaboral: EstadoLaboral.INACTIVO,
+        esTemporal: true,
       },
     });
   }
@@ -120,5 +149,100 @@ export class EmpleadosService {
         fechaUltimaAsignacion: a.fechaAsignacion,
       })),
     }));
+  }
+
+  /**
+   * Detecta empleados temporales que ahora aparecen como contratados activos en el cubo.
+   * Por cada asignación temporal con empleado esTemporal=true, busca si existe un empleado
+   * real (esTemporal=false, estadoLaboral=ACTIVO) con la misma identificación.
+   * Si lo encuentra → marca la asignación como PENDIENTE_APROBACION y vincula al empleado real.
+   */
+  async detectarContratacionesTemporales(): Promise<ResultadoDeteccionContratacion[]> {
+    const asignacionesTemporales = await this.prisma.asignacion.findMany({
+      where: {
+        tipoAsignacion: 'TEMPORAL',
+        estadoAsignacion: EstadoAsignacion.ASIGNADO,
+        empleado: { esTemporal: true },
+        fechaDevolucion: null,
+      },
+      include: { empleado: true, activo: true },
+    });
+
+    if (asignacionesTemporales.length === 0) return [];
+
+    const resultados: ResultadoDeteccionContratacion[] = [];
+
+    for (const asignacion of asignacionesTemporales) {
+      const identificacionBuscada = asignacion.identificacionPersonaTemporal
+        || asignacion.empleado.identificacion;
+
+      const empleadoReal = await this.prisma.empleado.findFirst({
+        where: {
+          identificacion: identificacionBuscada,
+          esTemporal: false,
+          estadoLaboral: EstadoLaboral.ACTIVO,
+        },
+      });
+
+      if (!empleadoReal) continue;
+
+      await this.prisma.asignacion.update({
+        where: { id: asignacion.id },
+        data: {
+          estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION,
+          fechaDeteccionContratacion: new Date(),
+          idEmpleado: empleadoReal.id,
+        },
+      });
+
+      await this.prisma.historialActivo.create({
+        data: {
+          idActivo: asignacion.idActivo,
+          accion: 'DETECCION_CONTRATACION',
+          detalles: {
+            idAsignacion: asignacion.id,
+            identificacion: identificacionBuscada,
+            empleadoTemporal: asignacion.empleado.nombre,
+            empleadoReal: empleadoReal.nombre,
+            idEmpleadoReal: empleadoReal.id,
+          },
+        },
+      });
+
+      resultados.push({
+        asignacionId: asignacion.id,
+        identificacion: identificacionBuscada,
+        nombre: empleadoReal.nombre,
+        idEmpleadoReal: empleadoReal.id,
+      });
+
+      this.logger.log(
+        `Detección de contratación: asignación #${asignacion.id} → empleado real #${empleadoReal.id} (${empleadoReal.nombre})`,
+      );
+    }
+
+    if (resultados.length > 0) {
+      this.logger.log(`Detecciones de contratación: ${resultados.length} asignación(es) marcada(s) para aprobación`);
+    }
+
+    return resultados;
+  }
+
+  /**
+   * Lista todas las asignaciones temporales que están pendientes de aprobación
+   * (estadoAsignacion = PENDIENTE_APROBACION).
+   */
+  async findAsignacionesTemporalesPendientes() {
+    return this.prisma.asignacion.findMany({
+      where: {
+        estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION,
+      },
+      include: {
+        empleado: { include: { area: true } },
+        activo: { include: { estado: true, tipoActivo: true } },
+        formador: true,
+      },
+      orderBy: { fechaDeteccionContratacion: 'asc' },
+    });
   }
 }

@@ -15,6 +15,12 @@ export class UsuariosController {
     return this.usuariosService.findAll();
   }
 
+  @Get('formadores')
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO)
+  findFormadores() {
+    return this.usuariosService.findFormadores();
+  }
+
   @Post()
   create(@Body() dto: CreateUsuarioDto) {
     return this.usuariosService.create(dto);
