@@ -49,6 +49,9 @@ pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 |---|---|---|
 | `GET /activos/disponibles` | Sí | `q`, `page`, `limit` |
 | `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral` |
+| `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
+| `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
+| `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
 | `GET /activos` | No | Filtros combinables, devuelve el set completo |
 | `GET /empleados` | No | Devuelve todos los empleados |
 
@@ -1016,6 +1019,8 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
+| `EstadoLicencia` | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
+| `TipoLicencia` | `USO`, `VOLUMEN`, `SERVICIO`, `OTRO` |
 
 ---
 
