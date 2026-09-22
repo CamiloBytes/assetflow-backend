@@ -4,3 +4,9 @@ dist
 *.log
 .DS_Store
 backups/
+
+# Almacenamiento persistente en DESARROLLO (en producción vive fuera del proyecto,
+# en ACTAS_STORAGE_PATH). Nunca debe versionarse: son documentos y firmas reales.
+storage/
+.tmp-actas/
+ACTAS/

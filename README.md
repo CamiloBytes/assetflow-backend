@@ -2,6 +2,10 @@
 
 Backend en NestJS + TypeScript + Prisma para la gestión de activos empresariales.
 
+> **¿Frontend integrando la API?** Ver [`API_FRONTEND.md`](./API_FRONTEND.md) — todos los
+> endpoints, roles, ejemplos de request/response y enums.
+> **¿Desplegando en un servidor?** Ver [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+
 ## Requisitos
 - Node.js 20+
 - PostgreSQL 14+
@@ -30,16 +34,19 @@ La API queda disponible en `http://localhost:3000/api/v1`.
 
 1. **Login** con el usuario admin creado por el seed (`admin@tuempresa.com`).
 2. Crear las **áreas**, **proveedores** y la **categoría** "Diademas" (`POST /categorias-activo`).
-3. Sincronizar **empleados** desde el Excel/cubo de RRHH (`ExcelEmpleadosService.sincronizarDesdeArchivo`,
-   expuesto como tarea programada o endpoint según decidas).
+3. Sincronizar **empleados** desde el Excel/cubo de RRHH: `POST /empleados/sincronizar`.
 4. Ejecutar la **carga histórica** de diademas: `POST /activos/carga-historica` con la ruta del Excel
    (hojas "Asignaciones" y "Devoluciones") y el id de la categoría "Diademas".
 5. A partir de ahí, el flujo diario:
+   - Crear el **tipo de activo** (marca/modelo): `POST /tipos-activo`
    - Ingreso por lote: `POST /activos/lote`
    - Asignar: `POST /asignaciones`
+   - Generar el **acta PDF firmada**: `POST /actas-generador/generar`
    - Devolver: `PATCH /asignaciones/:id/devolucion`
    - Solicitar baja/descuento: `POST /solicitudes`
    - Aprobar/rechazar: `PATCH /solicitudes/:id/aprobar` o `/rechazar`
+
+Detalle completo de cada endpoint (roles, body, ejemplos): [`API_FRONTEND.md`](./API_FRONTEND.md).
 
 ## Seguridad implementada
 
@@ -63,7 +70,11 @@ decoradores y filtros reutilizables en toda la app.
 
 - Reemplazar `CORREO_ADMIN_ACTIVOS_TI` hardcodeado en `solicitudes.service.ts` por una
   consulta real (ej: primer usuario con rol `ADMIN_ACTIVOS_TI`).
-- Endpoint/cron para disparar `ExcelEmpleadosService.sincronizarDesdeArchivo` periódicamente.
+- Endpoint/cron para disparar `ExcelEmpleadosService.sincronizarDesdeArchivo` periódicamente
+  (hoy es manual vía `POST /empleados/sincronizar`).
 - Subida de archivos (multer) para los Excel de carga histórica, con validación de tipo/tamaño.
-- Tests unitarios y e2e (estructura de `test/` lista para Jest).
-- Generación real de PDF para las actas (`actas.contenidoActa` guarda hoy solo una referencia).
+- Ampliar la cobertura de tests (hay una base con Jest en `src/**/*.spec.ts`, corre con `pnpm test`).
+
+Ya resuelto (ver `API_FRONTEND.md` y `DEPLOYMENT.md`): generación real de actas en PDF con
+firmas digitales (`actas-generador`), almacenamiento persistente configurable por variable de
+entorno (`ACTAS_STORAGE_PATH`), y agrupación de inventario por tipo/marca (`tipos-activo`).

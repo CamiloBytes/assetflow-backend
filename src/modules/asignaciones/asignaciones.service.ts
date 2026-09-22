@@ -68,7 +68,17 @@ export class AsignacionesService {
         },
       });
 
-      return { asignacion, acta };
+      return {
+        success: true,
+        message: 'Activo asignado correctamente',
+        assignment: {
+          id: asignacion.id,
+          idActivo: asignacion.idActivo,
+          idEmpleado: asignacion.idEmpleado,
+          fechaAsignacion: asignacion.fechaAsignacion,
+          tipoAsignacion: asignacion.tipoAsignacion,
+        },
+      };
     });
   }
 
@@ -122,9 +132,19 @@ export class AsignacionesService {
   }
 
   async findActivasPorEmpleado(idEmpleado: number) {
-    return this.prisma.asignacion.findMany({
+    const asignaciones = await this.prisma.asignacion.findMany({
       where: { idEmpleado, fechaDevolucion: null },
-      include: { activo: true },
+      include: { activo: { include: { tipoActivo: true } } },
     });
+
+    return asignaciones.map((a) => ({
+      ...a,
+      activo: {
+        ...a.activo,
+        marca: a.activo.tipoActivo.marca,
+        modelo: a.activo.tipoActivo.modelo,
+        identificadorPadre: a.activo.tipoActivo.identificadorPadre,
+      },
+    }));
   }
 }

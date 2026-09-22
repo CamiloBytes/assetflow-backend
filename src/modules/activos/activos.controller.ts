@@ -1,14 +1,17 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
-import { ActivosService } from './activos.service';
+import { ActivosService, FiltrosActivo } from './activos.service';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { ImportarHistoricoDto } from './dto/importar-historico.dto';
+import { AvailableAssetsDto } from './dto/available-assets.dto';
 import { ExcelHistoricoActivosService } from './importers/excel-historico.service';
 
+@ApiTags('Activos')
 @Controller({ path: 'activos', version: '1' })
 export class ActivosController {
   constructor(
@@ -18,11 +21,50 @@ export class ActivosController {
 
   // Todos los roles autenticados pueden consultar (técnicos necesitan ver inventario disponible)
   @Get()
-  findAll(@Query('estado') estado?: EstadoActivo, @Query('idCategoriaActivo') idCategoriaActivo?: string) {
-    return this.activosService.findAll({
-      estado,
-      idCategoriaActivo: idCategoriaActivo ? Number(idCategoriaActivo) : undefined,
-    });
+  findAll(
+    @Query('estado') estado?: EstadoActivo,
+    @Query('idCategoriaActivo') idCategoriaActivo?: string,
+    @Query('idTipoActivo') idTipoActivo?: string,
+    @Query('identificadorPadre') identificadorPadre?: string,
+    @Query('marca') marca?: string,
+    @Query('modelo') modelo?: string,
+    @Query('idLoteCompra') idLoteCompra?: string,
+    @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.activosService.findAll(this.parsearFiltros({
+      estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q,
+    }));
+  }
+
+  // Debe ir ANTES de ":id" (si no, Nest intentaría parsear "estadisticas" como el id numérico).
+  @Get('estadisticas')
+  @ApiOperation({ summary: 'Estadísticas del dashboard de activos' })
+  @ApiResponse({ status: 200, description: 'Estadísticas calculadas desde la base de datos' })
+  estadisticas(
+    @Query('agruparPor') agruparPor?: 'estado' | 'tipoActivo',
+    @Query('estado') estado?: EstadoActivo,
+    @Query('idCategoriaActivo') idCategoriaActivo?: string,
+    @Query('idTipoActivo') idTipoActivo?: string,
+    @Query('identificadorPadre') identificadorPadre?: string,
+    @Query('marca') marca?: string,
+    @Query('modelo') modelo?: string,
+    @Query('idLoteCompra') idLoteCompra?: string,
+    @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.activosService.estadisticas(
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      agruparPor === 'tipoActivo' ? 'tipoActivo' : 'estado',
+    );
+  }
+
+  // Debe ir ANTES de ":id" para evitar conflicto de ruta.
+  @Get('disponibles')
+  @ApiOperation({ summary: 'Activos disponibles para asignación (paginados)' })
+  @ApiResponse({ status: 200, description: 'Lista paginada de activos con estado DISPONIBLE' })
+  findDisponibles(@Query() dto: AvailableAssetsDto) {
+    return this.activosService.findDisponibles(dto);
   }
 
   @Get(':id')
@@ -51,5 +93,29 @@ export class ActivosController {
   @Post('carga-historica')
   importarHistorico(@Body() dto: ImportarHistoricoDto) {
     return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo);
+  }
+
+  private parsearFiltros(raw: {
+    estado?: EstadoActivo;
+    idCategoriaActivo?: string;
+    idTipoActivo?: string;
+    identificadorPadre?: string;
+    marca?: string;
+    modelo?: string;
+    idLoteCompra?: string;
+    idLoteCarga?: string;
+    q?: string;
+  }): FiltrosActivo {
+    return {
+      estado: raw.estado,
+      idCategoriaActivo: raw.idCategoriaActivo ? Number(raw.idCategoriaActivo) : undefined,
+      idTipoActivo: raw.idTipoActivo ? Number(raw.idTipoActivo) : undefined,
+      identificadorPadre: raw.identificadorPadre,
+      marca: raw.marca,
+      modelo: raw.modelo,
+      idLoteCompra: raw.idLoteCompra ? Number(raw.idLoteCompra) : undefined,
+      idLoteCarga: raw.idLoteCarga ? Number(raw.idLoteCarga) : undefined,
+      q: raw.q,
+    };
   }
 }

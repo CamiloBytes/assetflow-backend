@@ -1,0 +1,460 @@
+# Despliegue de AQI AssesFlow (backend)
+
+Esta guía permite dejar el backend funcionando en un servidor empresarial nuevo (Linux o
+Windows Server) **sin modificar código fuente**. Todo lo que cambia entre entornos (rutas,
+credenciales, host de BD) vive en variables de entorno (`.env`).
+
+Principio central: **la aplicación es reemplazable, los datos no**. El código (`backend/`) se
+puede borrar y reinstalar en cualquier momento. La base de datos PostgreSQL y la carpeta de
+almacenamiento (`ACTAS_STORAGE_PATH`) son las dos cosas persistentes de la empresa — nunca deben
+vivir dentro del directorio de la aplicación, y ambas deben estar en la estrategia de backup.
+
+```
+Servidor
+│
+├── Aplicación               (se reemplaza en cada actualización)
+│   └── /opt/aqi-assesflow/backend/      (Linux)
+│   └── D:\AQI-AssesFlow\backend\        (Windows)
+│
+└── Datos persistentes        (sobreviven a cualquier actualización)
+    ├── PostgreSQL             (otro servicio, con su propio backup)
+    └── /var/lib/aqi-assesflow/storage/    (Linux)
+        D:\AQI-AssesFlow\storage\          (Windows)
+        └── actas/AAAA/MM/*.pdf
+        └── firmas/entrega|recibe/AAAA/MM/*.png
+```
+
+---
+
+## 1. Requisitos
+
+| Componente | Versión / detalle |
+|---|---|
+| Sistema operativo | Linux (Ubuntu 22.04+/Debian 12+ recomendado) o Windows Server 2019+ |
+| Node.js | 20.x LTS o superior (probado en desarrollo con 24.x) |
+| Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`) |
+| PostgreSQL | 14 o superior |
+| LibreOffice | 7.x o superior, en **modo headless** (ver sección 6) |
+| Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
+| Usuario del sistema | Un usuario dedicado sin privilegios de administrador/root (ver sección 4) |
+| Acceso a internet | Solo necesario en el servidor de build/CI para `pnpm install`; el servidor de producción puede no tenerlo si se despliega un `dist/` + `node_modules/` ya construidos |
+
+No asumas que el servidor final es igual a tu máquina de desarrollo: pueden cambiar el
+sistema operativo, el usuario, las rutas y la disponibilidad de internet. Todo lo que el backend
+necesita saber sobre el entorno se configura por variables de entorno, nunca hardcodeado.
+
+---
+
+## 2. Directorios
+
+Definir estas tres ubicaciones ANTES de instalar (el administrador del servidor las crea; el
+backend crea las subcarpetas dentro de ellas automáticamente):
+
+```
+Directorio de aplicación (se reemplaza en cada despliegue):
+  Linux:   /opt/aqi-assesflow/backend
+  Windows: D:\AQI-AssesFlow\backend
+
+Directorio de almacenamiento persistente (actas + firmas, NUNCA se borra):
+  Linux:   /var/lib/aqi-assesflow/storage
+  Windows: D:\AQI-AssesFlow\storage
+
+Directorio de logs (según cómo se ejecute el proceso — ver sección 7):
+  Linux (systemd):  journalctl -u aqi-assesflow (o redirigir a /var/log/aqi-assesflow/)
+  Windows (servicio): donde lo configure el gestor de servicio usado (NSSM, PM2, etc.)
+```
+
+**Importante:** el directorio de almacenamiento debe estar **fuera** del directorio de
+aplicación. Si quedara dentro (ej. `backend/storage`), un redespliegue que reemplace `backend/`
+completo borraría las actas ya generadas.
+
+---
+
+## 3. Crear las carpetas (administrador del servidor)
+
+### Linux
+
+```bash
+sudo mkdir -p /opt/aqi-assesflow/backend
+sudo mkdir -p /var/lib/aqi-assesflow/storage
+
+# Usuario dedicado que ejecutará el backend (sin privilegios de administrador)
+sudo useradd --system --create-home --shell /usr/sbin/nologin aqi-assesflow
+
+sudo chown -R aqi-assesflow:aqi-assesflow /opt/aqi-assesflow /var/lib/aqi-assesflow
+```
+
+### Windows Server
+
+```powershell
+New-Item -ItemType Directory -Force -Path "D:\AQI-AssesFlow\backend"
+New-Item -ItemType Directory -Force -Path "D:\AQI-AssesFlow\storage"
+
+# Crear (o reutilizar) una cuenta de servicio dedicada, ej. "svc-aqi-assesflow",
+# y otorgarle permisos sobre D:\AQI-AssesFlow\storage con icacls:
+icacls "D:\AQI-AssesFlow\storage" /grant "svc-aqi-assesflow:(OI)(CI)M"
+```
+
+## 4. Permisos
+
+El usuario que ejecuta el proceso Node (`aqi-assesflow` en Linux, la cuenta de servicio en
+Windows) necesita, y **solo** necesita:
+
+| Recurso | Permiso |
+|---|---|
+| `ACTAS_STORAGE_PATH` (y todo su contenido) | lectura, escritura, creación de archivos y subdirectorios |
+| Directorio de aplicación (`dist/`, `node_modules/`, plantillas) | lectura y ejecución |
+| PostgreSQL | credenciales propias de la app (`DATABASE_URL`), con permisos solo sobre su base de datos |
+
+**No** otorgar al proceso permisos de administrador/root, ni acceso de escritura sobre el
+directorio de aplicación en producción (evita que un bug o una inyección pueda modificar el
+propio código desplegado). El backend valida esto al arrancar: `StorageService.onModuleInit()`
+intenta crear y escribir un archivo de prueba en `ACTAS_STORAGE_PATH` y **el proceso no arranca**
+si no puede — es preferible fallar al iniciar que fallar silenciosamente al generar la primera acta.
+
+---
+
+## 5. Variables de entorno
+
+Copiar `.env.example` a `.env` dentro del directorio de aplicación y completar. Referencia
+completa (ver también `.env.example`, que el backend no lee — es solo documentación):
+
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `NODE_ENV` | Sí | `production` en el servidor |
+| `PORT` | Sí | Puerto HTTP del backend |
+| `DATABASE_URL` | Sí | Cadena de conexión PostgreSQL |
+| `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |
+| `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | Sí | Ej. `15m` / `7d` |
+| `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
+| `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
+| `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
+| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH (funcionalidad aparte, solo lectura) |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo |
+
+Ejemplo Linux:
+
+```env
+NODE_ENV=production
+PORT=3001
+DATABASE_URL=postgresql://aqi_user:CAMBIAR_ESTA_CLAVE@127.0.0.1:5432/aqi_assesflow?schema=public
+JWT_ACCESS_SECRET=<generar con el comando de abajo>
+JWT_REFRESH_SECRET=<generar con el comando de abajo>
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+CORS_ORIGIN=https://intranet.miempresa.com
+ACTAS_STORAGE_PATH=/var/lib/aqi-assesflow/storage
+```
+
+Ejemplo Windows Server:
+
+```env
+NODE_ENV=production
+PORT=3001
+DATABASE_URL=postgresql://aqi_user:CAMBIAR_ESTA_CLAVE@127.0.0.1:5432/aqi_assesflow?schema=public
+JWT_ACCESS_SECRET=<generar con el comando de abajo>
+JWT_REFRESH_SECRET=<generar con el comando de abajo>
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+CORS_ORIGIN=https://intranet.miempresa.com
+ACTAS_STORAGE_PATH=D:\AQI-AssesFlow\storage
+```
+
+Generar un secreto JWT seguro:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+**Nunca** subir `.env` a Git (ya está en `.gitignore`); versionar solo `.env.example`.
+
+---
+
+## 6. LibreOffice (conversión de actas a PDF)
+
+El generador de actas rellena la plantilla `.xlsx` oficial y usa **LibreOffice en modo headless**
+para convertirla a PDF, preservando el diseño exacto de la plantilla (márgenes, escala, logo).
+
+### Instalación
+
+**Linux (Debian/Ubuntu):**
+```bash
+sudo apt update
+sudo apt install libreoffice --no-install-recommends
+```
+
+**Windows Server:** descargar el instalador desde https://www.libreoffice.org/download/ e
+instalarlo con las opciones por defecto. Anotar la ruta del ejecutable
+(típicamente `C:\Program Files\LibreOffice\program\soffice.exe`).
+
+### Verificación
+
+```bash
+libreoffice --version
+# LibreOffice 7.x.x.x ...
+```
+
+Verificar que funciona en modo headless (esto es lo que realmente usa el backend):
+
+```bash
+echo "prueba" > /tmp/prueba.txt
+libreoffice --headless --convert-to pdf --outdir /tmp /tmp/prueba.txt
+ls /tmp/prueba.pdf   # debe existir
+```
+
+Si esto falla, el backend fallará igual al generar cualquier acta — resolver esto ANTES de
+considerar el despliegue terminado.
+
+### Cómo lo invoca el backend
+
+`PdfService` (`src/modules/actas-generador/services/pdf.service.ts`) ejecuta:
+
+```
+libreoffice --headless --norestore -env:UserInstallation=file://<perfil-temporal-único>
+            --convert-to pdf --outdir <directorio-temporal> <archivo.xlsx>
+```
+
+- **Usuario:** el mismo usuario del sistema que ejecuta el proceso Node (sección 4) — no requiere
+  privilegios adicionales.
+- **Perfil de usuario:** se crea uno temporal y único por cada conversión
+  (`-env:UserInstallation=...`), dentro del directorio temporal de esa generación, para que
+  conversiones concurrentes no se bloqueen entre sí compartiendo perfil. Se borra automáticamente
+  al terminar.
+- **Directorio temporal usado:** `ACTAS_TEMP_PATH` (o `<ACTAS_STORAGE_PATH>/.tmp` si no se define) —
+  ver sección 8.
+- **Nota sobre entornos con LibreOffice instalado como snap (algunas distros Linux):** el
+  confinamiento del snap puede impedir leer/escribir fuera del árbol `$HOME` del usuario. Si el
+  servidor usa el paquete snap, verificar que `ACTAS_STORAGE_PATH`/`ACTAS_TEMP_PATH` estén dentro
+  de un directorio accesible para ese confinamiento, o instalar LibreOffice desde el paquete nativo
+  de la distribución (`apt`/`dnf`) en vez del snap para evitar esta restricción.
+
+---
+
+## 7. Instalación y ejecución del backend
+
+```bash
+# 1. Copiar el código al directorio de aplicación (git clone, o copiar el artefacto de build)
+cd /opt/aqi-assesflow/backend
+
+# 2. Habilitar pnpm (versión fijada en package.json)
+corepack enable
+corepack prepare pnpm@12.4.2 --activate
+
+# 3. Instalar dependencias
+pnpm install --frozen-lockfile --prod=false   # se necesita prisma (dev) para generar el cliente
+
+# 4. Configurar variables de entorno
+cp .env.example .env
+# editar .env con los valores reales del servidor (sección 5)
+
+# 5. Generar el cliente de Prisma y aplicar migraciones
+pnpm exec prisma generate
+pnpm exec prisma migrate deploy      # NO usar "migrate dev" en producción
+
+# 6. (primera vez) sembrar catálogos base (roles, categoría Diademas, estados...)
+pnpm exec prisma db seed
+
+# 7. Compilar
+pnpm run build
+
+# 8. Ejecutar
+node dist/src/main.js
+```
+
+En Linux se recomienda correrlo como servicio `systemd` (reinicio automático, logs centralizados):
+
+```ini
+# /etc/systemd/system/aqi-assesflow.service
+[Unit]
+Description=AQI AssesFlow backend
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=aqi-assesflow
+Group=aqi-assesflow
+WorkingDirectory=/opt/aqi-assesflow/backend
+EnvironmentFile=/opt/aqi-assesflow/backend/.env
+ExecStart=/usr/bin/node dist/src/main.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now aqi-assesflow
+sudo systemctl status aqi-assesflow
+journalctl -u aqi-assesflow -f      # logs en vivo
+```
+
+En Windows Server, usar el Administrador de tareas o NSSM/PM2 para registrarlo como servicio
+apuntando a `node dist\src\main.js` con el `.env` en el mismo directorio.
+
+---
+
+## 8. Directorio temporal y limpieza
+
+Cada generación de acta crea un subdirectorio único dentro de `ACTAS_TEMP_PATH` (por defecto
+`<ACTAS_STORAGE_PATH>/.tmp/<uuid>/`) para el `.xlsx` intermedio y la conversión a PDF. Ese
+subdirectorio **se borra automáticamente al terminar la generación** (éxito o error, vía
+`finally`), así que no debería acumular archivos. Si el proceso se interrumpe abruptamente (ej.
+corte de energía a mitad de una conversión) pueden quedar subcarpetas huérfanas — son seguras de
+borrar manualmente; no contienen el documento final (ese ya está en `actas/`).
+
+Recomendado: una tarea programada semanal que borre subcarpetas de `.tmp/` con más de 1 día de
+antigüedad, como red de seguridad:
+
+```bash
+find /var/lib/aqi-assesflow/storage/.tmp -maxdepth 1 -mtime +1 -exec rm -rf {} \;
+```
+
+**`ACTAS_TEMP_PATH` no debe incluirse en el backup** (ver sección 9) — es solo trabajo en curso.
+
+### Capacidad de almacenamiento
+
+Cada acta (PDF, 1 página + firmas incrustadas) pesa aproximadamente 90-110 KB; cada firma PNG
+capturada desde un canvas, unos pocos KB a algunas decenas de KB según resolución. Para
+dimensionar disco: `(actas/año esperadas) × 120 KB × 2` (holgura) da un estimado conservador.
+Con miles de actas al año, el volumen sigue siendo del orden de cientos de MB, no de GB — no es
+el cuello de botella típico, pero igual debe monitorearse el espacio libre del volumen donde vive
+`ACTAS_STORAGE_PATH`.
+
+---
+
+## 9. Backup y restauración
+
+El sistema tiene **dos** fuentes de información persistente que deben respaldarse **juntas y de
+forma consistente**: la base de datos (metadata + rutas) y el almacenamiento de archivos (los
+documentos en sí). Un backup de solo PostgreSQL deja rutas que apuntan a archivos que no existen;
+un backup de solo `storage/` deja archivos sin metadata para encontrarlos.
+
+### Qué respaldar
+
+```
+1. PostgreSQL          → pg_dump de la base completa
+2. ACTAS_STORAGE_PATH  → actas/ y firmas/ (EXCLUIR .tmp/)
+```
+
+### Backup — Linux
+
+```bash
+STAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR=/var/backups/aqi-assesflow
+mkdir -p "$BACKUP_DIR"
+
+# 1. Base de datos
+pg_dump -h 127.0.0.1 -U aqi_user -d aqi_assesflow -F c -f "$BACKUP_DIR/db_${STAMP}.dump"
+
+# 2. Almacenamiento (excluyendo temporales)
+tar --exclude='.tmp' -czf "$BACKUP_DIR/storage_${STAMP}.tar.gz" -C /var/lib/aqi-assesflow storage
+```
+
+Automatizar con `cron` (ej. diario) y copiar el resultado fuera del servidor (otro host, S3,
+cinta, etc. — un backup que vive en el mismo disco que respalda no protege contra la falla de ese
+disco).
+
+### Restauración
+
+```bash
+# 1. Restaurar base de datos (BD ya creada y vacía)
+pg_restore -h 127.0.0.1 -U aqi_user -d aqi_assesflow --clean --if-exists db_XXXX.dump
+
+# 2. Restaurar almacenamiento
+tar -xzf storage_XXXX.tar.gz -C /var/lib/aqi-assesflow
+
+# 3. Verificar permisos tras restaurar (tar puede cambiar el owner)
+chown -R aqi-assesflow:aqi-assesflow /var/lib/aqi-assesflow/storage
+```
+
+Restaurar SIEMPRE ambos juntos, del mismo momento en el tiempo — restaurar la BD de ayer con el
+storage de hoy (o viceversa) deja registros sin archivo o archivos sin registro.
+
+### Windows Server
+
+Usar `pg_dump.exe`/`pg_restore.exe` del mismo modo, y respaldar `D:\AQI-AssesFlow\storage` con
+la herramienta de backup ya estandarizada en la empresa (Windows Server Backup, Veeam, etc.),
+excluyendo la subcarpeta `.tmp`.
+
+---
+
+## 10. Actualizar el backend (sin perder datos)
+
+La aplicación es lo único que cambia; BD y `storage/` no se tocan:
+
+```bash
+# 1. Backup preventivo (sección 9) — SIEMPRE antes de actualizar
+# 2. Detener el servicio
+sudo systemctl stop aqi-assesflow
+
+# 3. Reemplazar el código (nueva versión de dist/ + node_modules/, o git pull + build)
+cd /opt/aqi-assesflow/backend
+git pull                    # o desplegar el nuevo artefacto
+corepack prepare pnpm@12.4.2 --activate
+pnpm install --frozen-lockfile
+pnpm run build
+
+# 4. Aplicar migraciones nuevas de Prisma, si las hay (no borra datos existentes)
+pnpm exec prisma migrate deploy
+
+# 5. Reiniciar
+sudo systemctl start aqi-assesflow
+sudo systemctl status aqi-assesflow
+```
+
+`ACTAS_STORAGE_PATH` y la base de datos nunca están dentro de lo que este proceso reemplaza —
+las actas y firmas generadas antes de la actualización siguen exactamente donde estaban.
+
+---
+
+## 11. Verificar que todo funciona (checklist post-instalación)
+
+```bash
+# 1. El proceso arrancó y encontró el almacenamiento
+journalctl -u aqi-assesflow -n 50 --no-pager
+# Debe aparecer: "[StorageService] Almacenamiento de actas listo en: ..."
+#                "Nest application successfully started"
+
+# 2. El backend responde
+curl -i http://localhost:3001/api/v1/auth/login -X POST \
+  -H "Content-Type: application/json" -d '{"email":"...","password":"..."}'
+
+# 3. Generar un acta de prueba (con un usuario ADMIN_ACTIVOS_TI/ADMIN_SISTEMA autenticado)
+curl -X POST http://localhost:3001/api/v1/actas-generador/generar \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{ ... payload de prueba ... }'
+# Debe devolver success:true, con "ruta" relativa y "urlDescarga"
+
+# 4. Confirmar que el archivo quedó físicamente en el sitio correcto
+ls -la /var/lib/aqi-assesflow/storage/actas/$(date +%Y)/$(date +%m)/
+
+# 5. Descargarlo por el endpoint controlado (no por el filesystem)
+curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \
+  -H "Authorization: Bearer <token>" -o /tmp/prueba-descarga.pdf
+file /tmp/prueba-descarga.pdf   # debe decir "PDF document"
+```
+
+Si el paso 3 falla con un error de LibreOffice, revisar la sección 6. Si falla con un error de
+permisos de almacenamiento, revisar la sección 4.
+
+---
+
+## 12. Seguridad de las actas (ya implementado, documentado para referencia)
+
+- Las actas y firmas **nunca** se sirven como archivos estáticos públicos (no hay ninguna ruta
+  tipo `/uploads/actas/` navegable).
+- La descarga (`GET /api/actas-generador/:id/archivo`) exige autenticación JWT + rol
+  (`ADMIN_ACTIVOS_TI`/`ADMIN_SISTEMA`), recibe únicamente un `id` numérico, resuelve la ruta desde
+  la base de datos (nunca desde un parámetro del cliente) y valida que la ruta resuelta permanezca
+  dentro de `ACTAS_STORAGE_PATH` antes de leer el archivo (protección contra path traversal).
+- En la base de datos solo se guarda la ruta **relativa** a `ACTAS_STORAGE_PATH` — mover el
+  almacenamiento a otro disco/servidor no requiere tocar ningún registro.
+
+---
+
+## 13. Resumen de variables de entorno
+
+Ver `.env.example` en la raíz del repositorio para la lista completa y comentada.

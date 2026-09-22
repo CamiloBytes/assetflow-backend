@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoLaboral } from '@prisma/client';
+import { EstadoLaboral, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
+import { EmployeeSearchDto } from './dto/employee-search.dto';
 
 @Injectable()
 export class EmpleadosService {
@@ -19,6 +20,51 @@ export class EmpleadosService {
         estadoLaboral: dto.estadoLaboral ?? EstadoLaboral.ACTIVO,
       },
     });
+  }
+
+  async buscar(dto: EmployeeSearchDto) {
+    const page = dto.page ?? 1;
+    const limit = Math.min(dto.limit ?? 10, 50);
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.EmpleadoWhereInput = {
+      ...(dto.q
+        ? {
+            OR: [
+              { nombre: { contains: dto.q, mode: 'insensitive' } },
+              { identificacion: { contains: dto.q, mode: 'insensitive' } },
+              { winuser: { contains: dto.q, mode: 'insensitive' } },
+              { cargo: { contains: dto.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(dto.estadoLaboral ? { estadoLaboral: dto.estadoLaboral } : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.empleado.findMany({
+        where,
+        include: { area: true },
+        skip,
+        take: limit,
+        orderBy: { nombre: 'asc' },
+      }),
+      this.prisma.empleado.count({ where }),
+    ]);
+
+    return {
+      items: items.map((e) => ({
+        id: e.id,
+        identificacion: e.identificacion,
+        nombre: e.nombre,
+        area: e.area?.nombre ?? null,
+        cargo: e.cargo,
+        estadoLaboral: e.estadoLaboral,
+        sede: e.sede,
+        ciudad: e.ciudad,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
   }
 
   async findAll() {
@@ -49,7 +95,7 @@ export class EmpleadosService {
         area: true,
         asignaciones: {
           where: { fechaDevolucion: null },
-          include: { activo: { include: { estado: true } } },
+          include: { activo: { include: { estado: true, tipoActivo: true } } },
           orderBy: { fechaAsignacion: 'desc' },
         },
       },
@@ -67,8 +113,9 @@ export class EmpleadosService {
         : null,
       activosPendientes: empleado.asignaciones.map((a) => ({
         numeroActivo: a.activo.numeroActivo,
-        marca: a.activo.marca,
-        modelo: a.activo.modelo,
+        marca: a.activo.tipoActivo.marca,
+        modelo: a.activo.tipoActivo.modelo,
+        identificadorPadre: a.activo.tipoActivo.identificadorPadre,
         estadoActual: a.activo.estado.nombreEstado,
         fechaUltimaAsignacion: a.fechaAsignacion,
       })),

@@ -100,6 +100,18 @@ export class AuthService {
     });
   }
 
+  /**
+   * Decodifica el `accessToken` que este mismo servicio acaba de firmar, para devolver
+   * `{id, email, rol}` en el body de login/refresh sin volver a golpear la base de datos y sin
+   * jamás mandar el JWT crudo al cliente.
+   */
+  decodificarUsuario(accessToken: string): { id: number; email: string; rol: string } {
+    const payload = this.jwt.verify<{ sub: number; email: string; rol: string }>(accessToken, {
+      secret: this.config.get<string>('JWT_ACCESS_SECRET'),
+    });
+    return { id: payload.sub, email: payload.email, rol: payload.rol };
+  }
+
   private async emitirTokens(id: number, email: string, rol: string) {
     const payload = { sub: id, email, rol };
 

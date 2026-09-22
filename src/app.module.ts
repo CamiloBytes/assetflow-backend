@@ -16,9 +16,11 @@ import { ProveedoresModule } from './modules/proveedores/proveedores.module';
 import { LotesComprasModule } from './modules/lotes-compras/lotes-compras.module';
 import { CategoriasActivoModule } from './modules/categorias-activo/categorias-activo.module';
 import { EstadosModule } from './modules/estados/estados.module';
+import { TiposActivoModule } from './modules/tipos-activo/tipos-activo.module';
 import { ActivosModule } from './modules/activos/activos.module';
 import { AsignacionesModule } from './modules/asignaciones/asignaciones.module';
 import { ActasModule } from './modules/actas/actas.module';
+import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
 import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
 import { MailModule } from './shared/mail/mail.module';
@@ -43,9 +45,11 @@ import { MailModule } from './shared/mail/mail.module';
     LotesComprasModule,
     CategoriasActivoModule,
     EstadosModule,
+    TiposActivoModule,
     ActivosModule,
     AsignacionesModule,
     ActasModule,
+    ActasGeneradorModule,
     SolicitudesModule,
     HistorialActivosModule,
   ],
