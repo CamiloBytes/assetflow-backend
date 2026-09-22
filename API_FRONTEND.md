@@ -450,36 +450,67 @@ GET /activos/disponibles?q=LOGI&limit=50
 
 ### `POST /asignaciones` — `TECNICO` o `ADMIN_ACTIVOS_TI`
 
+#### Asignación permanente (default)
+
 ```json
-{ "idActivo": 7854, "idEmpleado": 42, "observacionesEntrega": "Entrega inicial", "tipoAsignacion": "PERMANENTE" }
+{ "idActivo": 7854, "idEmpleado": 42, "observacionesEntrega": "Entrega inicial" }
 ```
-- `tipoAsignacion`: `"PERMANENTE"` (default) o `"TEMPORAL"` (para empleados que RRHH aún no
-  activó formalmente).
-- `400` si el activo no está `DISPONIBLE`, o si el empleado está `INACTIVO` y la asignación no es
-  `TEMPORAL`.
+
+#### Asignación temporal (empleado ya existe en BD, está INACTIVO)
+
+```json
+{
+  "idActivo": 7854,
+  "idEmpleado": 99,
+  "observacionesEntrega": "Asesor de campaña temporal",
+  "tipoAsignacion": "TEMPORAL",
+  "idFormador": 15
+}
+```
+
+#### Asignación temporal (persona NO está en la BD)
+
+```json
+{
+  "idActivo": 7854,
+  "tipoAsignacion": "TEMPORAL",
+  "idFormador": 15,
+  "nombrePersonaTemporal": "Juan Pérez",
+  "identificacionPersonaTemporal": "12345678",
+  "observacionesEntrega": "Temporal - campaña hispana"
+}
+```
+
+- `tipoAsignacion`: `"PERMANENTE"` (default) o `"TEMPORAL"`.
+- `idFormador` **obligatorio** para `TEMPORAL`: ID del usuario del sistema que actúa como formador/responsable.
+- Cuando `TEMPORAL` sin `idEmpleado`: se crea automáticamente un registro de `Empleado` con `esTemporal=true`, `estadoLaboral=INACTIVO`.
+- Cuando `TEMPORAL` con `idEmpleado`: el empleado debe existir y estar `INACTIVO`.
+- La `Asignacion` se crea con `estadoAsignacion=ASIGNADO`.
 - Efecto: crea la `Asignacion`, pasa el activo a `ASIGNADO`, genera una `Acta` (tipo
-  `ASIGNACION`) y una entrada de `historial-activos`. Todo dentro de una **transacción** — si algo
-  falla, se hace rollback automático.
+  `ASIGNACION`) y una entrada de `historial-activos`. Todo dentro de una **transacción**.
 
 ```json
 // Response 201
 {
   "success": true,
-  "message": "Activo asignado correctamente",
+  "message": "Activo asignado permanentemente",
   "assignment": {
     "id": 501,
     "idActivo": 7854,
     "idEmpleado": 42,
     "fechaAsignacion": "2026-09-18T16:00:00.000Z",
-    "tipoAsignacion": "PERMANENTE"
+    "tipoAsignacion": "PERMANENTE",
+    "estadoAsignacion": "ASIGNADO"
   }
 }
 ```
 
 **Errores posibles:**
-- `400` — `"El activo no está disponible para asignación"` (el activo no tiene estado `DISPONIBLE`)
-- `400` — `"No se puede asignar un activo a un empleado inactivo"` (empleado `INACTIVO` + asignación `PERMANENTE`)
-- `404` — `"Activo no encontrado"` o `"Empleado no encontrado"`
+- `400` — `"El activo no está disponible para asignación"`
+- `400` — `"No se puede asignar un activo permanentemente a un empleado inactivo"`
+- `400` — `"Para asignaciones temporales se requiere idFormador"`
+- `400` — `"Esta persona ya tiene una asignación temporal activa"`
+- `404` — `"Activo no encontrado"`, `"Empleado no encontrado"` o `"Formador no encontrado"`
 
 > **Flujo en el frontend después de un 201:** refresca las estadísticas
 > (`GET /activos/estadisticas`) y la lista de activos disponibles
@@ -491,7 +522,8 @@ GET /activos/disponibles?q=LOGI&limit=50
 { "observacionesDevolucion": "Sin novedad" }
 ```
 `400` si esa asignación ya fue devuelta antes. Efecto: marca `fechaDevolucion`, pasa el activo a
-`DISPONIBLE`, genera `Acta` tipo `DEVOLUCION` + historial.
+`DISPONIBLE`, genera `Acta` tipo `DEVOLUCION` + historial. La asignación pasa a
+`estadoAsignacion=DEVUELTA`.
 
 > Nota: esta es la devolución "simple" del flujo diario (solo cambia estados y dispara el acta
 > de trazabilidad interna). Para el **documento PDF oficial** con firmas digitales, ver la
@@ -500,6 +532,104 @@ GET /activos/disponibles?q=LOGI&limit=50
 ### `GET /asignaciones/empleado/:idEmpleado/activas` — cualquiera autenticado
 
 Asignaciones abiertas (sin devolver) de un empleado, con el `activo` incluido.
+
+### `GET /asignaciones/pendientes-aprobacion` — `ADMIN_ACTIVOS_TI`
+
+Lista todas las asignaciones temporales detectadas como contrataciones pendientes de aprobación
+(`estadoAsignacion=PENDIENTE_APROBACION`). La detección ocurre automáticamente al ejecutar
+`POST /empleados/sincronizar`.
+
+```json
+// Response 200
+[
+  {
+    "id": 502,
+    "idActivo": 7855,
+    "idEmpleado": 100,
+    "idFormador": 15,
+    "nombrePersonaTemporal": "Juan Pérez",
+    "identificacionPersonaTemporal": "12345678",
+    "fechaAsignacion": "2026-09-10T00:00:00.000Z",
+    "fechaDeteccionContratacion": "2026-09-20T14:30:00.000Z",
+    "empleado": { "id": 100, "nombre": "Juan Pérez", "identificacion": "12345678", "area": { "nombre": "Campaña Hispana" } },
+    "activo": { "numeroActivo": "1528-38059", "tipoActivo": { "marca": "LOGITECH", "modelo": "H390" } },
+    "formador": { "id": 15, "nombre": "Carlos Rodríguez" }
+  }
+]
+```
+
+### `PATCH /asignaciones/:id/aprobar` — `ADMIN_ACTIVOS_TI`
+
+Aprueba una asignación temporal detectada como contratación, convirtiéndola en permanente.
+
+```json
+{
+  "observacionesAprobacion": "Datos verificados con RRHH",
+  "regenerarActa": true
+}
+```
+
+- `regenerarActa` (opcional, default `false`): si es `true`, regenera el acta PDF existente
+  cambiando el checkbox de TEMPORAL a PERMANENTE en la plantilla IT-F-44-V3.
+- Efecto en BD:
+  1. `Asignacion.estadoAsignacion` → `DEFINITIVA`
+  2. `Asignacion.tipoAsignacion` → `PERMANENTE`
+  3. `Asignacion.idUsuarioAprueba`, `fechaAprobacion`, `observacionesAprobacion` se guardan
+  4. `Empleado.esTemporal` → `false` (ya es un empleado real)
+  5. Se registra en `HistorialActivo` con `accion: "ASIGNACION_APROBADA"`
+- Todo dentro de una **transacción**.
+
+```json
+// Response 200
+{
+  "success": true,
+  "message": "Asignación aprobada y convertida a permanente",
+  "assignment": { "id": 502, "estadoAsignacion": "DEFINITIVA" }
+}
+```
+
+**Errores posibles:**
+- `400` — `"Esta asignación no está pendiente de aprobación"`
+- `400` — `"El empleado asociado no está activo"`
+- `404` — `"Asignación no encontrada"`
+
+### `PATCH /asignaciones/:id/rechazar` — `ADMIN_ACTIVOS_TI`
+
+Rechaza una detección de contratación (la asignación temporal sigue vigente, vuelve a
+`estadoAsignacion=ASIGNADO`). Útil cuando los datos no coinciden o no es la persona correcta.
+
+```json
+{
+  "observacionesRechazo": "Número de documento no coincide con el registro de RRHH"
+}
+```
+
+`observacionesRechazo` es **obligatorio**.
+
+```json
+// Response 200
+{
+  "success": true,
+  "message": "Asignación rechazada, vuelve a estado ASIGNADO",
+  "assignment": { "id": 502, "estadoAsignacion": "ASIGNADO" }
+}
+```
+
+**Errores posibles:**
+- `400` — `"Esta asignación no está pendiente de aprobación"`
+- `400` — `"Las observaciones de rechazo son obligatorias"`
+- `404` — `"Asignación no encontrada"`
+
+---
+
+### Estados del ciclo de vida de una asignación
+
+| `estadoAsignacion` | Descripción |
+|---------------------|-------------|
+| `ASIGNADO` | Asignación activa (normal o temporal) |
+| `PENDIENTE_APROBACION` | Persona detectada como contratada, esperando revisión del admin |
+| `DEFINITIVA` | Aprobada y convertida a permanente |
+| `DEVUELTA` | Activo devuelto |
 
 ---
 
@@ -625,22 +755,33 @@ Body opcional (`{ "filePath": "..." }` solo para apuntar a un archivo distinto a
 `CUBO_EMPLEADOS_PATH`). Es de **solo lectura** sobre el Excel del cubo. Hace todo el pipeline:
 lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
 retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
-registrado.
+registrado → **detecta asignaciones temporales con empleados ahora contratados**.
 
 ```json
 // Response 200
 {
-  "sincronizacionCubo": { "archivo": "...", "totalFilas": 34174, "nuevos": 0, "actualizados": 12, "retirados": 3, "sinCambios": 34150, "inconsistencias": [] },
-  "analisisDescuentos": {
-    "empleadosRetiradosConDiademas": 2291,
-    "asignacionesAnalizadas": 1652,
-    "clasificaciones": { "SIN_DEVOLUCION": 1266, "DEFECTO": 207, "DESGASTE_USO": 164, "DANO_FISICO": 14, "PERDIDA": 1 },
-    "casosParaRevision": [
-      { "empleado": { "id": 45, "identificacion": "...", "nombre": "..." }, "activo": { "id": 45, "numeroActivo": "1528-38535" }, "clasificacion": "SIN_DEVOLUCION", "fechaAsignacion": "...", "fechaDevolucion": null, "observacionesDevolucion": null }
+  "sincronizacionCubo": {
+    "archivo": "...",
+    "totalFilas": 34174,
+    "nuevos": 0,
+    "actualizados": 12,
+    "retirados": 3,
+    "sinCambios": 34150,
+    "inconsistencias": [],
+    "detectadosParaAprobacion": 2,
+    "detallesDeteccion": [
+      { "asignacionId": 502, "identificacion": "12345678", "nombre": "Juan Pérez", "idEmpleadoReal": 100 }
     ]
-  }
+  },
+  "analisisDescuentos": { "..." }
 }
 ```
+
+**Detección de contrataciones:** después del sync, se buscan asignaciones temporales activas
+(`tipoAsignacion=TEMPORAL`, `estadoAsignacion=ASIGNADO`, `empleado.esTemporal=true`) cuya
+identificación coincida con un empleado real (`esTemporal=false`, `estadoLaboral=ACTIVO`). Las
+coincidencias se marcan automáticamente como `PENDIENTE_APROBACION` y aparecen en
+`GET /asignaciones/pendientes-aprobacion` para que un `ADMIN_ACTIVOS_TI` las revise.
 **Importante:** esto **no crea descuentos automáticamente** — solo clasifica y lista candidatos
 para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
 `tipoSolicitud: "DESCUENTO"`).
@@ -649,6 +790,29 @@ para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
 
 Igual al bloque `analisisDescuentos` de arriba, pero sin releer el Excel (para refrescar la lista
 tras ajustar reglas, sin volver a sincronizar todo el cubo).
+
+### `GET /empleados/temporales-pendientes` — `ADMIN_ACTIVOS_TI`
+
+Lista asignaciones temporales cuyas personas fueron detectadas como contratadas (pendientes de
+aprobación). Es una vista independiente del sync, para consultar sin re-sincronizar.
+
+```json
+// Response 200
+[
+  {
+    "id": 502,
+    "idActivo": 7855,
+    "idEmpleado": 100,
+    "idFormador": 15,
+    "nombrePersonaTemporal": "Juan Pérez",
+    "identificacionPersonaTemporal": "12345678",
+    "fechaDeteccionContratacion": "2026-09-20T14:30:00.000Z",
+    "empleado": { "id": 100, "nombre": "Juan Pérez", "identificacion": "12345678", "area": { "nombre": "Campaña Hispana" } },
+    "activo": { "numeroActivo": "1528-38059", "tipoActivo": { "marca": "LOGITECH", "modelo": "H390" } },
+    "formador": { "id": 15, "nombre": "Carlos Rodríguez" }
+  }
+]
+```
 
 ---
 
@@ -876,7 +1040,256 @@ Para la devolución, el mismo patrón con `PATCH /asignaciones/:id/devolucion` (
 
 ---
 
-## 19. Swagger UI (Documentación interactiva)
+## 19. Estadísticas y Dashboard — `GET /estadisticas/*`
+
+Todos los endpoints de estadísticas aceptan **filtros opcionales por query string** y están
+disponibles para **cualquier usuario autenticado**.
+
+### Filtros comunes (opcionales en todos los endpoints)
+
+| Param | Tipo | Default | Descripción |
+|---|---|---|---|
+| `desde` | string (ISO) | hace 30 días | Fecha inicio del periodo |
+| `hasta` | string (ISO) | hoy | Fecha fin del periodo |
+| `idCategoriaActivo` | number | — | Filtrar por categoría |
+| `idTipoActivo` | number | — | Filtrar por tipo de activo |
+| `idArea` | number | — | Filtrar por área (solo asignaciones) |
+
+### `GET /estadisticas/dashboard` — Resumen principal
+
+Una sola llamada que devuelve un resumen de **todas** las métricas clave. Ideal para la página
+principal del frontend.
+
+```
+GET /estadisticas/dashboard
+GET /estadisticas/dashboard?desde=2026-07-01&hasta=2026-09-30
+```
+
+```json
+{
+  "periodo": { "desde": "2026-08-22", "hasta": "2026-09-21" },
+  "inventario": {
+    "total": 3831,
+    "disponibles": 194,
+    "asignados": 3637,
+    "enGarantia": 0,
+    "dadosDeBaja": 0,
+    "valorTotal": 383100000
+  },
+  "solicitudes": {
+    "pendientes": { "bajas": 3, "descuentos": 5 },
+    "resueltasPeriodo": { "aprobadas": 12, "rechazadas": 2 },
+    "tasaAprobacion": 85.7,
+    "tiempoPromedioResolucionDias": 3.2
+  },
+  "asignaciones": {
+    "abiertas": 3637,
+    "cerradasPeriodo": 142,
+    "duracionPromedioDias": 45.6
+  },
+  "empleadosInactivos": {
+    "conActivosPendientes": 15,
+    "totalActivosPendientes": 23,
+    "valorPendiente": 2300000
+  },
+  "garantias": {
+    "activas": 120,
+    "vencenEn30Dias": 15,
+    "vencenEn60Dias": 30
+  },
+  "actas": {
+    "generadasPeriodo": 284,
+    "tasaExito": 98.2
+  }
+}
+```
+
+### `GET /estadisticas/inventario` — Inventario por estado/tipo/categoría
+
+```
+GET /estadisticas/inventario
+GET /estadisticas/inventario?idCategoriaActivo=1
+GET /estadisticas/inventario?idTipoActivo=2&agruparPor=tipoActivo
+```
+
+```json
+{
+  "total": 3831,
+  "porEstado": [
+    { "estado": "DISPONIBLE", "cantidad": 194, "porcentaje": 5.1 },
+    { "estado": "ASIGNADO", "cantidad": 3637, "porcentaje": 94.9 },
+    { "estado": "EN_GARANTIA", "cantidad": 0, "porcentaje": 0 },
+    { "estado": "DADO_DE_BAJA", "cantidad": 0, "porcentaje": 0 }
+  ],
+  "porTipoActivo": [
+    { "idTipoActivo": 2, "identificadorPadre": "LOGITECH", "marca": "LOGITECH", "modelo": null, "cantidad": 1424, "valorTotal": 141000000 },
+    { "idTipoActivo": 3, "identificadorPadre": "JABRA", "marca": "JABRA", "modelo": null, "cantidad": 9, "valorTotal": 891000 }
+  ],
+  "porCategoria": [
+    { "categoria": "Diademas", "cantidad": 3831, "valorTotal": 383100000 }
+  ],
+  "valorTotalInventario": 383100000
+}
+```
+
+### `GET /estadisticas/solicitudes` — Bajas y descuentos
+
+Este es el endpoint principal para **estadísticas de bajas pendientes**. Incluye conteos por
+estado/tipo, tendencia mensual, tiempo promedio de resolución, valor total de descuentos y
+detalle de las solicitudes pendientes.
+
+```
+GET /estadisticas/solicitudes
+GET /estadisticas/solicitudes?desde=2026-07-01&hasta=2026-09-30
+GET /estadisticas/solicitudes?tipoSolicitud=BAJA
+```
+
+```json
+{
+  "porEstado": {
+    "PENDIENTE": 8,
+    "APROBADA": 24,
+    "RECHAZADA": 4
+  },
+  "porTipo": {
+    "BAJA": { "total": 18, "pendientes": 3, "aprobadas": 14, "rechazadas": 1 },
+    "DESCUENTO": { "total": 18, "pendientes": 5, "aprobadas": 10, "rechazadas": 3 }
+  },
+  "tendenciaMensual": [
+    { "mes": "2026-07", "bajas": 5, "descuentos": 3, "aprobadas": 6, "rechazadas": 1 },
+    { "mes": "2026-08", "bajas": 7, "descuentos": 4, "aprobadas": 8, "rechazadas": 2 },
+    { "mes": "2026-09", "bajas": 6, "descuentos": 5, "aprobadas": 10, "rechazadas": 1 }
+  ],
+  "tiempoPromedioResolucionDias": 3.2,
+  "valorTotalDescuentosAprobados": 4500000,
+  "detallePendientes": [
+    {
+      "id": 15,
+      "tipoSolicitud": "BAJA",
+      "activo": { "numeroActivo": "1528-38059", "marca": "LOGITECH", "modelo": null },
+      "solicitante": "tecnico@empresa.com",
+      "fechaSolicitud": "2026-09-10T14:30:00.000Z",
+      "diasPendiente": 11,
+      "motivo": "Diadema con daño físico irreparable"
+    }
+  ]
+}
+```
+
+### `GET /estadisticas/asignaciones` — Asignaciones y devoluciones
+
+```
+GET /estadisticas/asignaciones
+GET /estadisticas/asignaciones?idArea=3
+GET /estadisticas/asignaciones?desde=2026-08-01
+```
+
+```json
+{
+  "abiertas": 3637,
+  "cerradasPeriodo": 142,
+  "duracionPromedioDias": 45.6,
+  "porTipoAsignacion": { "PERMANENTE": 3600, "TEMPORAL": 37 },
+  "devoluciones": { "sinNovedad": 120, "conNovedad": 22 },
+  "porArea": [
+    { "area": "OPERACIONES", "asignacionesActivas": 2800 },
+    { "area": "SOPORTE", "asignacionesActivas": 450 }
+  ],
+  "tendenciaMensual": [
+    { "mes": "2026-07", "asignaciones": 45, "devoluciones": 38 },
+    { "mes": "2026-08", "asignaciones": 52, "devoluciones": 41 },
+    { "mes": "2026-09", "asignaciones": 30, "devoluciones": 25 }
+  ]
+}
+```
+
+### `GET /estadisticas/garantias` — Garantías activas y próximas a vencer
+
+```
+GET /estadisticas/garantias
+GET /estadisticas/garantias?idTipoActivo=2
+```
+
+```json
+{
+  "activas": 120,
+  "vencenEn30Dias": 15,
+  "vencenEn60Dias": 30,
+  "vencenEn90Dias": 45,
+  "porTipoActivo": [
+    { "idTipoActivo": 2, "identificadorPadre": "LOGITECH", "activas": 80, "vencenEn30Dias": 10 }
+  ],
+  "proximasAVencer": [
+    {
+      "numeroActivo": "1528-38059",
+      "marca": "LOGITECH",
+      "fechaFinGarantia": "2026-10-15T00:00:00.000Z",
+      "diasRestantes": 24,
+      "loteCompra": { "proveedor": "Logitech Corp", "numeroFactura": "F-00123" }
+    }
+  ]
+}
+```
+
+### `GET /estadisticas/empleados-inactivos` — Empleados retirados con activos pendientes
+
+No acepta filtros de fecha (siempre muestra el estado actual).
+
+```
+GET /estadisticas/empleados-inactivos
+```
+
+```json
+{
+  "totalEmpleadosInactivosConActivos": 15,
+  "totalActivosPendientes": 23,
+  "valorTotalPendiente": 2300000,
+  "porArea": [
+    { "area": "OPERACIONES", "empleados": 10, "activosPendientes": 15 },
+    { "area": "SOPORTE", "empleados": 5, "activosPendientes": 8 }
+  ],
+  "diasPromedioDesdeDesactivacion": 45.3,
+  "casosCriticos": [
+    {
+      "empleado": { "nombre": "Juan Perez", "identificacion": "12345" },
+      "area": "OPERACIONES",
+      "diasDesdeDesactivacion": 120,
+      "activosPendientes": 3,
+      "valorPendiente": 300000
+    }
+  ]
+}
+```
+
+### `GET /estadisticas/actas` — Documentos PDF generados
+
+```
+GET /estadisticas/actas
+GET /estadisticas/actas?desde=2026-07-01&hasta=2026-09-30
+```
+
+```json
+{
+  "totalGeneradas": 542,
+  "porEstado": { "LISTA": 530, "ERROR": 12, "PROCESANDO": 0 },
+  "tasaExito": 97.8,
+  "porTipoOperacion": { "ASIGNACION": 280, "DEVOLUCION": 262 },
+  "porTipoActivo": { "DIADEMA": 542 },
+  "porSede": [
+    { "sede": "772", "cantidad": 320 },
+    { "sede": "773", "cantidad": 222 }
+  ],
+  "tendenciaMensual": [
+    { "mes": "2026-07", "generadas": 180, "errores": 5 },
+    { "mes": "2026-08", "generadas": 195, "errores": 4 },
+    { "mes": "2026-09", "generadas": 167, "errores": 3 }
+  ]
+}
+```
+
+---
+
+## 20. Swagger UI (Documentación interactiva)
 
 El backend expone Swagger UI en:
 

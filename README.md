@@ -77,4 +77,7 @@ decoradores y filtros reutilizables en toda la app.
 
 Ya resuelto (ver `API_FRONTEND.md` y `DEPLOYMENT.md`): generación real de actas en PDF con
 firmas digitales (`actas-generador`), almacenamiento persistente configurable por variable de
+entorno (`ACTAS_STORAGE_PATH`), agrupación de inventario por tipo/marca (`tipos-activo`),
+y **módulo de estadísticas** (`estadisticas`) con dashboard unificado, inventario, solicitudes,
+asignaciones, garantías, empleados inactivos y actas generadas.
 entorno (`ACTAS_STORAGE_PATH`), y agrupación de inventario por tipo/marca (`tipos-activo`).

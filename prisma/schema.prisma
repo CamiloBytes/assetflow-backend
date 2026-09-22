@@ -44,6 +44,13 @@ enum TipoAsignacion {
   TEMPORAL
 }
 
+enum EstadoAsignacion {
+  ASIGNADO              // Asignación activa (normal o temporal)
+  PENDIENTE_APROBACION  // Persona detectada como contratada, esperando revisión
+  DEFINITIVA            // Aprobada y convertida a permanente
+  DEVUELTA              // Activo devuelto
+}
+
 enum EstadoDevolucion {
   SIN_NOVEDAD
   CON_NOVEDAD
@@ -125,6 +132,8 @@ model UsuarioSistema {
   actasGeneradas        Acta[]
   historial             HistorialActivo[]
   actasDocumentosGenerados ActaDocumento[]
+  asignacionesFormador  Asignacion[] @relation("AsignacionesFormador")
+  asignacionesAprobadas Asignacion[] @relation("AsignacionesAprobador")
 
   @@map("usuarios_sistema")
 }
@@ -160,6 +169,7 @@ model Empleado {
   ciudad                String?
   fechaContratacion     DateTime? @map("fecha_contratacion")
   asignaciones          Asignacion[]
+  esTemporal            Boolean    @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
 
   @@map("empleados")
 }
@@ -310,6 +320,18 @@ model Asignacion {
   clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion")
   origenHistorico       Boolean   @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
   tipoAsignacion        TipoAsignacion @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
+
+  // Asignaciones temporales: seguimiento del ciclo de vida
+  estadoAsignacion              EstadoAsignacion @default(ASIGNADO) @map("estado_asignacion")
+  idFormador                    Int?             @map("id_formador")
+  formador                      UsuarioSistema?  @relation("AsignacionesFormador", fields: [idFormador], references: [id])
+  nombrePersonaTemporal         String?          @map("nombre_persona_temporal")
+  identificacionPersonaTemporal String?          @map("identificacion_persona_temporal")
+  fechaDeteccionContratacion    DateTime?        @map("fecha_deteccion_contratacion")
+  idUsuarioAprueba              Int?             @map("id_usuario_aprueba")
+  usuarioAprueba                UsuarioSistema?  @relation("AsignacionesAprobador", fields: [idUsuarioAprueba], references: [id])
+  fechaAprobacion               DateTime?        @map("fecha_aprobacion")
+  observacionesAprobacion       String?          @map("observaciones_aprobacion")
 
   actas                 Acta[]
 

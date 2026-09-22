@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { EstadoLaboral, Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { EmpleadosService, ResultadoDeteccionContratacion } from '../empleados.service';
 
 // Columnas reales del cubo de RRHH (hoja "Consulta1"). Si el archivo no trae exactamente
 // estos nombres de columna, se detiene la sincronización (ver validarColumnas).
@@ -52,6 +53,8 @@ export interface ResumenSincronizacionCubo {
   retirados: number;
   sinCambios: number;
   inconsistencias: string[];
+  detectadosParaAprobacion: number;
+  detallesDeteccion: ResultadoDeteccionContratacion[];
 }
 
 function limpiar(valor: unknown): string {
@@ -100,6 +103,7 @@ export class ExcelEmpleadosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly empleadosService: EmpleadosService,
   ) {}
 
   private resolverRutaCubo(filePathOverride?: string): string {
@@ -285,11 +289,17 @@ export class ExcelEmpleadosService {
       retirados,
       sinCambios,
       inconsistencias: inconsistencias.slice(0, 200),
+      detectadosParaAprobacion: 0,
+      detallesDeteccion: [],
     };
 
     this.logger.log(
       `Cubo sincronizado: ${resumen.nuevos} nuevos, ${resumen.actualizados} actualizados (${resumen.retirados} retiros detectados), ${resumen.sinCambios} sin cambios, ${inconsistencias.length} inconsistencias.`,
     );
+
+    const detectados = await this.empleadosService.detectarContratacionesTemporales();
+    resumen.detectadosParaAprobacion = detectados.length;
+    resumen.detallesDeteccion = detectados;
 
     return resumen;
   }

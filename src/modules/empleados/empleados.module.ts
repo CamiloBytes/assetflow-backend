@@ -8,6 +8,6 @@ import { RevisarDescuentosService } from './integrations/revisar-descuentos.serv
 @Module({
   controllers: [EmpleadosController],
   providers: [EmpleadosService, ExcelEmpleadosService, ClasificarObservacionService, RevisarDescuentosService],
-  exports: [ExcelEmpleadosService, RevisarDescuentosService],
+  exports: [EmpleadosService, ExcelEmpleadosService, RevisarDescuentosService],
 })
 export class EmpleadosModule {}

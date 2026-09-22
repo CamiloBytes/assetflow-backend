@@ -16,6 +16,14 @@ export class UsuariosService {
     });
   }
 
+  findFormadores() {
+    return this.prisma.usuarioSistema.findMany({
+      where: { estado: true },
+      select: { id: true, email: true, nombre: true, rol: { select: { nombre: true } } },
+      orderBy: { nombre: 'asc' },
+    });
+  }
+
   async create(dto: CreateUsuarioDto) {
     const existente = await this.prisma.usuarioSistema.findUnique({ where: { email: dto.email } });
     if (existente) throw new ConflictException('Ya existe un usuario con ese correo');

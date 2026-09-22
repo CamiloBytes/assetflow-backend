@@ -66,6 +66,13 @@ export class EmpleadosController {
     return this.empleadosService.findInactivosConActivosPendientes();
   }
 
+  @Get('temporales-pendientes')
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @ApiOperation({ summary: 'Listar asignaciones temporales con empleados detectados como contratados (pendientes de aprobación)' })
+  async findTemporalesPendientes() {
+    return this.empleadosService.findAsignacionesTemporalesPendientes();
+  }
+
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.empleadosService.findOne(id);

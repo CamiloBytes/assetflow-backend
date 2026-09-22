@@ -32,5 +32,6 @@ import { RetornoDiademaGenerator } from './generators/diadema/retorno-diadema.ge
       inject: [EntregaDiademaGenerator, RetornoDiademaGenerator],
     },
   ],
+  exports: [ActasGeneradorService],
 })
 export class ActasGeneradorModule {}
