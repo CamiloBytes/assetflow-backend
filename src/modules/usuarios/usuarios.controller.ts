@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
+import { UpdateUsuarioDto } from './dto/update-usuario.dto';
 import { UsuariosService } from './usuarios.service';
 
 @Controller({ path: 'usuarios', version: '1' })
@@ -22,5 +23,10 @@ export class UsuariosController {
   @Patch(':id/desactivar')
   desactivar(@Param('id', ParseIntPipe) id: number) {
     return this.usuariosService.desactivar(id);
+  }
+
+  @Patch(':id')
+  actualizar(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateUsuarioDto) {
+    return this.usuariosService.actualizar(id, dto);
   }
 }

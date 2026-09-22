@@ -5,12 +5,14 @@ import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { SincronizarEmpleadosDto } from './dto/sincronizar-empleados.dto';
 import { EmpleadosService } from './empleados.service';
 import { ExcelEmpleadosService } from './integrations/excel-empleados.service';
+import { RevisarDescuentosService } from './integrations/revisar-descuentos.service';
 
 @Controller({ path: 'empleados', version: '1' })
 export class EmpleadosController {
   constructor(
     private readonly empleadosService: EmpleadosService,
     private readonly excelEmpleadosService: ExcelEmpleadosService,
+    private readonly revisarDescuentosService: RevisarDescuentosService,
   ) {}
 
   @Get()
@@ -25,12 +27,25 @@ export class EmpleadosController {
     return this.empleadosService.create(dto);
   }
 
-  // Dispara manualmente la sincronización desde el archivo del cubo/Excel de RRHH.
-  // A futuro esto se reemplaza por un cron (@nestjs/schedule) o se dispara desde el conector real.
+  // "Botón" de actualización del cubo: lee el Excel (solo lectura, nunca lo modifica),
+  // valida sus columnas, compara y actualiza empleados, detecta retiros, y cruza los
+  // retirados con sus diademas para proponer casos de posible descuento (sin crear
+  // solicitudes automáticamente; eso lo decide un Administrador de Activos TI).
+  // A futuro esto se puede disparar también por cron (@nestjs/schedule) contra el cubo real.
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Post('sincronizar')
-  sincronizar(@Body() dto: SincronizarEmpleadosDto) {
-    return this.excelEmpleadosService.sincronizarDesdeArchivo(dto.filePath);
+  async sincronizar(@Body() dto: SincronizarEmpleadosDto) {
+    const sincronizacionCubo = await this.excelEmpleadosService.sincronizarDesdeArchivo(dto.filePath);
+    const analisisDescuentos = await this.revisarDescuentosService.analizarCasosDescuento();
+    return { sincronizacionCubo, analisisDescuentos };
+  }
+
+  // Re-corre solo el cruce empleados-retirados/diademas contra lo que ya hay en BD,
+  // sin volver a leer el Excel (útil si cambiaste las palabras clave de clasificación).
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Get('casos-descuento')
+  casosDescuento() {
+    return this.revisarDescuentosService.analizarCasosDescuento();
   }
 
   @Get('inactivos-con-activos')

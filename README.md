@@ -9,19 +9,19 @@ Backend en NestJS + TypeScript + Prisma para la gestión de activos empresariale
 ## Puesta en marcha
 
 ```bash
-npm install
+pnpm install
 
 cp .env.example .env
 # edita .env: DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET (mínimo 32 caracteres),
 # CORS_ORIGIN y credenciales de correo (MAIL_*)
 
-npx prisma generate
-npx prisma migrate dev --name init
+pnpm prisma generate
+pnpm prisma migrate dev --name init
 
 # crea roles, estados y un usuario admin inicial
-npx prisma db seed
+pnpm prisma db seed
 
-npm run start:dev
+pnpm run start:dev
 ```
 
 La API queda disponible en `http://localhost:3000/api/v1`.
