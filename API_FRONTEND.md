@@ -49,6 +49,9 @@ pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 |---|---|---|
 | `GET /activos/disponibles` | Sí | `q`, `page`, `limit` |
 | `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral` |
+| `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
+| `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
+| `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
 | `GET /activos` | No | Filtros combinables, devuelve el set completo |
 | `GET /empleados` | No | Devuelve todos los empleados |
 
@@ -1016,6 +1019,8 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
+| `EstadoLicencia` | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
+| `TipoLicencia` | `USO`, `VOLUMEN`, `SERVICIO`, `OTRO` |
 
 ---
 
@@ -1289,7 +1294,306 @@ GET /estadisticas/actas?desde=2026-07-01&hasta=2026-09-30
 
 ---
 
-## 20. Swagger UI (Documentación interactiva)
+## 20. Diademas (API dedicada)
+
+API dedicada para inventario y consulta de diademas, filtrando automáticamente por la categoría "Diademas" (ID 1).
+
+> **Acceso:** Todos los roles autenticados.
+
+### 20.1 Listar diademas
+
+```
+GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
+```
+
+| Parámetro | Tipo | Requerido | Descripción |
+|-----------|------|-----------|-------------|
+| `estado` | `EstadoActivo` | No | Filtrar por estado: `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
+| `q` | `string` | No | Búsqueda libre por número de activo, serial, marca o modelo |
+| `page` | `number` | No | Página (default: 1) |
+| `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
+
+**Response:**
+```json
+{
+  "items": [
+    {
+      "id": 45,
+      "numeroActivo": "DIA-000045",
+      "serial": "SN-DIA-45",
+      "marca": "LOGITECH",
+      "modelo": "H390",
+      "identificadorPadre": null,
+      "estado": "DISPONIBLE",
+      "valorActivo": 150000,
+      "fechaIngreso": "2026-07-15T10:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 3831, "totalPages": 192 }
+}
+```
+
+### 20.2 Diademas disponibles
+
+```
+GET /diademas/disponibles?q=LOGI&page=1&limit=20
+```
+
+Solo retorna diademas con estado `DISPONIBLE`.
+
+### 20.3 Estadísticas de diademas
+
+```
+GET /diademas/estadisticas
+```
+
+**Response:**
+```json
+{
+  "total": 3831,
+  "disponibles": 1200,
+  "asignados": 2500,
+  "enGarantia": 80,
+  "dadosDeBaja": 51,
+  "valorTotal": 574650000
+}
+```
+
+### 20.4 Obtener diadema por ID
+
+```
+GET /diademas/:id
+```
+
+**Response:**
+```json
+{
+  "id": 45,
+  "numeroActivo": "DIA-000045",
+  "serial": "SN-DIA-45",
+  "marca": "LOGITECH",
+  "modelo": "H390",
+  "identificadorPadre": null,
+  "estado": "ASIGNADO",
+  "valorActivo": 150000,
+  "fechaIngreso": "2026-07-15T10:00:00.000Z",
+  "asignacionActual": {
+    "id": 12,
+    "empleado": { "id": 100, "nombre": "Juan Pérez" }
+  }
+}
+```
+
+---
+
+## 21. Licencias (API dedicada)
+
+API para gestión de licencias de software: inventario, consumos, renovaciones y costos.
+
+> **CRUD + Renovaciones:** Solo `ADMIN_ACTIVOS_TI` y `ADMIN_SISTEMA`.
+> **Lectura (GET):** Todos los roles autenticados.
+
+### 21.1 Crear licencia
+
+```
+POST /licencias
+Content-Type: application/json
+```
+
+**Body:**
+```json
+{
+  "producto": "Microsoft 365 Business Standard",
+  "fabricante": "Microsoft",
+  "tipoLicencia": "VOLUMEN",
+  "cantidadAdquirida": 50,
+  "fechaAdquisicion": "2026-01-15",
+  "fechaVencimiento": "2027-01-15",
+  "costo": 12500000,
+  "costoRenovacion": 12500000,
+  "idAreaResponsable": 1,
+  "campanaResponsable": "Campaña Operaciones 2026",
+  "renovable": true,
+  "observaciones": "Licencia para equipo de operaciones"
+}
+```
+
+**Response:** Objeto `Licencia` completo.
+
+### 21.2 Listar licencias
+
+```
+GET /licencias?estado=ACTIVA&q=microsoft&page=1&limit=20
+```
+
+| Parámetro | Tipo | Requerido | Descripción |
+|-----------|------|-----------|-------------|
+| `estado` | `EstadoLicencia` | No | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
+| `q` | `string` | No | Búsqueda por producto, fabricante o campaña |
+| `page` | `number` | No | Página (default: 1) |
+| `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
+
+**Response:**
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "producto": "Microsoft 365 Business Standard",
+      "fabricante": "Microsoft",
+      "tipoLicencia": "VOLUMEN",
+      "cantidadAdquirida": 50,
+      "cantidadUtilizada": 35,
+      "cantidadDisponible": 15,
+      "estado": "ACTIVA",
+      "fechaAdquisicion": "2026-01-15T00:00:00.000Z",
+      "fechaVencimiento": "2027-01-15T00:00:00.000Z",
+      "costo": 12500000,
+      "costoRenovacion": 12500000,
+      "areaResponsable": "Operaciones",
+      "campanaResponsable": "Campaña Operaciones 2026",
+      "renovable": true
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 3, "totalPages": 1 }
+}
+```
+
+### 21.3 Obtener licencia por ID
+
+```
+GET /licencias/:id
+```
+
+Retorna la licencia con sus consumos activos y renovaciones históricas.
+
+### 21.4 Actualizar licencia
+
+```
+PATCH /licencias/:id
+Content-Type: application/json
+```
+
+**Body (parcial):**
+```json
+{
+  "costoRenovacion": 13000000,
+  "observaciones": "Actualización de precio"
+}
+```
+
+### 21.5 Registrar consumo de licencia (asignar a empleado)
+
+```
+POST /licencias/:id/consumo
+Content-Type: application/json
+```
+
+**Body:**
+```json
+{
+  "idEmpleado": 100,
+  "observaciones": "Asignación para campaña 2026"
+}
+```
+
+**Validaciones:**
+- La licencia debe estar en estado `ACTIVA`
+- Debe haber licencias disponibles (`cantidadUtilizada < cantidadAdquirida`)
+- El empleado no debe tener ya una licencia activa del mismo producto
+
+**Response:**
+```json
+{
+  "id": 1,
+  "idLicencia": 1,
+  "idEmpleado": 100,
+  "activo": true,
+  "fechaAsignacion": "2026-09-22T14:30:00.000Z",
+  "empleado": { "id": 100, "nombre": "Juan Pérez", "identificacion": "1234567890" }
+}
+```
+
+### 21.6 Liberar consumo de licencia (desasignar de empleado)
+
+```
+DELETE /licencias/:id/consumo/:consumoId
+```
+
+### 21.7 Renovar licencia
+
+```
+POST /licencias/:id/renovar
+Content-Type: application/json
+```
+
+**Body:**
+```json
+{
+  "costoRenovacion": 13000000,
+  "fechaVencimientoNueva": "2028-01-15",
+  "observaciones": "Renovación anual"
+}
+```
+
+**Efecto:** Registra la renovación en `renovaciones_licencias`, actualiza `fechaVencimiento` y `estado` a `ACTIVA`.
+
+### 21.8 Estadísticas de licencias
+
+```
+GET /licencias/estadisticas
+```
+
+**Response:**
+```json
+{
+  "total": 3,
+  "activas": 2,
+  "vencidas": 1,
+  "suspendidas": 0,
+  "canceladas": 0,
+  "proximasAVencer": 1,
+  "costoTotal": 37500000
+}
+```
+
+### 21.9 Licencias próximas a vencer
+
+```
+GET /licencias/proximas-vencer?dias=30
+```
+
+| Parámetro | Tipo | Requerido | Descripción |
+|-----------|------|-----------|-------------|
+| `dias` | `number` | No | Días de anticipación (default: 30) |
+
+### 21.10 Costos de licencias
+
+```
+GET /licencias/costos
+```
+
+**Response:**
+```json
+{
+  "totalGeneral": 37500000,
+  "porCampana": {
+    "Campaña Operaciones 2026": 12500000,
+    "Campaña Soporte 2026": 25000000
+  },
+  "porArea": {
+    "Operaciones": 12500000,
+    "Soporte TI": 25000000
+  },
+  "porProveedor": {
+    "Microsoft": 37500000
+  }
+}
+```
+
+---
+
+## 22. Swagger UI (Documentación interactiva)
 
 El backend expone Swagger UI en:
 

@@ -99,6 +99,24 @@ enum EstadoActaDocumento {
 }
 
 // ==========================================================
+// LICENCIAS (control de licenciamiento, consumos y renovaciones)
+// ==========================================================
+
+enum EstadoLicencia {
+  ACTIVA
+  VENCIDA
+  SUSPENDIDA
+  CANCELADA
+}
+
+enum TipoLicencia {
+  USO          // licencia por usuario (ej: Microsoft 365 por persona)
+  VOLUMEN      // licencia por volumen/cantidad (ej: 50 licencias de Adobe)
+  SERVICIO     // servicio suscrito (ej: Zoom, Teams)
+  OTRO
+}
+
+// ==========================================================
 // SEGURIDAD / USUARIOS
 // ==========================================================
 
@@ -134,6 +152,7 @@ model UsuarioSistema {
   actasDocumentosGenerados ActaDocumento[]
   asignacionesFormador  Asignacion[] @relation("AsignacionesFormador")
   asignacionesAprobadas Asignacion[] @relation("AsignacionesAprobador")
+  renovacionesRegistradas RenovacionLicencia[]
 
   @@map("usuarios_sistema")
 }
@@ -146,6 +165,7 @@ model Area {
   id        Int    @id @default(autoincrement())
   nombre    String @map("nombre_area")
   empleados Empleado[]
+  licenciasResponsables Licencia[] @relation("AreaResponsableLicencia")
 
   @@map("areas")
 }
@@ -170,6 +190,7 @@ model Empleado {
   fechaContratacion     DateTime? @map("fecha_contratacion")
   asignaciones          Asignacion[]
   esTemporal            Boolean    @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
+  consumoLicencias      ConsumoLicencia[]
 
   @@map("empleados")
 }
@@ -431,4 +452,67 @@ model ActaDocumento {
 
   @@unique([tipoActivo, tipoOperacion, consecutivo, version])
   @@map("actas_documentos")
+}
+
+// ==========================================================
+// LICENCIAS — Control de licenciamiento (dominio independiente de activos físicos)
+// ==========================================================
+
+model Licencia {
+  id                        Int         @id @default(autoincrement())
+  producto                  String      // nombre del software/producto (ej: "Microsoft 365 Business Standard")
+  fabricante                String      // empresa que distribuye la licencia
+  tipoLicencia              TipoLicencia @default(VOLUMEN) @map("tipo_licencia")
+  cantidadAdquirida         Int         @map("cantidad_adquirida")
+  cantidadUtilizada         Int         @default(0) @map("cantidad_utilizada")
+  estado                    EstadoLicencia @default(ACTIVA)
+  fechaAdquisicion          DateTime    @map("fecha_adquisicion")
+  fechaVencimiento          DateTime?   @map("fecha_vencimiento")
+  costo                     Decimal?    @db.Decimal(14, 2)
+  costoRenovacion           Decimal?    @map("costo_renovacion") @db.Decimal(14, 2)
+  idAreaResponsable         Int?        @map("id_area_responsable")
+  areaResponsable           Area?       @relation("AreaResponsableLicencia", fields: [idAreaResponsable], references: [id])
+  campanaResponsable        String?     @map("campana_responsable") // campaña/proceso responsable del costo
+  renovable                 Boolean     @default(true)
+  observaciones             String?
+  createdAt                 DateTime    @default(now()) @map("create_up")
+  updatedAt                 DateTime    @updatedAt @map("update_up")
+
+  consumos                  ConsumoLicencia[]
+  renovaciones              RenovacionLicencia[]
+
+  @@index([estado, fechaVencimiento])
+  @@index([idAreaResponsable])
+  @@map("licencias")
+}
+
+model ConsumoLicencia {
+  id                Int       @id @default(autoincrement())
+  idLicencia        Int       @map("id_licencia")
+  licencia          Licencia  @relation(fields: [idLicencia], references: [id])
+  idEmpleado        Int       @map("id_empleado")
+  empleado          Empleado  @relation(fields: [idEmpleado], references: [id])
+  fechaAsignacion   DateTime  @default(now()) @map("fecha_asignacion")
+  fechaLiberacion   DateTime? @map("fecha_liberacion")
+  activo            Boolean   @default(true) // true = đang sử dụng, false = đã giải phóng
+  observaciones     String?
+
+  @@unique([idLicencia, idEmpleado])
+  @@index([idLicencia, activo])
+  @@map("consumo_licencias")
+}
+
+model RenovacionLicencia {
+  id                      Int       @id @default(autoincrement())
+  idLicencia              Int       @map("id_licencia")
+  licencia                Licencia  @relation(fields: [idLicencia], references: [id])
+  fechaRenovacion         DateTime  @default(now()) @map("fecha_renovacion")
+  costoRenovacion         Decimal   @map("costo_renovacion") @db.Decimal(14, 2)
+  fechaVencimientoNueva   DateTime  @map("fecha_vencimiento_nueva")
+  idUsuarioRegistrador    Int?      @map("id_usuario_registrador")
+  usuarioRegistrador      UsuarioSistema? @relation(fields: [idUsuarioRegistrador], references: [id])
+  observaciones           String?
+
+  @@index([idLicencia, fechaRenovacion])
+  @@map("renovaciones_licencias")
 }
