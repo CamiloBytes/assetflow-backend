@@ -24,6 +24,8 @@ import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
 import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
+import { DiademasModule } from './modules/diademas/diademas.module';
+import { LicenciasModule } from './modules/licencias/licencias.module';
 import { MailModule } from './shared/mail/mail.module';
 
 @Module({
@@ -54,6 +56,8 @@ import { MailModule } from './shared/mail/mail.module';
     SolicitudesModule,
     HistorialActivosModule,
     EstadisticasModule,
+    DiademasModule,
+    LicenciasModule,
   ],
   providers: [
     // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).
