@@ -1,12 +1,38 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-
-const CATEGORIA_DIADEMA_ID = 1;
+import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import { ActivosService } from '../activos/activos.service';
+import { ExcelHistoricoActivosService } from '../activos/importers/excel-historico.service';
+import { CreateDiademaDto } from './dto/create-diadema.dto';
+import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 
 @Injectable()
 export class DiademasService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly activosService: ActivosService,
+    private readonly excelHistoricoService: ExcelHistoricoActivosService,
+  ) {}
+
+  /**
+   * Creación de diademas: reutiliza ActivosService.create/createLote (misma lógica
+   * transaccional + historial que el resto de categorías tendrán en Etapa 2), solo fijando
+   * idCategoriaActivo = CATEGORIA_DIADEMA_ID en vez de dejarlo elegir al caller. Es la
+   * contraparte de que /activos ahora rechace explícitamente idCategoriaActivo = Diademas
+   * (ver activos.controller.ts).
+   */
+  async create(dto: CreateDiademaDto, usuarioId: number) {
+    return this.activosService.create({ ...dto, idCategoriaActivo: CATEGORIA_DIADEMA_ID }, usuarioId);
+  }
+
+  async createLote(dto: CreateLoteDiademasDto, usuarioId: number) {
+    return this.activosService.createLote({ ...dto, idCategoriaActivo: CATEGORIA_DIADEMA_ID }, usuarioId);
+  }
+
+  async importarHistorico(filePath: string) {
+    return this.excelHistoricoService.importar(filePath, CATEGORIA_DIADEMA_ID);
+  }
 
   async findAll(filtros?: {
     estado?: EstadoActivo;

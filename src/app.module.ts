@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validate } from './config/env.validation';
 import { PrismaModule } from './prisma/prisma.module';
@@ -35,6 +36,9 @@ import { MailModule } from './shared/mail/mail.module';
     // Rate limiting global: 100 requests/min por IP como default razonable.
     // Endpoints sensibles (login) usan @Throttle propio y más restrictivo.
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+
+    // Habilita @Cron/@Interval en toda la app. Primer uso: LicenciasVencimientosTask.
+    ScheduleModule.forRoot(),
 
     PrismaModule,
     MailModule,

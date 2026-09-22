@@ -54,8 +54,17 @@ export class CreateLicenciaDto {
   idAreaResponsable?: number;
 
   @IsOptional()
+  @IsInt()
+  idCampanaResponsable?: number;
+
+  /** @deprecated usar idCampanaResponsable. Se conserva por compatibilidad con el frontend actual. */
+  @IsOptional()
   @IsString()
   campanaResponsable?: string;
+
+  @IsOptional()
+  @IsInt()
+  idProveedor?: number;
 
   @IsOptional()
   @IsBoolean()

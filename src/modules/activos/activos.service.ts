@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { AvailableAssetsDto } from './dto/available-assets.dto';
@@ -24,10 +25,20 @@ export interface FiltrosActivo {
 export class ActivosService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Diademas tiene su propio módulo dedicado (`/diademas`, lectura y escritura desde esta misma
+   * iteración). `/activos` queda reservado para las categorías de Etapa 2 (PC, Pantallas, etc.),
+   * así que excluye Diademas por defecto y rechaza que se pida explícitamente — evita que el
+   * mismo inventario aparezca duplicado en dos endpoints con forma distinta.
+   */
   private construirWhere(filtros?: FiltrosActivo): Prisma.ActivoWhereInput {
+    if (filtros?.idCategoriaActivo === CATEGORIA_DIADEMA_ID) {
+      throw new BadRequestException('Las diademas se consultan desde /diademas, no desde /activos.');
+    }
+
     return {
       estado: filtros?.estado ? { nombreEstado: filtros.estado } : undefined,
-      idCategoriaActivo: filtros?.idCategoriaActivo,
+      idCategoriaActivo: filtros?.idCategoriaActivo ?? { not: CATEGORIA_DIADEMA_ID },
       idTipoActivo: filtros?.idTipoActivo,
       idLoteCompra: filtros?.idLoteCompra,
       idLoteCarga: filtros?.idLoteCarga,
@@ -139,6 +150,9 @@ export class ActivosService {
       },
     });
     if (!activo) throw new NotFoundException('Activo no encontrado');
+    if (activo.idCategoriaActivo === CATEGORIA_DIADEMA_ID) {
+      throw new NotFoundException('Las diademas se consultan desde /diademas/:id, no desde /activos/:id.');
+    }
 
     const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
     return {
@@ -322,6 +336,8 @@ export class ActivosService {
 
     const where: Prisma.ActivoWhereInput = {
       idEstado: estadoDisponible.id,
+      // Igual que en construirWhere(): las diademas se eligen desde /diademas/disponibles.
+      idCategoriaActivo: { not: CATEGORIA_DIADEMA_ID },
       ...(dto.q
         ? {
             OR: [

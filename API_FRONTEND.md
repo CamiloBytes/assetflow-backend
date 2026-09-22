@@ -47,12 +47,12 @@ pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 
 | Endpoint | Paginado | Params |
 |---|---|---|
-| `GET /activos/disponibles` | Sí | `q`, `page`, `limit` |
+| `GET /activos/disponibles` | Sí | `q`, `page`, `limit` — **hoy siempre vacío**, ver nota en sección 11 |
 | `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral` |
 | `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
 | `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
 | `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
-| `GET /activos` | No | Filtros combinables, devuelve el set completo |
+| `GET /activos` | No | Filtros combinables, devuelve el set completo — **hoy siempre vacío** |
 | `GET /empleados` | No | Devuelve todos los empleados |
 
 La paginación se indica mediante `page` y `limit` en el query string. La respuesta incluye un
@@ -226,11 +226,25 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 
 ---
 
-## 11. Activos (inventario de diademas)
+## 11. Activos (módulo genérico multi-categoría)
 
-El corazón del inventario. Cada `Activo` pertenece a un `TipoActivo` (sección 9), opcionalmente a
-un `LoteCompra` (compra formal a proveedor) o `LoteCarga` (carga histórica por sede/Excel), y
-tiene un `Estado`.
+> ⚠️ **Cambio importante:** hasta ahora este módulo **era** el inventario de diademas — Diademas
+> es la única categoría que existe, así que `/activos` devolvía exactamente lo mismo que
+> `/diademas`. Ya no: **`/activos` excluye Diademas** (lectura y escritura) y queda reservado
+> para las categorías de Etapa 2 (PC, Pantallas, etc.). Hoy, sin esas categorías todavía creadas,
+> **todo este módulo devuelve vacío** (`GET /activos` → `[]`, `GET /activos/disponibles` →
+> `{ items: [], ... }`, `GET /activos/estadisticas` → todo en `0`) y sus `POST` rechazan
+> `idCategoriaActivo: 1` con `400` ("Las diademas se gestionan desde /diademas...").
+>
+> **Para diademas, usa la sección 20 (`/diademas`)** — tiene los mismos endpoints de lectura que
+> tenía aquí (`disponibles`, `estadisticas`, `:id`) más `POST /diademas`, `POST /diademas/lote` y
+> `POST /diademas/carga-historica`, que reemplazan a los de este módulo para esa categoría.
+>
+> El contrato de filtros/paginación de esta sección sigue siendo válido — es lo que usará
+> cualquier categoría nueva que se agregue — solo que hoy no tiene datos que mostrar.
+
+Cada `Activo` pertenece a un `TipoActivo` (sección 9), opcionalmente a un `LoteCompra` (compra
+formal a proveedor) o `LoteCarga` (carga histórica por sede/Excel), y tiene un `Estado`.
 
 ### `GET /activos` — cualquiera autenticado
 
@@ -248,46 +262,47 @@ Filtros combinables (todos opcionales, en query string):
 | `q` | `LOGI` o `1528-38059` | Búsqueda libre: numeroActivo, serial, identificadorPadre, marca o modelo — **un solo parámetro** cubre "buscar toda una marca" y "buscar una unidad puntual" |
 
 ```
-GET /activos?q=LOGI
-GET /activos?idLoteCarga=1&marca=LOGI
-GET /activos?identificadorPadre=LOGITECH-H390&estado=DISPONIBLE
+GET /activos?q=DELL
+GET /activos?idLoteCarga=1&marca=DELL
+GET /activos?identificadorPadre=DELL-OPTIPLEX&estado=DISPONIBLE
 ```
 
 ```json
-// Response 200 (array)
+// Response 200 (array) — ejemplo ilustrativo: hoy no hay ninguna categoría distinta a
+// Diademas, así que la respuesta real es "[]" hasta que se cree, por ejemplo, "PC"
 [
   {
-    "id": 7854,
-    "numeroActivo": "1528-38059",
-    "idCategoriaActivo": 1,
+    "id": 1,
+    "numeroActivo": "PC-000001",
+    "idCategoriaActivo": 2,
     "idLoteCompra": null,
     "idLoteCarga": 1,
-    "idTipoActivo": 2,
+    "idTipoActivo": 20,
     "serial": null,
     "fechaIngreso": "2026-09-14T00:00:00.000Z",
-    "valorActivo": "99000",
+    "valorActivo": "1500000",
     "valorDescuento": null,
     "idEstado": 2,
     "especificacionesTecnicas": null,
     "estado": { "id": 2, "nombreEstado": "ASIGNADO" },
-    "categoria": { "id": 1, "nombreCategoria": "Diademas" },
-    "tipoActivo": { "id": 2, "identificadorPadre": "LOGITECH", "marca": "LOGITECH", "modelo": null },
+    "categoria": { "id": 2, "nombreCategoria": "PC" },
+    "tipoActivo": { "id": 20, "identificadorPadre": "DELL-OPTIPLEX", "marca": "DELL", "modelo": "OptiPlex 3000" },
     "loteCompra": null,
     "loteCarga": { "id": 1, "numero": 1, "sede": "772" },
-    "marca": "LOGITECH",
-    "modelo": null,
-    "identificadorPadre": "LOGITECH",
-    "responsable": "YEISER RANGEL ALVARINO",
-    "puesto": "No aplica"
+    "marca": "DELL",
+    "modelo": "OptiPlex 3000",
+    "identificadorPadre": "DELL-OPTIPLEX",
+    "responsable": "No identificado",
+    "puesto": "No identificado"
   }
 ]
 ```
 `marca`/`modelo`/`identificadorPadre` vienen "aplanados" en la raíz del objeto (además del
 `tipoActivo` completo) para no obligar al frontend a navegar la relación en los casos simples.
 
-`responsable`/`puesto` se calculan según el tipo de activo (para diademas: el empleado con
-asignación abierta, o `"Sin asignar"`; `puesto` siempre `"No aplica"` — las diademas no tienen
-puesto de trabajo).
+`responsable`/`puesto` se calculan según el tipo de activo. Diademas (que ya no vive aquí, ver
+aviso arriba) tenía una regla propia; cualquier categoría nueva de Etapa 2 cae en el default
+`"No identificado"` hasta que se defina su propia regla de negocio.
 
 ### `GET /activos/estadisticas` — cualquiera autenticado
 
@@ -300,12 +315,13 @@ por el backend. **No calculates los ratios en el frontend** — el backend es la
 GET /activos/estadisticas
 ```
 ```json
+// Hoy (sin categorías más allá de Diademas, que ya no cuenta aquí) esto es lo real: todo en 0.
 {
-  "total": 3831,
-  "assigned": 3637,
-  "available": 194,
-  "assignedRatio": 94.9,
-  "availableRatio": 5.1,
+  "total": 0,
+  "assigned": 0,
+  "available": 0,
+  "assignedRatio": 0,
+  "availableRatio": 0,
   "rma": 0,
   "totalInventoryValue": null,
   "inventoryValueAvailable": false
@@ -328,9 +344,10 @@ GET /activos/estadisticas
 
 **Con filtros:**
 ```
-GET /activos/estadisticas?estado=DISPONIBLE&idCategoriaActivo=1
-GET /activos/estadisticas?q=LOGI
+GET /activos/estadisticas?estado=DISPONIBLE&idCategoriaActivo=2
+GET /activos/estadisticas?q=DELL
 ```
+`idCategoriaActivo=1` (Diademas) responde `400` — usa `GET /diademas/estadisticas`.
 
 **Cuando `agruparPor=tipoActivo`:** retorna el desglose por tipo (compatibilidad con usos
 avanzados de filtrado):
@@ -338,11 +355,12 @@ avanzados de filtrado):
 GET /activos/estadisticas?idLoteCarga=1&agruparPor=tipoActivo
 ```
 ```json
+// Ejemplo ilustrativo (categoría "PC" de Etapa 2, aún no existe)
 {
   "total": 1631,
   "porTipoActivo": [
-    { "idTipoActivo": 2, "identificadorPadre": "LOGITECH", "marca": "LOGITECH", "modelo": null, "cantidad": 1424 },
-    { "idTipoActivo": 3, "identificadorPadre": "JABRA", "marca": "JABRA", "modelo": null, "cantidad": 9 }
+    { "idTipoActivo": 20, "identificadorPadre": "DELL-OPTIPLEX", "marca": "DELL", "modelo": "OptiPlex 3000", "cantidad": 1424 },
+    { "idTipoActivo": 21, "identificadorPadre": "HP-PROBOOK", "marca": "HP", "modelo": "ProBook", "cantidad": 9 }
   ]
 }
 ```
@@ -350,27 +368,30 @@ GET /activos/estadisticas?idLoteCarga=1&agruparPor=tipoActivo
 ### `GET /activos/:id` — cualquiera autenticado
 
 Igual que un elemento de la lista, pero además incluye `asignaciones` (historial completo,
-`empleado` incluido) y `historial` (bitácora de acciones sobre el activo).
+`empleado` incluido) y `historial` (bitácora de acciones sobre el activo). `404` si el activo es
+una Diadema — usa `GET /diademas/:id`.
 
 ### `POST /activos` — `ADMIN_ACTIVOS_TI`
 
 ```json
 {
-  "numeroActivo": "DIA-000026",
-  "idCategoriaActivo": 1,
-  "idTipoActivo": 10,
+  "numeroActivo": "PC-000026",
+  "idCategoriaActivo": 2,
+  "idTipoActivo": 20,
   "serial": "ABC123",
   "fechaIngreso": "2026-09-17",
   "valorActivo": 150000,
   "especificacionesTecnicas": {}
 }
 ```
-Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría.
+Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
+si `idCategoriaActivo: 1` (Diademas — usa `POST /diademas`, sección 20).
 
 ### `POST /activos/lote` — `ADMIN_ACTIVOS_TI`
 
 Da de alta un `LoteCompra` (a un proveedor) y todas sus unidades de una sola vez. Todas las
-unidades comparten `idTipoActivo` (y por lo tanto marca/modelo).
+unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arriba, `400` si
+`idCategoriaActivo: 1` — usa `POST /diademas/lote`.
 
 ```json
 {
@@ -378,11 +399,11 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo).
   "numeroFactura": "F-00123",
   "fechaIngreso": "2026-09-17",
   "valorTotal": 1500000,
-  "idCategoriaActivo": 1,
-  "idTipoActivo": 10,
+  "idCategoriaActivo": 2,
+  "idTipoActivo": 20,
   "unidades": [
-    { "numeroActivo": "DIA-000030" },
-    { "numeroActivo": "DIA-000031", "serial": "XYZ987" }
+    { "numeroActivo": "PC-000030" },
+    { "numeroActivo": "PC-000031", "serial": "XYZ987" }
   ]
 }
 ```
@@ -391,13 +412,14 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo).
 
 Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
 es el flujo diario). `{ filePath, idCategoriaActivo }` — `filePath` debe apuntar a un archivo ya
-depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador.
+depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador. `400` si
+`idCategoriaActivo: 1` — usa `POST /diademas/carga-historica`.
 
 ### `GET /activos/disponibles` — cualquiera autenticado
 
 Devuelve **únicamente** activos con estado `DISPONIBLE` (listos para asignación), con paginación.
-**Este es el endpoint que debe usar el frontend para el selector de activos al crear una
-asignación.** No uses `GET /activos?estado=DISPONIBLE` para esto — este endpoint está optimizado
+**Para diademas usa `GET /diademas/disponibles`** (sección 20) — este endpoint ya no las incluye.
+No uses `GET /activos?estado=DISPONIBLE` para esto tampoco — este endpoint está optimizado
 y paginado.
 
 **Parámetros (query string, todos opcionales):**
@@ -410,29 +432,29 @@ y paginado.
 
 ```
 GET /activos/disponibles
-GET /activos/disponibles?q=DIA-003&page=1&limit=20
-GET /activos/disponibles?q=LOGI&limit=50
+GET /activos/disponibles?q=PC-003&page=1&limit=20
+GET /activos/disponibles?q=DELL&limit=50
 ```
 
 ```json
-// Response 200
+// Response 200 — ejemplo ilustrativo (Etapa 2). Hoy: { "items": [], "pagination": { "page": 1, "limit": 20, "total": 0, "totalPages": 0 } }
 {
   "items": [
     {
-      "id": 7854,
-      "numeroActivo": "1528-38059",
+      "id": 1,
+      "numeroActivo": "PC-000001",
       "serial": "SN123456",
-      "marca": "LOGITECH",
-      "modelo": "H390",
-      "identificadorPadre": "LOGITECH-H390"
+      "marca": "DELL",
+      "modelo": "OptiPlex 3000",
+      "identificadorPadre": "DELL-OPTIPLEX"
     },
     {
-      "id": 7855,
-      "numeroActivo": "1528-38060",
+      "id": 2,
+      "numeroActivo": "PC-000002",
       "serial": null,
-      "marca": "JABRA",
-      "modelo": "Evolve2 40",
-      "identificadorPadre": "JABRA-EVOLVE2"
+      "marca": "HP",
+      "modelo": "ProBook",
+      "identificadorPadre": "HP-PROBOOK"
     }
   ],
   "pagination": {
@@ -516,8 +538,9 @@ GET /activos/disponibles?q=LOGI&limit=50
 - `404` — `"Activo no encontrado"`, `"Empleado no encontrado"` o `"Formador no encontrado"`
 
 > **Flujo en el frontend después de un 201:** refresca las estadísticas
-> (`GET /activos/estadisticas`) y la lista de activos disponibles
-> (`GET /activos/disponibles`). Los números habrán cambiado automáticamente.
+> (`GET /diademas/estadisticas` si `idActivo` era una diadema; `GET /activos/estadisticas` para
+> cualquier otra categoría) y la lista de disponibles (`GET /diademas/disponibles` /
+> `GET /activos/disponibles`, según corresponda). Los números habrán cambiado automáticamente.
 
 ### `PATCH /asignaciones/:id/devolucion` — `TECNICO` o `ADMIN_ACTIVOS_TI`
 
@@ -1028,7 +1051,7 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 
 ```
 1. GET /empleados/buscar?q=nombre                → buscar y seleccionar el empleado receptor
-2. GET /activos/disponibles?q=LOGI                → elegir la unidad física disponible a entregar
+2. GET /diademas/disponibles?q=LOGI               → elegir la unidad física disponible a entregar
 3. POST /asignaciones                             → registra la asignación en el sistema
      { idActivo, idEmpleado, tipoAsignacion }
 4. Capturar en el frontend (canvas) la firma de quien entrega y de quien recibe
@@ -1037,8 +1060,12 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
        activo: {...}, asignacion: { tipo }, empleadoEntrega, empleadoRecibe,
        firmaQuienEntrega, firmaQuienRecibe }
 6. Usar la "urlDescarga" de la respuesta para mostrar/descargar el PDF al usuario
-7. GET /activos/estadisticas                      → refrescar las tarjetas del dashboard
+7. GET /diademas/estadisticas                     → refrescar las tarjetas del dashboard
 ```
+
+> Este flujo es específico de diademas (paso 2 y 7 usan `/diademas`, no `/activos` — ver aviso
+> en la sección 11). Cuando exista otra categoría con acta implementada, el mismo patrón usa
+> `/activos/disponibles` y `/activos/estadisticas` en su lugar.
 
 Para la devolución, el mismo patrón con `PATCH /asignaciones/:id/devolucion` (paso 3) y
 `tipoOperacion: "DEVOLUCION"` (paso 5) — las firmas ahí son opcionales.
@@ -1296,9 +1323,12 @@ GET /estadisticas/actas?desde=2026-07-01&hasta=2026-09-30
 
 ## 20. Diademas (API dedicada)
 
-API dedicada para inventario y consulta de diademas, filtrando automáticamente por la categoría "Diademas" (ID 1).
+API dedicada para inventario, consulta **y alta** de diademas, filtrando/fijando automáticamente
+la categoría "Diademas" (ID 1). Antes, dar de alta una diadema pasaba por `POST /activos`; ya no
+— `/activos` rechaza esa categoría (ver aviso en la sección 11) y la creación vive aquí.
 
-> **Acceso:** Todos los roles autenticados.
+> **Acceso lectura (GET):** Todos los roles autenticados.
+> **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI`.
 
 ### 20.1 Listar diademas
 
@@ -1384,14 +1414,77 @@ GET /diademas/:id
 }
 ```
 
+### 20.5 Dar de alta una diadema individual
+
+```
+POST /diademas
+Content-Type: application/json
+```
+
+Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diademas):
+
+```json
+{
+  "numeroActivo": "DIA-000026",
+  "idTipoActivo": 10,
+  "serial": "ABC123",
+  "fechaIngreso": "2026-09-17",
+  "valorActivo": 150000,
+  "especificacionesTecnicas": {}
+}
+```
+Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o no pertenece a la categoría
+Diademas. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
+
+### 20.6 Dar de alta un lote de diademas
+
+```
+POST /diademas/lote
+Content-Type: application/json
+```
+
+Igual que el antiguo `POST /activos/lote`, sin `idCategoriaActivo`. Da de alta un `LoteCompra` y
+todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
+
+```json
+{
+  "idProveedor": 3,
+  "numeroFactura": "F-00123",
+  "fechaIngreso": "2026-09-17",
+  "valorTotal": 1500000,
+  "idTipoActivo": 10,
+  "unidades": [
+    { "numeroActivo": "DIA-000030" },
+    { "numeroActivo": "DIA-000031", "serial": "XYZ987" }
+  ]
+}
+```
+
+### 20.7 Carga histórica de diademas desde Excel
+
+```
+POST /diademas/carga-historica
+Content-Type: application/json
+```
+
+Igual que el antiguo `POST /activos/carga-historica`, sin `idCategoriaActivo` (siempre
+Diademas). Uso puntual (ya se corrió una vez al arrancar la Etapa 1), hojas "Asignaciones"/
+"Devoluciones". `filePath` debe apuntar a un archivo ya depositado en el servidor.
+
+```json
+{ "filePath": "/uploads/historicos/asignaciones-2026.xlsx" }
+```
+
 ---
 
 ## 21. Licencias (API dedicada)
 
 API para gestión de licencias de software: inventario, consumos, renovaciones y costos.
+Es un dominio **totalmente independiente** de diademas/activos físicos: no genera actas ni
+usa el flujo de asignaciones.
 
-> **CRUD + Renovaciones:** Solo `ADMIN_ACTIVOS_TI` y `ADMIN_SISTEMA`.
-> **Lectura (GET):** Todos los roles autenticados.
+> **CRUD, estado, consumo (escritura) y renovaciones:** Solo `ADMIN_ACTIVOS_TI` y `ADMIN_SISTEMA`.
+> **Lectura (GET):** Todos los roles autenticados, incluido `INVITADO`.
 
 ### 21.1 Crear licencia
 
@@ -1412,13 +1505,27 @@ Content-Type: application/json
   "costo": 12500000,
   "costoRenovacion": 12500000,
   "idAreaResponsable": 1,
+  "idCampanaResponsable": 3,
   "campanaResponsable": "Campaña Operaciones 2026",
+  "idProveedor": 2,
   "renovable": true,
   "observaciones": "Licencia para equipo de operaciones"
 }
 ```
 
-**Response:** Objeto `Licencia` completo.
+Todos los campos de campaña/área/proveedor son opcionales.
+
+- `idCampanaResponsable`: id de una campaña ya existente en el catálogo (`GET /licencias/campanas`).
+- `campanaResponsable`: **deprecado**, string libre. Si se envía y no se envía `idCampanaResponsable`,
+  el backend resuelve o crea la campaña automáticamente por nombre (find-or-create) y la usa como
+  `idCampanaResponsable`. Se mantiene solo por compatibilidad; usar `idCampanaResponsable` cuando
+  la campaña ya exista.
+- `idProveedor`: id de un proveedor del catálogo `GET /proveedores` (rol `ADMIN_ACTIVOS_TI` para crearlos).
+  `fabricante` sigue siendo un campo de texto independiente (ej. "Microsoft" como fabricante,
+  el revendedor como `idProveedor`).
+
+**Response:** Objeto `Licencia` completo, con `areaResponsable`, `campanaResponsableRel` y
+`proveedor` incluidos (objetos `{ id, nombre, ... }` o `null`).
 
 ### 21.2 Listar licencias
 
@@ -1429,9 +1536,12 @@ GET /licencias?estado=ACTIVA&q=microsoft&page=1&limit=20
 | Parámetro | Tipo | Requerido | Descripción |
 |-----------|------|-----------|-------------|
 | `estado` | `EstadoLicencia` | No | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
-| `q` | `string` | No | Búsqueda por producto, fabricante o campaña |
+| `q` | `string` | No | Búsqueda por producto, fabricante, campaña o proveedor |
 | `page` | `number` | No | Página (default: 1) |
 | `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
+
+Todos los parámetros se validan (`ValidationPipe` + DTO): un `estado` fuera del enum, o un
+`page`/`limit` no numérico o fuera de rango, responde `400` en vez de ignorarse silenciosamente.
 
 **Response:**
 ```json
@@ -1452,6 +1562,7 @@ GET /licencias?estado=ACTIVA&q=microsoft&page=1&limit=20
       "costoRenovacion": 12500000,
       "areaResponsable": "Operaciones",
       "campanaResponsable": "Campaña Operaciones 2026",
+      "proveedor": "Microsoft LATAM",
       "renovable": true
     }
   ],
@@ -1465,7 +1576,9 @@ GET /licencias?estado=ACTIVA&q=microsoft&page=1&limit=20
 GET /licencias/:id
 ```
 
-Retorna la licencia con sus consumos activos y renovaciones históricas.
+Retorna la licencia con sus **consumos activos** (`consumosActivos`) y `renovaciones`
+históricas. Para el histórico completo de consumos (incluidos los liberados), usar
+`GET /licencias/:id/consumo` (21.6).
 
 ### 21.4 Actualizar licencia
 
@@ -1474,7 +1587,9 @@ PATCH /licencias/:id
 Content-Type: application/json
 ```
 
-**Body (parcial):**
+**Body (parcial):** mismos campos que la creación (21.1), todos opcionales. No incluye
+`estado` (usar 21.5) ni `cantidadAdquirida`/`fechaAdquisicion` (inmutables tras crear).
+
 ```json
 {
   "costoRenovacion": 13000000,
@@ -1482,7 +1597,50 @@ Content-Type: application/json
 }
 ```
 
-### 21.5 Registrar consumo de licencia (asignar a empleado)
+### 21.5 Cambiar estado
+
+```
+PATCH /licencias/:id/estado
+Content-Type: application/json
+```
+
+**Body:**
+```json
+{ "estado": "SUSPENDIDA", "observaciones": "Pendiente de pago" }
+```
+
+`estado` acepta `ACTIVA`, `SUSPENDIDA` o `CANCELADA`. **No acepta `VENCIDA`**: ese estado lo
+fija únicamente el cron diario (`LicenciasVencimientosTask`) a partir de `fechaVencimiento`.
+
+### 21.6 Listar consumos de una licencia
+
+```
+GET /licencias/:id/consumo?activo=true&page=1&limit=20
+```
+
+| Parámetro | Tipo | Requerido | Descripción |
+|-----------|------|-----------|-------------|
+| `activo` | `boolean` | No | `true` = solo activos, `false` = solo liberados. Si se omite, trae ambos (histórico completo). |
+| `page` / `limit` | `number` | No | Paginado (default 1 / 20, max 100) |
+
+**Response:**
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "empleado": { "id": 100, "nombre": "Juan Pérez", "identificacion": "1234567890" },
+      "activo": true,
+      "fechaAsignacion": "2026-09-22T14:30:00.000Z",
+      "fechaLiberacion": null,
+      "observaciones": "Asignación para campaña 2026"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### 21.7 Registrar consumo de licencia (asignar a empleado)
 
 ```
 POST /licencias/:id/consumo
@@ -1497,30 +1655,35 @@ Content-Type: application/json
 }
 ```
 
-**Validaciones:**
-- La licencia debe estar en estado `ACTIVA`
-- Debe haber licencias disponibles (`cantidadUtilizada < cantidadAdquirida`)
-- El empleado no debe tener ya una licencia activa del mismo producto
+**Validaciones (atómicas, sin condición de carrera):**
+- La licencia debe estar en estado `ACTIVA`.
+- Debe haber licencias disponibles (`cantidadUtilizada < cantidadAdquirida`) — verificado y
+  reservado dentro de la misma transacción que el incremento del contador, así que dos
+  requests concurrentes por el último cupo no pueden pasar ambas.
+- El empleado no debe tener ya una licencia **activa** del mismo producto. Si el empleado
+  tuvo esta licencia antes y la liberó, se reactiva su consumo anterior (no se crea uno nuevo).
 
-**Response:**
-```json
-{
-  "id": 1,
-  "idLicencia": 1,
-  "idEmpleado": 100,
-  "activo": true,
-  "fechaAsignacion": "2026-09-22T14:30:00.000Z",
-  "empleado": { "id": 100, "nombre": "Juan Pérez", "identificacion": "1234567890" }
-}
+**Response:** objeto `ConsumoLicencia` con el `empleado` incluido.
+
+### 21.8 Editar observaciones de un consumo
+
+```
+PATCH /licencias/:id/consumo/:consumoId
+Content-Type: application/json
 ```
 
-### 21.6 Liberar consumo de licencia (desasignar de empleado)
+**Body:** `{ "observaciones": "texto actualizado" }`
+
+### 21.9 Liberar consumo de licencia (desasignar de empleado)
 
 ```
 DELETE /licencias/:id/consumo/:consumoId
 ```
 
-### 21.7 Renovar licencia
+Libera el cupo (`cantidadUtilizada` -1, nunca por debajo de 0). El empleado puede volver a
+recibir la misma licencia más adelante (21.7 reactiva en vez de fallar).
+
+### 21.10 Renovar licencia
 
 ```
 POST /licencias/:id/renovar
@@ -1536,13 +1699,56 @@ Content-Type: application/json
 }
 ```
 
-**Efecto:** Registra la renovación en `renovaciones_licencias`, actualiza `fechaVencimiento` y `estado` a `ACTIVA`.
+**Validaciones:**
+- La licencia debe tener `renovable: true`.
+- La licencia no puede estar `CANCELADA`.
+- `fechaVencimientoNueva` debe ser posterior a la fecha de vencimiento actual (o a hoy, si ya venció).
 
-### 21.8 Estadísticas de licencias
+**Efecto:** registra la renovación en `renovaciones_licencias`, actualiza `fechaVencimiento`,
+`costoRenovacion` y **suma** `costoRenovacion` al `costo` total de la licencia (antes se perdía:
+los reportes de costos nunca reflejaban el dinero de las renovaciones). `estado` vuelve a `ACTIVA`.
+
+**Response:**
+```json
+{
+  "renovacion": { "id": 1, "idLicencia": 1, "costoRenovacion": 13000000, "fechaVencimientoNueva": "2028-01-15T00:00:00.000Z", "..." : "..." },
+  "licencia": { "id": 1, "costo": 25500000, "fechaVencimiento": "2028-01-15T00:00:00.000Z", "..." : "..." }
+}
+```
+
+### 21.11 Catálogo de campañas
+
+```
+GET /licencias/campanas
+```
+
+Campañas que tienen al menos una licencia asociada, con su costo total. Se pueblan por
+find-or-create al crear/actualizar una licencia con `campanaResponsable` (21.1/21.4).
+
+```json
+[{ "id": 3, "nombre": "Campaña Operaciones 2026", "totalLicencias": 4, "costoTotal": 37500000 }]
+```
+
+### 21.12 Catálogo de áreas con licencias
+
+```
+GET /licencias/areas
+```
+
+Igual que 21.11, pero sobre `Area` (el catálogo completo de áreas está en `GET /areas`).
+
+```json
+[{ "id": 1, "nombre": "Operaciones", "totalLicencias": 2, "costoTotal": 12500000 }]
+```
+
+### 21.13 Estadísticas de licencias
 
 ```
 GET /licencias/estadisticas
 ```
+
+`vencidas` y `proximasAVencer` se calculan a partir de `fechaVencimiento` (no dependen de que
+el cron ya haya corrido). `totalDisponibles` = `totalAdquiridas` - `totalUtilizadas`.
 
 **Response:**
 ```json
@@ -1553,11 +1759,16 @@ GET /licencias/estadisticas
   "suspendidas": 0,
   "canceladas": 0,
   "proximasAVencer": 1,
-  "costoTotal": 37500000
+  "totalAdquiridas": 65,
+  "totalUtilizadas": 50,
+  "totalDisponibles": 15,
+  "costoTotal": 37500000,
+  "costoPorCampana": { "Campaña Operaciones 2026": 12500000, "Campaña Soporte 2026": 25000000 },
+  "costoPorArea": { "Operaciones": 12500000, "Soporte TI": 25000000 }
 }
 ```
 
-### 21.9 Licencias próximas a vencer
+### 21.14 Licencias próximas a vencer
 
 ```
 GET /licencias/proximas-vencer?dias=30
@@ -1567,27 +1778,32 @@ GET /licencias/proximas-vencer?dias=30
 |-----------|------|-----------|-------------|
 | `dias` | `number` | No | Días de anticipación (default: 30) |
 
-### 21.10 Costos de licencias
+Ventana cerrada `[hoy, hoy + dias]`: ya no incluye licencias que ya vencieron.
+
+### 21.15 Costos de licencias
 
 ```
-GET /licencias/costos
+GET /licencias/costos?agrupacion=producto&desde=2026-01-01&hasta=2026-12-31
 ```
 
-**Response:**
+| Parámetro | Tipo | Requerido | Descripción |
+|-----------|------|-----------|-------------|
+| `agrupacion` | `campana`\|`area`\|`producto`\|`proveedor`\|`periodo` | No | Si se omite, la respuesta incluye las 5 agrupaciones |
+| `desde` / `hasta` | `string` (ISO 8601) | No | Filtra por `fechaAdquisicion` |
+
+`porProveedor` usa el proveedor real (`idProveedor`) cuando existe; si una licencia no tiene
+proveedor asignado, cae a `fabricante`. `porPeriodo` agrupa por mes (`YYYY-MM`) de `fechaAdquisicion`.
+Todas las agregaciones se calculan en PostgreSQL (`groupBy`/`$queryRaw`), no en memoria.
+
+**Response (sin `agrupacion`, todas las dimensiones):**
 ```json
 {
   "totalGeneral": 37500000,
-  "porCampana": {
-    "Campaña Operaciones 2026": 12500000,
-    "Campaña Soporte 2026": 25000000
-  },
-  "porArea": {
-    "Operaciones": 12500000,
-    "Soporte TI": 25000000
-  },
-  "porProveedor": {
-    "Microsoft": 37500000
-  }
+  "porCampana": { "Campaña Operaciones 2026": 12500000, "Campaña Soporte 2026": 25000000 },
+  "porArea": { "Operaciones": 12500000, "Soporte TI": 25000000 },
+  "porProducto": { "Microsoft 365 Business Standard": 25000000, "Adobe Creative Cloud": 12500000 },
+  "porProveedor": { "Microsoft LATAM": 25000000, "Adobe": 12500000 },
+  "porPeriodo": { "2026-01": 20000000, "2026-06": 17500000 }
 }
 ```
 

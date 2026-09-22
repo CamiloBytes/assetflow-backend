@@ -6,6 +6,9 @@ import { ExcelHistoricoActivosService } from './importers/excel-historico.servic
 @Module({
   controllers: [ActivosController],
   providers: [ActivosService, ExcelHistoricoActivosService],
-  exports: [ActivosService],
+  // Ambos se reutilizan desde DiademasModule para las nuevas rutas de creación (ver
+  // diademas.controller.ts): Diademas usa la misma lógica de alta, solo con
+  // idCategoriaActivo fijado a CATEGORIA_DIADEMA_ID.
+  exports: [ActivosService, ExcelHistoricoActivosService],
 })
 export class ActivosModule {}
