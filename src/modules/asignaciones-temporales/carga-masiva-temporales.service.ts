@@ -14,7 +14,9 @@ export interface FilaEvaluada extends FilaExcel {
   errores: string[];
 }
 
-type FilaEntrada = Pick<FilaExcel, 'fila' | 'documento' | 'nombre' | 'placa'>;
+type FilaEntrada = Pick<FilaExcel, 'fila' | 'documento' | 'nombre' | 'placa' | 'firma'>;
+
+const FORMATO_FIRMA = /^data:image\/(png|jpe?g);base64,[A-Za-z0-9+/]+=*$/;
 
 @Injectable()
 export class CargaMasivaTemporalesService {
@@ -57,6 +59,7 @@ export class CargaMasivaTemporalesService {
       documento: normalizarDocumento(f.documento),
       nombre: f.nombre.trim(),
       placa: f.placa.trim(),
+      ...(f.firma ? { firma: f.firma } : {}),
       estado: 'VALIDO',
       errores: [],
     }));
@@ -96,6 +99,8 @@ export class CargaMasivaTemporalesService {
     const empleadoPorDocumento = new Map(empleados.map((e) => [e.identificacion, e]));
 
     for (const f of filas) {
+      if (f.firma && !FORMATO_FIRMA.test(f.firma)) f.errores.push('Firma del asesor inválida (debe ser imagen PNG/JPEG en base64)');
+
       // Persona
       if (!f.documento) f.errores.push('Documento vacío');
       if (!f.nombre) f.errores.push('Nombre vacío');

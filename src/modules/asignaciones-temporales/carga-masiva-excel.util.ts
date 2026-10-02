@@ -8,6 +8,8 @@ export interface FilaExcel {
   documento: string;
   nombre: string;
   placa: string;
+  /** Contenido de la columna "Firma asesor" (opcional): data URL PNG/JPEG si ya viene firmada. */
+  firma?: string;
 }
 
 const HOJA_DATOS = 'Datos';
@@ -44,6 +46,7 @@ export function leerFilasCargaMasiva(buffer: Buffer): FilaExcel[] {
   const idxDocumento = encabezados.indexOf('documento');
   const idxNombre = encabezados.indexOf('nombre');
   const idxPlaca = encabezados.findIndex((h) => h === 'placaactivo' || h === 'placa');
+  const idxFirma = encabezados.findIndex((h) => h === 'firmaasesor' || h === 'firma');
   const faltantes = [
     idxDocumento < 0 ? 'Documento' : null,
     idxNombre < 0 ? 'Nombre' : null,
@@ -58,8 +61,9 @@ export function leerFilasCargaMasiva(buffer: Buffer): FilaExcel[] {
     const documento = normalizarDocumento(celdas[idxDocumento]);
     const nombre = String(celdas[idxNombre] ?? '').trim();
     const placa = String(celdas[idxPlaca] ?? '').trim();
-    if (!documento && !nombre && !placa) return; // fila totalmente vacía
-    filas.push({ fila: i + 2, documento, nombre, placa });
+    const firma = idxFirma >= 0 ? String(celdas[idxFirma] ?? '').trim() : '';
+    if (!documento && !nombre && !placa && !firma) return; // fila totalmente vacía
+    filas.push({ fila: i + 2, documento, nombre, placa, ...(firma ? { firma } : {}) });
   });
 
   if (filas.length === 0) throw new BadRequestException('El Excel no tiene filas de datos.');
@@ -71,8 +75,8 @@ export function leerFilasCargaMasiva(buffer: Buffer): FilaExcel[] {
 
 export function generarPlantillaCargaMasiva(): Buffer {
   const libro = XLSX.utils.book_new();
-  const datos = XLSX.utils.aoa_to_sheet([['Documento', 'Nombre', 'Placa activo']]);
-  datos['!cols'] = [{ wch: 18 }, { wch: 36 }, { wch: 22 }];
+  const datos = XLSX.utils.aoa_to_sheet([['Documento', 'Nombre', 'Placa activo', 'Firma asesor']]);
+  datos['!cols'] = [{ wch: 18 }, { wch: 36 }, { wch: 22 }, { wch: 28 }];
   XLSX.utils.book_append_sheet(libro, datos, HOJA_DATOS);
 
   const instrucciones = XLSX.utils.aoa_to_sheet([
@@ -80,7 +84,8 @@ export function generarPlantillaCargaMasiva(): Buffer {
     ['1. Llena la hoja "Datos" desde la fila 2: una fila por persona.'],
     ['2. Documento, Nombre y Placa activo son obligatorios.'],
     ['3. Cada placa debe ser una diadema disponible y no puede repetirse. Cada persona recibe una sola diadema.'],
-    ['4. Campaña y datos del formador se ingresan en el sistema, no en este archivo.'],
+    ['4. Firma asesor es opcional: puede traer la firma como imagen en base64 (data:image/png;base64,...). Si queda vacía, el asesor firma en pantalla antes de confirmar.'],
+    ['5. Campaña y datos del formador se ingresan en el sistema, no en este archivo.'],
     ['Ejemplo: 1001234567 | Juan Pérez | 15281001-1639'],
   ]);
   instrucciones['!cols'] = [{ wch: 100 }];
@@ -88,13 +93,13 @@ export function generarPlantillaCargaMasiva(): Buffer {
   return XLSX.write(libro, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
-export function generarExcelErrores(filas: Array<{ fila: number; documento: string; nombre: string; placa: string; errores: string[] }>): Buffer {
+export function generarExcelErrores(filas: Array<{ fila: number; documento: string; nombre: string; placa: string; firma?: string; errores: string[] }>): Buffer {
   const libro = XLSX.utils.book_new();
   const hoja = XLSX.utils.aoa_to_sheet([
-    ['Fila', 'Documento', 'Nombre', 'Placa activo', 'Motivo del error'],
-    ...filas.map((f) => [f.fila, f.documento, f.nombre, f.placa, f.errores.join('; ')]),
+    ['Fila', 'Documento', 'Nombre', 'Placa activo', 'Firma asesor', 'Motivo del error'],
+    ...filas.map((f) => [f.fila, f.documento, f.nombre, f.placa, f.firma ? 'Sí' : 'No', f.errores.join('; ')]),
   ]);
-  hoja['!cols'] = [{ wch: 6 }, { wch: 18 }, { wch: 36 }, { wch: 22 }, { wch: 70 }];
+  hoja['!cols'] = [{ wch: 6 }, { wch: 18 }, { wch: 36 }, { wch: 22 }, { wch: 14 }, { wch: 70 }];
   XLSX.utils.book_append_sheet(libro, hoja, 'Rechazados');
   return XLSX.write(libro, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }

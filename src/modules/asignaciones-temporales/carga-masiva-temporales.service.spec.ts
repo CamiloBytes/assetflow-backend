@@ -18,6 +18,13 @@ describe('leerFilasCargaMasiva', () => {
     ]);
   });
 
+  it('lee la columna opcional "Firma asesor"', () => {
+    const firma = 'data:image/png;base64,AAAA';
+    const filas = leerFilasCargaMasiva(xlsx([[1, 'Ana', 'P-1', firma], [2, 'Luis', 'P-2', '']], ['Documento', 'Nombre', 'Placa activo', 'Firma asesor']));
+    expect(filas[0].firma).toBe(firma);
+    expect(filas[1].firma).toBeUndefined();
+  });
+
   it('rechaza un Excel sin las columnas esperadas', () => {
     expect(() => leerFilasCargaMasiva(xlsx([[1, 2]], ['A', 'B']))).toThrow(BadRequestException);
   });

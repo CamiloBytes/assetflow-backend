@@ -87,6 +87,7 @@ export class FilaErrorDto {
   @ApiProperty() @IsString() documento!: string;
   @ApiProperty() @IsString() nombre!: string;
   @ApiProperty() @IsString() placa!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() firma?: string;
   @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) errores!: string[];
 }
 
