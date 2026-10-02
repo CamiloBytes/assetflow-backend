@@ -14,7 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-export const MAX_FILAS_CARGA_MASIVA = 500;
+export const MAX_FILAS_CARGA_MASIVA = 200;
 
 const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -41,14 +41,21 @@ export class DatosGeneralesCargaDto {
   nombreFormador!: string;
 }
 
+const FORMATO_FIRMA = /^data:image\/(png|jpe?g);base64,[A-Za-z0-9+/]+=*$/;
+
 export class FilaCargaDto {
   @ApiProperty() @IsString() @MaxLength(50) documento!: string;
   @ApiProperty() @IsString() @MaxLength(150) nombre!: string;
   @ApiProperty() @IsString() @MaxLength(50) placa!: string;
+
+  @ApiProperty({ description: 'Firma digital del asesor (data URL PNG/JPEG). Va en su acta IT-F-44.' })
+  @IsString()
+  @Matches(FORMATO_FIRMA, { message: 'La firma del asesor debe ser una imagen PNG/JPEG en base64 (data URL)' })
+  firma!: string;
 }
 
 export class ConfirmarCargaMasivaDto extends DatosGeneralesCargaDto {
-  @ApiProperty({ type: [FilaCargaDto], description: `Filas ya validadas (máx. ${MAX_FILAS_CARGA_MASIVA}). El backend las revalida.` })
+  @ApiProperty({ type: [FilaCargaDto], description: `Filas ya validadas, cada una con la firma de su asesor (máx. ${MAX_FILAS_CARGA_MASIVA}). El backend las revalida.` })
   @IsArray()
   @ArrayMinSize(1, { message: 'La carga no tiene filas' })
   @ArrayMaxSize(MAX_FILAS_CARGA_MASIVA, { message: `Máximo ${MAX_FILAS_CARGA_MASIVA} filas por carga` })
@@ -56,10 +63,17 @@ export class ConfirmarCargaMasivaDto extends DatosGeneralesCargaDto {
   @Type(() => FilaCargaDto)
   filas!: FilaCargaDto[];
 
-  @ApiProperty({ description: 'Firma del formador como data URL base64 (PNG/JPEG), única para toda la carga' })
+  @ApiProperty({ description: 'Sede para el consecutivo del acta (igual que en la asignación individual)' })
+  @Transform(recortar)
   @IsString()
-  @Matches(/^data:image\/(png|jpe?g);base64,[A-Za-z0-9+/=]+$/, { message: 'firmaFormador debe ser una imagen PNG/JPEG en base64 (data URL)' })
-  firmaFormador!: string;
+  @IsNotEmpty({ message: 'La sede es obligatoria' })
+  @MaxLength(60)
+  sede!: string;
+
+  @ApiProperty({ description: 'Firma de quien entrega (TI), única; se usa en todas las actas de la carga' })
+  @IsString()
+  @Matches(FORMATO_FIRMA, { message: 'firmaEntrega debe ser una imagen PNG/JPEG en base64 (data URL)' })
+  firmaEntrega!: string;
 
   @ApiPropertyOptional({ description: 'Nombre del Excel original (solo trazabilidad)' })
   @IsOptional()

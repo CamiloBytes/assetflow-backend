@@ -1,12 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { EstadoActivo, EstadoAsignacion, EstadoLaboral, Prisma, TipoAsignacion, TipoMovimiento } from '@prisma/client';
+import { EstadoActivo, EstadoAsignacion, EstadoLaboral, Prisma, TipoActivoActa, TipoAsignacion, TipoMovimiento, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
-import { ActaCargaTemporalService } from '../actas-generador/services/acta-carga-temporal.service';
+import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
 import { FirmaService } from '../actas-generador/services/firma.service';
-import { StorageService } from '../actas-generador/services/storage.service';
-import { construirNombreFirma } from '../actas-generador/services/nombre-archivo.util';
 import { ConfirmarCargaMasivaDto, DatosGeneralesCargaDto, ListarCargasDto } from './dto/carga-masiva.dto';
 import { FilaExcel, leerFilasCargaMasiva, normalizarDocumento } from './carga-masiva-excel.util';
 
@@ -24,9 +22,8 @@ export class CargaMasivaTemporalesService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly actaCargaTemporalService: ActaCargaTemporalService,
+    private readonly actasGeneradorService: ActasGeneradorService,
     private readonly firmaService: FirmaService,
-    private readonly storageService: StorageService,
   ) {}
 
   // ---------------------------------------------------------------------------------------------
@@ -143,12 +140,14 @@ export class CargaMasivaTemporalesService {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Pasos 5-7 — Confirmación: UNA transacción, UNA carga, UNA firma, UN acta agrupada
+  // Pasos 5-7 — Confirmación: UNA transacción y UNA carga; luego un acta IT-F-44 por asesor
   // ---------------------------------------------------------------------------------------------
 
   async confirmar(dto: ConfirmarCargaMasivaDto, usuarioId: number) {
     const area = await this.obtenerCampana(this.prisma, dto.idArea);
-    const firma = this.firmaService.decodificar(dto.firmaFormador, 'firmaFormador');
+    // Todas las firmas se validan (formato real, tamaño) ANTES de tocar la BD.
+    this.firmaService.decodificar(dto.firmaEntrega, 'firmaEntrega');
+    dto.filas.forEach((f, i) => this.firmaService.decodificar(f.firma, `firma del asesor (fila ${i + 1})`));
 
     const entrada: FilaEntrada[] = dto.filas.map((f, i) => ({ fila: i + 1, documento: f.documento, nombre: f.nombre, placa: f.placa }));
     const hashArchivo = this.calcularHash(dto.idArea, dto.cedulaFormador, entrada);
@@ -161,10 +160,9 @@ export class CargaMasivaTemporalesService {
     const estadoDisponible = await this.prisma.estado.findFirstOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
 
     const fecha = new Date();
-    let rutaFirma: string | null = null;
 
     try {
-      const resultado = await this.prisma.$transaction(
+      const { carga: resultado, asignaciones: asignacionesCreadas } = await this.prisma.$transaction(
         async (tx) => {
           // 1) Serializa la generación del consecutivo TMP-AAAA-NNNN (otra carga simultánea espera).
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('cargas_temporales'))`;
@@ -191,14 +189,6 @@ export class CargaMasivaTemporalesService {
           const secuencia = (maximo._max.secuencia ?? 0) + 1;
           const codigo = `TMP-${anio}-${String(secuencia).padStart(4, '0')}`;
 
-          // 5) Firma única del formador: archivo en disco (BD guarda solo la ruta relativa).
-          rutaFirma = await this.storageService.guardarFirma(
-            firma.buffer,
-            'RECIBE',
-            fecha,
-            construirNombreFirma({ quien: 'RECIBE', consecutivo: codigo, fecha, version: 1, extension: firma.extension }),
-          );
-
           const carga = await tx.cargaTemporal.create({
             data: {
               codigo,
@@ -213,11 +203,10 @@ export class CargaMasivaTemporalesService {
               totalRechazados: 0,
               hashArchivo,
               nombreArchivo: dto.nombreArchivo,
-              rutaFirmaFormador: rutaFirma,
             },
           });
 
-          // 6) Personas: las que no existen se crean como empleados temporales (misma regla que
+          // 5) Personas: las que no existen se crean como empleados temporales (misma regla que
           //    EmpleadosService.crearEmpleadoTemporal), en bloque y dentro de la transacción.
           const documentos = filas.map((f) => f.documento);
           const existentes = await tx.empleado.findMany({ where: { identificacion: { in: documentos } }, select: { identificacion: true } });
@@ -238,7 +227,7 @@ export class CargaMasivaTemporalesService {
           const empleados = await tx.empleado.findMany({ where: { identificacion: { in: documentos } }, select: { id: true, identificacion: true } });
           const idEmpleadoPorDocumento = new Map(empleados.map((e) => [e.identificacion, e.id]));
 
-          // 7) Asignaciones (una sola inserción) + estado de las diademas (un solo UPDATE).
+          // 6) Asignaciones (una sola inserción) + estado de las diademas (un solo UPDATE).
           await tx.asignacion.createMany({
             data: filas.map((f) => ({
               idActivo: f.idActivo!,
@@ -268,7 +257,7 @@ export class CargaMasivaTemporalesService {
             throw new ConflictException('Alguna diadema dejó de estar disponible durante la carga; se revirtió todo.');
           }
 
-          // 8) Trazabilidad: Acta interna (igual que la asignación individual) e historial por activo.
+          // 7) Trazabilidad: Acta interna (igual que la asignación individual) e historial por activo.
           await tx.acta.createMany({
             data: asignaciones.map((a) => ({ idAsignacion: a.id, tipoMovimiento: TipoMovimiento.ASIGNACION, generadoPorUsuario: usuarioId })),
           });
@@ -293,13 +282,14 @@ export class CargaMasivaTemporalesService {
             })),
           });
 
-          return carga;
+          return { carga, asignaciones };
         },
         { timeout: 60_000, maxWait: 10_000 },
       );
 
-      // Fuera de la transacción: el PDF puede fallar y regenerarse sin deshacer la carga.
-      const acta = await this.actaCargaTemporalService.iniciarGeneracion(resultado.id, usuarioId);
+      // Fuera de la transacción: un fallo al generar un PDF no deshace la carga; ese acta queda en
+      // ERROR y se reintenta con POST /actas-generador/generar (regenerar: true).
+      const actas = await this.generarActasIndividuales(dto, asignacionesCreadas, usuarioId, fecha);
 
       return {
         success: true,
@@ -314,18 +304,11 @@ export class CargaMasivaTemporalesService {
           asignacionesCreadas: resultado.totalAsignaciones,
           diademasProcesadas: resultado.totalAsignaciones,
           registrosRechazados: resultado.totalRechazados,
-          firmaRegistrada: true,
         },
-        acta: {
-          id: acta.id,
-          estado: acta.estado,
-          urlEstado: `/api/v1/actas-generador/${acta.id}/estado`,
-          urlDescarga: null as string | null, // disponible cuando el estado sea LISTA
-        },
+        actas,
       };
     } catch (err) {
-      // Rollback completo: tampoco debe quedar la firma huérfana en disco.
-      if (rutaFirma) await this.storageService.eliminar(rutaFirma);
+      // La transacción hizo rollback completo.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         const existente = await this.prisma.cargaTemporal.findUnique({ where: { hashArchivo_idArea: { hashArchivo, idArea: dto.idArea } } });
         if (existente) throw this.errorCargaDuplicada(existente.codigo);
@@ -338,9 +321,60 @@ export class CargaMasivaTemporalesService {
     }
   }
 
-  async regenerarActa(idCarga: number, usuarioId: number) {
-    const acta = await this.actaCargaTemporalService.iniciarGeneracion(idCarga, usuarioId);
-    return { success: true, acta: { id: acta.id, estado: acta.estado, urlEstado: `/api/v1/actas-generador/${acta.id}/estado` } };
+  /**
+   * Una acta IT-F-44 (entrega, TEMPORAL) por asesor, con el MISMO generador de la asignación
+   * individual (ActasGeneradorService.generarActa): quien entrega es el usuario autenticado y
+   * firma con `firmaEntrega`; quien recibe es el asesor, con su firma. Cada llamada solo reserva
+   * el registro (PROCESANDO) y el PDF se arma en segundo plano, así que 200 actas no bloquean.
+   */
+  private async generarActasIndividuales(
+    dto: ConfirmarCargaMasivaDto,
+    asignaciones: Array<{ id: number; idActivo: number; identificacionPersonaTemporal: string | null }>,
+    usuarioId: number,
+    fecha: Date,
+  ) {
+    const activos = await this.prisma.activo.findMany({
+      where: { id: { in: asignaciones.map((a) => a.idActivo) } },
+      select: { id: true, numeroActivo: true, serial: true, tipoActivo: { select: { marca: true } } },
+    });
+    const activoPorId = new Map(activos.map((a) => [a.id, a]));
+    const area = await this.prisma.area.findUniqueOrThrow({ where: { id: dto.idArea } });
+    const filaPorDocumento = new Map(dto.filas.map((f) => [normalizarDocumento(f.documento), f]));
+
+    const resultado = { total: asignaciones.length, generandose: 0, conError: [] as Array<{ idAsignacion: number; mensaje: string }> };
+    const TAMANO_LOTE = 10;
+    for (let i = 0; i < asignaciones.length; i += TAMANO_LOTE) {
+      await Promise.all(
+        asignaciones.slice(i, i + TAMANO_LOTE).map(async (a) => {
+          const fila = filaPorDocumento.get(a.identificacionPersonaTemporal ?? '')!;
+          const activo = activoPorId.get(a.idActivo)!;
+          try {
+            await this.actasGeneradorService.generarActa(
+              {
+                tipoActivo: TipoActivoActa.DIADEMA,
+                tipoOperacion: TipoOperacionActa.ASIGNACION,
+                sede: dto.sede,
+                idRegistro: a.id,
+                fecha: fecha.toISOString(),
+                activo: { marca: activo.tipoActivo.marca, serial: activo.serial ?? undefined, placaActivo: activo.numeroActivo },
+                asignacion: { tipo: 'TEMPORAL' },
+                // nombre/documento/cargo de quien entrega los reemplaza el backend con el usuario autenticado.
+                empleadoEntrega: { nombre: '', documento: '' },
+                empleadoRecibe: { nombre: fila.nombre.trim(), documento: normalizarDocumento(fila.documento), companiaProceso: area.nombre },
+                firmaQuienEntrega: dto.firmaEntrega,
+                firmaQuienRecibe: fila.firma,
+              },
+              usuarioId,
+            );
+            resultado.generandose++;
+          } catch (err) {
+            this.logger.error(`No se pudo iniciar el acta de la asignación ${a.id}: ${(err as Error).message}`);
+            resultado.conError.push({ idAsignacion: a.id, mensaje: (err as Error).message });
+          }
+        }),
+      );
+    }
+    return resultado;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -369,7 +403,7 @@ export class CargaMasivaTemporalesService {
         orderBy: { id: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
-        include: { area: true, usuario: { select: { id: true, nombre: true, email: true } }, actaDocumento: true },
+        include: { area: true, usuario: { select: { id: true, nombre: true, email: true } } },
       }),
     ]);
     return { items: cargas.map((c) => this.mapearCarga(c)), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
@@ -381,7 +415,6 @@ export class CargaMasivaTemporalesService {
       include: {
         area: true,
         usuario: { select: { id: true, nombre: true, email: true } },
-        actaDocumento: true,
         asignaciones: {
           orderBy: { id: 'asc' },
           select: {
@@ -398,9 +431,39 @@ export class CargaMasivaTemporalesService {
       },
     });
     if (!carga) throw new NotFoundException(`No existe la carga temporal id=${id}.`);
+
+    // Última versión del acta IT-F-44 de cada asignación (idRegistro = Asignacion.id).
+    const actas = await this.prisma.actaDocumento.findMany({
+      where: { tipoActivo: TipoActivoActa.DIADEMA, tipoOperacion: TipoOperacionActa.ASIGNACION, idRegistro: { in: carga.asignaciones.map((a) => a.id) } },
+      orderBy: { version: 'asc' },
+      select: { id: true, idRegistro: true, estado: true, consecutivo: true, mensajeError: true },
+    });
+    const actaPorAsignacion = new Map(actas.map((a) => [a.idRegistro, a])); // la versión más alta pisa a las anteriores
+    const resumenActas = { total: carga.asignaciones.length, listas: 0, procesando: 0, conError: 0, sinActa: 0 };
+    for (const a of carga.asignaciones) {
+      const acta = actaPorAsignacion.get(a.id);
+      if (!acta) resumenActas.sinActa++;
+      else if (acta.estado === 'LISTA') resumenActas.listas++;
+      else if (acta.estado === 'PROCESANDO') resumenActas.procesando++;
+      else resumenActas.conError++;
+    }
+
     return {
       ...this.mapearCarga(carga),
+      actas: resumenActas,
       asignaciones: carga.asignaciones.map((a) => ({
+        acta: (() => {
+          const acta = actaPorAsignacion.get(a.id);
+          return acta
+            ? {
+                id: acta.id,
+                consecutivo: acta.consecutivo,
+                estado: acta.estado,
+                mensajeError: acta.mensajeError,
+                urlDescarga: acta.estado === 'LISTA' ? `/api/v1/actas-generador/${acta.id}/archivo` : null,
+              }
+            : null;
+        })(),
         id: a.id,
         persona: a.nombrePersonaTemporal,
         documento: a.identificacionPersonaTemporal,
@@ -417,7 +480,7 @@ export class CargaMasivaTemporalesService {
   // ---------------------------------------------------------------------------------------------
 
   private mapearCarga(
-    c: Prisma.CargaTemporalGetPayload<{ include: { area: true; usuario: { select: { id: true; nombre: true; email: true } }; actaDocumento: true } }>,
+    c: Prisma.CargaTemporalGetPayload<{ include: { area: true; usuario: { select: { id: true; nombre: true; email: true } } } }>,
   ) {
     return {
       id: c.id,
@@ -430,16 +493,6 @@ export class CargaMasivaTemporalesService {
       totalAsignaciones: c.totalAsignaciones,
       totalRechazados: c.totalRechazados,
       nombreArchivo: c.nombreArchivo,
-      firmaRegistrada: Boolean(c.rutaFirmaFormador),
-      acta: c.actaDocumento
-        ? {
-            id: c.actaDocumento.id,
-            estado: c.actaDocumento.estado,
-            version: c.actaDocumento.version,
-            mensajeError: c.actaDocumento.mensajeError,
-            urlDescarga: c.actaDocumento.estado === 'LISTA' ? `/api/v1/actas-generador/${c.actaDocumento.id}/archivo` : null,
-          }
-        : null,
     };
   }
 

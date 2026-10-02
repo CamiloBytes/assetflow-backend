@@ -75,7 +75,7 @@ export class AsignacionesTemporalesController {
 
   @Roles(...ROLES_OPERATIVOS)
   @Post('confirmar')
-  @ApiOperation({ summary: 'Crea la carga: asignaciones temporales + historial + firma + acta agrupada, en una transacción' })
+  @ApiOperation({ summary: 'Crea la carga (asignaciones temporales + historial, en una transacción) y genera un acta IT-F-44 por asesor' })
   confirmar(@Body() dto: ConfirmarCargaMasivaDto, @CurrentUser() user: AuthenticatedUser) {
     return this.cargaMasivaService.confirmar(dto, user.id);
   }
@@ -92,12 +92,5 @@ export class AsignacionesTemporalesController {
   @ApiOperation({ summary: 'Detalle de una carga con todas sus asignaciones' })
   obtener(@Param('id', ParseIntPipe) id: number) {
     return this.cargaMasivaService.obtener(id);
-  }
-
-  @Roles(...ROLES_OPERATIVOS)
-  @Post(':id/regenerar-acta')
-  @ApiOperation({ summary: 'Regenera el acta agrupada de la carga (usa la firma ya guardada)' })
-  regenerarActa(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
-    return this.cargaMasivaService.regenerarActa(id, user.id);
   }
 }
