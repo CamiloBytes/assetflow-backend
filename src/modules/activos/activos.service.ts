@@ -197,9 +197,24 @@ export class ActivosService {
     return tipoActivo;
   }
 
+  /**
+   * numeroActivo ya es @unique en BD (Postgres rechazaría el duplicado de todas formas), pero
+   * sin este chequeo previo el error llega como un P2002 crudo -> 500. Esto incluye, a
+   * propósito, placas de activos ya DADO_DE_BAJA: esa fila nunca se borra ni se renombra (ver
+   * ciclo de vida de devoluciones/replaqueteo), así que su sola existencia ya impide reutilizar
+   * la placa — aquí solo se traduce ese choque a un 400 legible.
+   */
+  private async validarPlacaDisponible(numeroActivo: string) {
+    const existente = await this.prisma.activo.findUnique({ where: { numeroActivo } });
+    if (existente) {
+      throw new BadRequestException(`La placa "${numeroActivo}" ya está en uso (activo #${existente.id}).`);
+    }
+  }
+
   async create(dto: CreateActivoDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
+    await this.validarPlacaDisponible(dto.numeroActivo);
 
     return this.prisma.$transaction(async (tx) => {
       const activo = await tx.activo.create({
@@ -238,6 +253,9 @@ export class ActivosService {
   async createLote(dto: CreateLoteActivosDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
+    for (const unidad of dto.unidades) {
+      await this.validarPlacaDisponible(unidad.numeroActivo);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const lote = await tx.loteCompra.create({

@@ -21,6 +21,7 @@ const ROLES_LECTURA = [
   RolNombre.ADMIN_SISTEMA,
   RolNombre.ADMIN_ACTIVOS_TI,
   RolNombre.TECNICO,
+  RolNombre.TECNICO_II,
   RolNombre.INVITADO,
 ];
 const ROLES_ESCRITURA = [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA];

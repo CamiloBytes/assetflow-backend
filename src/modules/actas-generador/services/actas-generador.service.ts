@@ -12,12 +12,12 @@ import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { ActaDocumento, EstadoActaDocumento, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { CARGO_POR_ROL, RolNombre } from '../../../common/enums/rol.enum';
 import { GenerarActaDto } from '../dto/generar-acta.dto';
 import { ACTA_GENERATORS, FirmasParaActa } from '../interfaces/acta-generator.interface';
 import type { ActaGenerator } from '../interfaces/acta-generator.interface';
 import { ConsecutivoService } from './consecutivo.service';
-import { TemplateService } from './template.service';
-import { PdfService } from './pdf.service';
+import { PdfBuilderService } from '../pdf/pdf-builder.service';
 import { StorageService } from './storage.service';
 import { FirmaService } from './firma.service';
 import { construirNombreActa, construirNombreFirma } from './nombre-archivo.util';
@@ -60,8 +60,7 @@ export class ActasGeneradorService {
     @Inject(ACTA_GENERATORS) generadores: ActaGenerator[],
     private readonly prisma: PrismaService,
     private readonly consecutivoService: ConsecutivoService,
-    private readonly templateService: TemplateService,
-    private readonly pdfService: PdfService,
+    private readonly pdfBuilderService: PdfBuilderService,
     private readonly storageService: StorageService,
     private readonly firmaService: FirmaService,
   ) {
@@ -98,21 +97,40 @@ export class ActasGeneradorService {
       return this.mapearResultado(existente, consecutivo, true);
     }
 
-    // Identidad de quien entrega, en una ASIGNACIÓN: el backend NO confía en el nombre que
-    // mande el frontend en "empleadoEntrega" — lo reemplaza por el del usuario autenticado
-    // (JWT), que es a quien también queda asociada la firma y el registro (generadoPorUsuario).
+    // Identidad de quien entrega (ASIGNACIÓN) o quien recibe la devolución y certifica el
+    // concepto técnico (DEVOLUCIÓN): el backend NO confía en nombre/documento/cargo que mande el
+    // frontend — los reemplaza por los del usuario autenticado (JWT), que es a quien también
+    // queda asociada la firma y el registro (generadoPorUsuario). El cargo nunca es texto libre:
+    // sale del rol real del usuario (ver CARGO_POR_ROL) — esto fue lo que antes dejaba el acta
+    // con el correo repetido como "documento" y "No identificado" como cargo.
     if (dto.tipoOperacion === TipoOperacionActa.ASIGNACION) {
       if (!usuarioId) {
         throw new BadRequestException('No se pudo identificar al usuario autenticado que realiza la entrega.');
       }
-      const usuarioAutenticado = await this.prisma.usuarioSistema.findUnique({ where: { id: usuarioId } });
-      if (!usuarioAutenticado) {
-        throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir la entrega.');
+      dto.empleadoEntrega = { ...dto.empleadoEntrega, ...(await this.resolverIdentidadUsuario(usuarioId)) };
+
+      // El valor del activo tampoco se confía al frontend: siempre se toma el valorActivo real
+      // guardado en BD para esta asignación (mismo criterio que ya usa AsignacionesService.aprobar()
+      // al regenerar el acta de TEMPORAL a PERMANENTE). Evita que el acta quede con "$0"/en blanco
+      // por un payload desactualizado o incompleto del cliente.
+      const asignacion = await this.prisma.asignacion.findUnique({
+        where: { id: dto.idRegistro },
+        include: { activo: true },
+      });
+      if (!asignacion) {
+        throw new BadRequestException(`No existe la asignación #${dto.idRegistro} referenciada en "idRegistro".`);
       }
-      dto.empleadoEntrega = {
-        ...dto.empleadoEntrega,
-        nombre: usuarioAutenticado.nombre || usuarioAutenticado.email,
+      dto.activo = {
+        ...dto.activo,
+        valor: asignacion.activo.valorActivo != null ? Number(asignacion.activo.valorActivo) : undefined,
       };
+    }
+
+    if (dto.tipoOperacion === TipoOperacionActa.DEVOLUCION) {
+      if (!usuarioId) {
+        throw new BadRequestException('No se pudo identificar al usuario autenticado que recibe la devolución.');
+      }
+      dto.empleadoRecibe = { ...dto.empleadoRecibe, ...(await this.resolverIdentidadUsuario(usuarioId)) };
     }
 
     // Firmas: se decodifican/validan (tamaño, magic bytes) antes de responder o tocar la
@@ -165,9 +183,14 @@ export class ActasGeneradorService {
   }
 
   /**
-   * Trabajo pesado (plantilla -> PDF vía LibreOffice -> storage), corrido sin bloquear la
-   * respuesta HTTP de generarActa(). Deja el registro en LISTA (con el archivo) o en ERROR
-   * (con el detalle), nunca lo deja en PROCESANDO para siempre salvo caída del proceso.
+   * Antes esto era "plantilla Excel -> PDF vía LibreOffice -> storage" (~20s, porque arrancar
+   * LibreOffice desde cero en cada acta domina el tiempo); ahora el PDF se dibuja directamente
+   * en código (ver generador.construirDocumento() y pdf/), así que esto corre en milisegundos.
+   * Sigue en segundo plano (no bloquea la respuesta HTTP de generarActa()) para no acoplar el
+   * tiempo de respuesta de la API al de armar el PDF, y porque el registro PROCESANDO/LISTA/ERROR
+   * ya es el contrato que usa el frontend (polling a GET /:id/estado) — cambiarlo no aporta nada
+   * ahora que es rápido, y si el acta llegara a crecer (ej. imágenes adicionales) seguiría siendo
+   * la forma correcta de no bloquear.
    */
   private async procesarEnSegundoPlano(
     id: number,
@@ -186,13 +209,11 @@ export class ActasGeneradorService {
     const archivosEscritos: string[] = [];
 
     try {
-      const { workbook, worksheet } = await this.templateService.cargar(generador.plantillaArchivo, generador.plantillaHoja);
-      generador.rellenar(worksheet, dto, consecutivo, firmas);
+      const docDefinition = generador.construirDocumento(dto, consecutivo, firmas);
+      const bufferPdf = await this.pdfBuilderService.renderizarABuffer(docDefinition);
 
-      const rutaXlsxTemporal = path.join(directorioTemporal, 'acta.xlsx');
-      await this.templateService.guardarTemporal(workbook, rutaXlsxTemporal);
-
-      const rutaPdfTemporal = await this.pdfService.convertirAPdf(rutaXlsxTemporal, directorioTemporal);
+      const rutaPdfTemporal = path.join(directorioTemporal, 'acta.pdf');
+      await fs.writeFile(rutaPdfTemporal, bufferPdf);
 
       const nombreArchivo = construirNombreActa({
         tipoActivo: dto.tipoActivo,
@@ -258,6 +279,27 @@ export class ActasGeneradorService {
     } finally {
       await fs.rm(directorioTemporal, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Identidad real (nombre, documento, cargo) del usuario autenticado que firma un acta como
+   * técnico — nunca se arma a partir de lo que mande el frontend. El cargo sale del rol real
+   * (ver CARGO_POR_ROL); documento cae a "No identificado" solo para cuentas creadas antes de
+   * que este campo existiera (no se inventa un número).
+   */
+  private async resolverIdentidadUsuario(usuarioId: number): Promise<{ nombre: string; documento: string; cargo: string }> {
+    const usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { id: usuarioId },
+      include: { rol: true },
+    });
+    if (!usuario) {
+      throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir su identidad en el acta.');
+    }
+    return {
+      nombre: usuario.nombre || usuario.email,
+      documento: usuario.documento || 'No identificado',
+      cargo: CARGO_POR_ROL[usuario.rol.nombre as RolNombre] ?? usuario.rol.nombre,
+    };
   }
 
   private mapearResultado(doc: ActaDocumento, consecutivo: string, yaExistia: boolean): ResultadoGeneracionActa {

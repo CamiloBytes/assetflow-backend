@@ -10,3 +10,7 @@ backups/
 storage/
 .tmp-actas/
 ACTAS/
+
+# Reportes generados por la carga histórica de diademas (scripts/import-historico-diademas.ts):
+# contienen cédulas/nombres reales de empleados, nunca deben versionarse.
+reportes/

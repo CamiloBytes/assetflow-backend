@@ -21,15 +21,21 @@ enum EstadoActivo {
   ASIGNADO
   EN_GARANTIA
   DADO_DE_BAJA
+  EN_REVISION // devolución irregular: unidad físicamente recibida que no coincide con la
+  // originalmente asignada (o no pudo identificarse). No es "disponible" hasta que se
+  // resuelva vía Solicitud tipo REVISION (ver ciclo de vida de devoluciones).
 }
 
 enum TipoSolicitud {
   BAJA
   DESCUENTO
+  REVISION // decide si un activo EN_REVISION vuelve a DISPONIBLE o se maneja de otra forma
 }
 
 enum EstadoSolicitud {
   PENDIENTE
+  APROBADA_NIVEL_1 // solo para solicitudes con idAsignacionOrigen: aprobada por TECNICO_II,
+  // pendiente de la aprobación final de ADMIN_ACTIVOS_TI/ADMIN_SISTEMA.
   APROBADA
   RECHAZADA
 }
@@ -57,9 +63,10 @@ enum EstadoDevolucion {
 }
 
 // Resultado de cruzar una asignación (empleado + diadema) contra el cubo de RRHH y la
-// observación de devolución. Ver ClasificarObservacionService para las reglas (configurables).
+// observación de devolución, Y (desde el ciclo de vida de devoluciones) resultado directo de
+// procesar una devolución en vivo — ver AsignacionesService.devolver().
 enum ClasificacionMovimiento {
-  DEVOLUCION_OK // devuelta sin novedad
+  DEVOLUCION_OK // devuelta sin novedad: misma unidad, placa coincide (o confirmada sin placa), funcional
   DANO_FISICO // devuelta con novedad atribuible al usuario -> sujeta a descuento
   DESGASTE_USO // devuelta con novedad por desgaste/falla normal -> NO genera descuento
   DEFECTO // devuelta con novedad pero el texto no calza con daño ni desgaste
@@ -67,12 +74,18 @@ enum ClasificacionMovimiento {
   SIN_DEVOLUCION // empleado retirado, activo nunca devuelto -> revisar/posible descuento
   DESCUENTO_YA_REALIZADO // ya existe una Solicitud de tipo DESCUENTO aprobada para este activo
   PENDIENTE_REVISION // no hay suficiente información para clasificar automáticamente
+  DIADEMA_DIFERENTE // se entregó una unidad distinta a la originalmente asignada
+  SIN_PLACA_CONFIRMADA // sin placa, pero se confirmó por otro medio que es la misma unidad
+  SIN_PLACA_NO_IDENTIFICADA // sin placa y no se pudo confirmar que sea la misma unidad
 }
 
 enum RolNombre {
   ADMIN_SISTEMA
   ADMIN_ACTIVOS_TI
   TECNICO
+  TECNICO_II // aprobación de primer nivel para Solicitudes BAJA/DESCUENTO/REVISION generadas
+  // automáticamente por una devolución irregular (ver idAsignacionOrigen en Solicitud). Incluye
+  // los mismos permisos operativos que TECNICO (asignar/devolver).
   INVITADO
 }
 
@@ -90,6 +103,7 @@ enum TipoActivoActa {
 enum TipoOperacionActa {
   ASIGNACION
   DEVOLUCION
+  CARGA_TEMPORAL // acta agrupada de una carga masiva de asignaciones temporales (idRegistro = id de CargaTemporal)
 }
 
 enum EstadoActaDocumento {
@@ -135,6 +149,11 @@ model UsuarioSistema {
   id               Int       @id @default(autoincrement())
   email            String    @unique
   nombre           String?
+  // Cédula del usuario del sistema. Nullable por los usuarios ya existentes antes de este campo
+  // (seed, cuentas históricas); el DTO de creación de usuarios nuevos sí la exige. Se usa para
+  // que las actas (entrega/devolución) muestren el documento real de quien firma como técnico en
+  // vez de inventarlo o repetir el correo — ver ActasGeneradorService.resolverIdentidadUsuario().
+  documento        String?   @unique
   passwordHash     String    @map("password_hash")
   idRol            Int       @map("id_rol")
   rol              Rol       @relation(fields: [idRol], references: [id])
@@ -145,14 +164,18 @@ model UsuarioSistema {
   createdAt        DateTime  @default(now()) @map("create_up")
   updatedAt        DateTime  @updatedAt @map("update_up")
 
-  solicitudesCreadas       Solicitud[]          @relation("solicitante")
-  solicitudesResueltas     Solicitud[]          @relation("aprobador")
-  actasGeneradas           Acta[]
-  historial                HistorialActivo[]
-  actasDocumentosGenerados ActaDocumento[]
-  asignacionesFormador     Asignacion[]         @relation("AsignacionesFormador")
-  asignacionesAprobadas    Asignacion[]         @relation("AsignacionesAprobador")
-  renovacionesRegistradas  RenovacionLicencia[]
+  solicitudesCreadas         Solicitud[]          @relation("solicitante")
+  solicitudesResueltas       Solicitud[]          @relation("aprobador")
+  solicitudesAprobadasNivel1 Solicitud[]          @relation("aprobadorNivel1")
+  actasGeneradas             Acta[]
+  historial                  HistorialActivo[]
+  actasDocumentosGenerados   ActaDocumento[]
+  asignacionesFormador       Asignacion[]         @relation("AsignacionesFormador")
+  cargasTemporales           CargaTemporal[]
+  asignacionesAprobadas      Asignacion[]         @relation("AsignacionesAprobador")
+  renovacionesRegistradas    RenovacionLicencia[]
+  replaqueteosRealizados     ReplaqueteoActivo[]
+  notificaciones             Notificacion[]
 
   @@map("usuarios_sistema")
 }
@@ -162,10 +185,11 @@ model UsuarioSistema {
 // ==========================================================
 
 model Area {
-  id                    Int        @id @default(autoincrement())
-  nombre                String     @map("nombre_area")
+  id                    Int             @id @default(autoincrement())
+  nombre                String          @map("nombre_area")
   empleados             Empleado[]
-  licenciasResponsables Licencia[] @relation("AreaResponsableLicencia")
+  cargasTemporales      CargaTemporal[]
+  licenciasResponsables Licencia[]      @relation("AreaResponsableLicencia")
 
   @@map("areas")
 }
@@ -217,6 +241,10 @@ model Proveedor {
 
 model LoteCompra {
   id                  Int       @id @default(autoincrement())
+  // Nombre legible generado automáticamente al cargar por Excel (ej. "LOTE-DIADEMAS-2026-001").
+  // Nullable porque los lotes creados antes de la carga masiva (o vía POST /diademas/lote,
+  // /activos/lote manual) no lo tienen. @unique con NULLs no choca entre sí en Postgres.
+  nombre              String?   @unique @map("nombre_lote")
   idProveedor         Int       @map("id_provedor")
   proveedor           Proveedor @relation(fields: [idProveedor], references: [id])
   ordenCompra         String?   @map("orden_de_compra")
@@ -314,9 +342,15 @@ model Activo {
   createdAt                DateTime        @default(now()) @map("create_up")
   updatedAt                DateTime        @updatedAt @map("update_up")
 
-  asignaciones Asignacion[]
-  solicitudes  Solicitud[]
-  historial    HistorialActivo[]
+  asignaciones             Asignacion[]
+  // Devoluciones donde esta unidad fue la físicamente recibida (coincida o no con la asignada).
+  asignacionesRecibidas    Asignacion[]        @relation("AsignacionActivoRecibido")
+  solicitudes              Solicitud[]
+  historial                HistorialActivo[]
+  // Replaqueteos donde esta unidad es la anterior (dada de baja, permanece así para siempre)
+  // o la nueva (creada al reaparecer y evaluarse la anterior) — ver ReplaqueteoActivo.
+  replaqueteosComoAnterior ReplaqueteoActivo[] @relation("ReplaqueteoAnterior")
+  replaqueteosComoNuevo    ReplaqueteoActivo[] @relation("ReplaqueteoNuevo")
 
   @@index([idTipoActivo, idEstado])
   @@index([idLoteCarga, idTipoActivo])
@@ -339,9 +373,23 @@ model Asignacion {
   observacionesEntrega     String?                  @map("observaciones_entrega")
   observacionesDevolucion  String?                  @map("observaciones_devolucion")
   estadoDevolucion         EstadoDevolucion?        @map("estado_devolucion") // SIN_NOVEDAD = ok, CON_NOVEDAD = dañada (no puede quedar DISPONIBLE)
-  clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion")
+  clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion") // resultado de la devolución (ver AsignacionesService.devolver())
   origenHistorico          Boolean                  @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
   tipoAsignacion           TipoAsignacion           @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
+  // Carga masiva (Excel) que originó esta asignación temporal; null = asignación individual.
+  idCargaTemporal          Int?                     @map("id_carga_temporal")
+  cargaTemporal            CargaTemporal?           @relation(fields: [idCargaTemporal], references: [id])
+
+  // --- Ciclo de vida de devoluciones: identidad de la unidad físicamente entregada ---
+  // idActivoRecibido queda siempre seteado al procesar la devolución: apunta al mismo activo
+  // (idActivo) cuando la unidad coincide/se confirma, o a un activo DISTINTO cuando se entregó
+  // una diadema diferente. NUNCA sustituye a idActivo: la trazabilidad de cuál era la
+  // originalmente asignada se conserva siempre en idActivo.
+  idActivoRecibido    Int?     @map("id_activo_recibido")
+  activoRecibido      Activo?  @relation("AsignacionActivoRecibido", fields: [idActivoRecibido], references: [id])
+  placaCoincide       Boolean? @map("placa_coincide") // null = todavía no procesada
+  diademaFuncional    Boolean? @map("diadema_funcional") // evaluación física al momento de la devolución
+  diademaIdentificada Boolean? @map("diadema_identificada") // solo aplica cuando se devolvió sin placa
 
   // Asignaciones temporales: seguimiento del ciclo de vida
   estadoAsignacion              EstadoAsignacion @default(ASIGNADO) @map("estado_asignacion")
@@ -355,8 +403,10 @@ model Asignacion {
   fechaAprobacion               DateTime?        @map("fecha_aprobacion")
   observacionesAprobacion       String?          @map("observaciones_aprobacion")
 
-  actas Acta[]
+  actas                Acta[]
+  solicitudesGeneradas Solicitud[] // BAJA/DESCUENTO/REVISION creadas automáticamente por esta devolución
 
+  @@index([idCargaTemporal])
   @@map("asignaciones")
 }
 
@@ -390,10 +440,46 @@ model Solicitud {
   motivo                 String
   estadoSolicitud        EstadoSolicitud @default(PENDIENTE) @map("estado_solicitud")
   fechaSolicitud         DateTime        @default(now()) @map("fecha_solicitud")
-  fechaRespuesta         DateTime?       @map("fecha_respuesta")
+  fechaRespuesta         DateTime?       @map("fecha_respuesta") // decisión FINAL (nivel único, o nivel 2 si hubo nivel 1)
   observacionesRespuesta String?         @map("observaciones_respuesta")
 
+  // --- Aprobación en dos niveles (solo cuando idAsignacionOrigen != null) ---
+  // Si esta Solicitud fue generada automáticamente por una devolución irregular
+  // (ver AsignacionesService.devolver()), requiere aprobación de TECNICO_II (nivel 1) antes de
+  // llegar a ADMIN_ACTIVOS_TI/ADMIN_SISTEMA (nivel 2, campos idUsuarioAprueba/fechaRespuesta/
+  // observacionesRespuesta de arriba). Si es null, es una Solicitud manual (POST /solicitudes)
+  // y sigue el flujo de un solo nivel que ya existía, sin cambios.
+  idAsignacionOrigen     Int?            @map("id_asignacion_origen")
+  asignacionOrigen       Asignacion?     @relation(fields: [idAsignacionOrigen], references: [id])
+  idUsuarioApruebaNivel1 Int?            @map("id_usuario_aprueba_nivel1")
+  usuarioApruebaNivel1   UsuarioSistema? @relation("aprobadorNivel1", fields: [idUsuarioApruebaNivel1], references: [id])
+  fechaAprobacionNivel1  DateTime?       @map("fecha_aprobacion_nivel1")
+  observacionesNivel1    String?         @map("observaciones_nivel1")
+
+  @@index([idAsignacionOrigen])
   @@map("solicitudes")
+}
+
+// ==========================================================
+// REPLAQUETEO (reaparición de una unidad ya DADO_DE_BAJA)
+// ==========================================================
+
+// Cuando una diadema ya dada de baja reaparece físicamente y resulta funcional, NO se reactiva
+// su fila (la baja es irreversible, ver activos.service.ts: cambiarEstado()). Se crea un Activo
+// NUEVO con placa nueva y se enlaza aquí a la unidad anterior, preservando ambas: la placa vieja
+// queda para siempre en la fila dada de baja (el unique de numeroActivo evita que se reutilice).
+model ReplaqueteoActivo {
+  id               Int             @id @default(autoincrement())
+  idActivoAnterior Int             @map("id_activo_anterior")
+  activoAnterior   Activo          @relation("ReplaqueteoAnterior", fields: [idActivoAnterior], references: [id])
+  idActivoNuevo    Int             @unique @map("id_activo_nuevo")
+  activoNuevo      Activo          @relation("ReplaqueteoNuevo", fields: [idActivoNuevo], references: [id])
+  motivo           String?
+  idUsuario        Int?            @map("id_usuario")
+  usuario          UsuarioSistema? @relation(fields: [idUsuario], references: [id])
+  fecha            DateTime        @default(now())
+
+  @@map("replaqueteos_activo")
 }
 
 // ==========================================================
@@ -421,6 +507,38 @@ model HistorialActivo {
 // actas-generador). Consecutivo propio (SEDE-DDMMAA-ID), independiente de Acta/HistorialActivo.
 // "version" permite regenerar explícitamente sin duplicar silenciosamente (ver punto 20 del
 // requerimiento: no crear duplicados sin una acción explícita de regeneración).
+// Carga masiva de asignaciones temporales: un formador recibe un grupo de diademas para una
+// campaña (Area) con UNA sola firma y UN acta agrupada. Código TMP-AAAA-NNNN.
+model CargaTemporal {
+  id                Int            @id @default(autoincrement())
+  codigo            String         @unique
+  anio              Int
+  secuencia         Int
+  idArea            Int            @map("id_area")
+  area              Area           @relation(fields: [idArea], references: [id])
+  cedulaFormador    String         @map("cedula_formador")
+  nombreFormador    String         @map("nombre_formador")
+  idUsuario         Int            @map("id_usuario")
+  usuario           UsuarioSistema @relation(fields: [idUsuario], references: [id])
+  totalRegistros    Int            @map("total_registros") // filas de datos del Excel
+  totalAsignaciones Int            @map("total_asignaciones")
+  totalRechazados   Int            @default(0) @map("total_rechazados")
+  // SHA-256 del Excel: impide registrar dos veces el mismo archivo para la misma campaña.
+  hashArchivo       String         @map("hash_archivo")
+  nombreArchivo     String?        @map("nombre_archivo")
+  // Ruta RELATIVA a ACTAS_STORAGE_PATH (mismo mecanismo que ActaDocumento; no hay base64 en BD).
+  rutaFirmaFormador String         @map("ruta_firma_formador")
+  idActaDocumento   Int?           @unique @map("id_acta_documento")
+  actaDocumento     ActaDocumento? @relation(fields: [idActaDocumento], references: [id])
+  createdAt         DateTime       @default(now()) @map("create_up")
+
+  asignaciones Asignacion[]
+
+  @@unique([anio, secuencia])
+  @@unique([hashArchivo, idArea])
+  @@map("cargas_temporales")
+}
+
 model ActaDocumento {
   id                    Int                 @id @default(autoincrement())
   tipoActivo            TipoActivoActa      @map("tipo_activo")
@@ -450,6 +568,8 @@ model ActaDocumento {
   rutaFirmaQuienEntrega String?             @map("ruta_firma_quien_entrega")
   rutaFirmaQuienRecibe  String?             @map("ruta_firma_quien_recibe")
   createdAt             DateTime            @default(now()) @map("create_up")
+
+  cargaTemporal CargaTemporal?
 
   @@unique([tipoActivo, tipoOperacion, consecutivo, version])
   @@map("actas_documentos")
@@ -538,4 +658,30 @@ model RenovacionLicencia {
 
   @@index([idLicencia, fechaRenovacion])
   @@map("renovaciones_licencias")
+}
+
+// ==========================================================
+// NOTIFICACIONES (tiempo real vía WebSocket + persistidas para historial/badge)
+// ==========================================================
+
+// Notificación dirigida a UN usuario puntual (no a un rol/pool): se crea una fila por cada
+// destinatario real, tanto si se originó como aviso a un usuario concreto (ej. "tu solicitud fue
+// aprobada") como si vino de un abanico a todos los usuarios de un rol (ej. "nueva solicitud
+// pendiente" a cada TECNICO_II activo) — así cada quien tiene su propio estado de leída/no leída
+// y el badge no depende de que el usuario esté conectado por WebSocket en ese momento.
+model Notificacion {
+  id            Int            @id @default(autoincrement())
+  idUsuario     Int            @map("id_usuario")
+  usuario       UsuarioSistema @relation(fields: [idUsuario], references: [id])
+  tipo          String // ej. "SOLICITUD_PENDIENTE_NIVEL1", "SOLICITUD_PENDIENTE_FINAL", "SOLICITUD_RESUELTA"
+  titulo        String
+  mensaje       String
+  // Datos libres para que el frontend arme el link/acción (ej. { idSolicitud, idActivo }), sin
+  // que el modelo tenga que anticipar cada forma posible de notificación.
+  datos         Json?
+  leida         Boolean        @default(false)
+  fechaCreacion DateTime       @default(now()) @map("fecha_creacion")
+
+  @@index([idUsuario, leida])
+  @@map("notificaciones")
 }

@@ -4,16 +4,26 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
+// POST /actas-generador/generar recibe hasta dos firmas en base64 (~3MB decodificados cada una,
+// ver API_FRONTEND.md sección 16.2.1), ~4MB ya codificadas — muy por encima del límite default
+// de Express/body-parser (100kb), que rechazaba el request con "PayloadTooLargeError" antes de
+// que llegara siquiera al ValidationPipe. `bodyParser: false` desactiva el parser automático de
+// Nest para poder reemplazarlo por uno con este límite explícito (patrón oficial de NestJS).
+const LIMITE_BODY_JSON = '15mb';
+
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, bodyParser: false });
   const config = app.get(ConfigService);
 
   app.use(helmet());
   app.use(compression());
+  app.use(json({ limit: LIMITE_BODY_JSON }));
+  app.use(urlencoded({ extended: true, limit: LIMITE_BODY_JSON }));
   // Necesario para leer las cookies de sesión (aqi_access_token / aqi_refresh_token) en
   // JwtStrategy y en el controller de auth.
   app.use(cookieParser());

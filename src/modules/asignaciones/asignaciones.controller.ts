@@ -12,7 +12,7 @@ import { DevolucionDto } from './dto/devolucion.dto';
 export class AsignacionesController {
   constructor(private readonly asignacionesService: AsignacionesService) {}
 
-  @Roles(RolNombre.TECNICO, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Post()
   @ApiOperation({ summary: 'Asignar un activo a un empleado (normal o temporal)' })
   @ApiResponse({ status: 201, description: 'Activo asignado correctamente' })
@@ -22,7 +22,7 @@ export class AsignacionesController {
     return this.asignacionesService.asignar(dto, user.id);
   }
 
-  @Roles(RolNombre.TECNICO, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Patch(':id/devolucion')
   @ApiOperation({ summary: 'Devolver un activo asignado' })
   @ApiResponse({ status: 200, description: 'Devolución registrada correctamente' })
@@ -33,7 +33,7 @@ export class AsignacionesController {
     @Body() dto: DevolucionDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.asignacionesService.devolver(id, dto, user.id);
+    return this.asignacionesService.devolver(id, dto, user.id, user.rol as RolNombre);
   }
 
   @Get('empleado/:idEmpleado/activas')

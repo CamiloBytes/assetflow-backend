@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { EstadoLaboral } from '@prisma/client';
-import { IsEnum, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class EmployeeSearchDto {
@@ -28,4 +28,17 @@ export class EmployeeSearchDto {
   @IsOptional()
   @IsEnum(EstadoLaboral)
   estadoLaboral?: EstadoLaboral;
+
+  // Caso de uso "asignación" (sección 3 del pedido): junto con estadoLaboral=ACTIVO, excluye
+  // empleados que ya tengan un activo sin devolver de esta categoría (misma regla de exclusividad
+  // que valida AsignacionesService.asignar() — ver validarExclusividadPorCategoria()). El backend
+  // vuelve a validar esto al momento de asignar; este filtro es solo para no ofrecerlo en la UI.
+  @ApiPropertyOptional({
+    description:
+      'Si se envía, excluye empleados que ya tengan un activo sin devolver de esta categoría (uso: búsqueda para asignación)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idCategoriaActivoDisponible?: number;
 }

@@ -38,6 +38,12 @@ Códigos que vas a ver: `400` (validación / regla de negocio), `401` (no autent
 inválido o expirado), `403` (autenticado pero sin el rol requerido), `404` (no existe), `409`
 (conflicto, ej. duplicado), `500` (error interno).
 
+**Excepción puntual:** un puñado de endpoints agregan campos extra además de `message` cuando el
+error trae detalle estructurado (hoy, solo la carga masiva de Excel — sección 20.10 — con un array
+`errores: [{ fila, columna, mensaje }]`). Esos campos viajan **junto** a los cuatro de siempre, nunca
+en su lugar. Si un endpoint documenta un campo así, es real y llega en la respuesta; si no lo
+documenta, asume que solo tienes `statusCode/path/timestamp/message`.
+
 ### 1.2. Filtros por query string
 
 Los endpoints de listado que soportan filtros los reciben como **query params opcionales**; se
@@ -48,7 +54,7 @@ pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 | Endpoint | Paginado | Params |
 |---|---|---|
 | `GET /activos/disponibles` | Sí | `q`, `page`, `limit` — **hoy siempre vacío**, ver nota en sección 11 |
-| `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral` |
+| `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral`, `idCategoriaActivoDisponible` — ver "Dos casos de uso" en sección 15 |
 | `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
 | `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
 | `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
@@ -120,8 +126,9 @@ decodificar el JWT en el cliente (ni se puede: la cookie es `HttpOnly`).
 | Rol | Uso típico |
 |---|---|
 | `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización del cubo de RRHH |
-| `ADMIN_ACTIVOS_TI` | Operación diaria: inventario, asignaciones, aprobación de solicitudes, actas |
+| `ADMIN_ACTIVOS_TI` | Operación diaria: inventario, asignaciones, aprobación de solicitudes (nivel final), actas |
 | `TECNICO` | Crear solicitudes de baja/descuento, asignar/devolver activos, generar actas |
+| `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes generadas automáticamente por una devolución irregular (ver sección 13) |
 | `INVITADO` | Solo lectura/consulta — sin acceso a ningún endpoint de creación, edición ni generación de actas |
 
 El rol del usuario viaja dentro del JWT, pero el frontend nunca lo decodifica directamente (la
@@ -135,12 +142,20 @@ para eso.
 
 | Método | Ruta | Body | Notas |
 |---|---|---|---|
-| GET | `/usuarios` | — | Lista todos |
-| POST | `/usuarios` | `{ email, nombre?, password (≥8), idRol }` | Crea un usuario del sistema |
-| PATCH | `/usuarios/:id` | `{ nombre?, email? }` | Actualiza datos básicos |
+| GET | `/usuarios` | — | Lista todos (incluye `documento`) |
+| POST | `/usuarios` | `{ email, nombre?, documento (≥5), password (≥8), idRol }` | Crea un usuario del sistema |
+| PATCH | `/usuarios/:id` | `{ nombre?, email?, documento? }` | Actualiza datos básicos |
 | PATCH | `/usuarios/:id/desactivar` | — | Desactiva el usuario (no puede loguear) |
+| PATCH | `/usuarios/:id/activar` | — | Reactiva un usuario desactivado |
 
 Todo el controller exige `ADMIN_SISTEMA`.
+
+**`documento` (cédula) es obligatorio al crear un usuario nuevo** — agregar este campo al formulario
+de "crear usuario". Es el documento real que luego aparece en las actas (entrega/devolución)
+cuando ese usuario firma como técnico; antes de este campo, el acta repetía el correo donde debía
+ir la cédula. `409 Conflict` si ya existe un usuario con ese documento (mismo criterio que el
+correo duplicado). Los usuarios creados antes de este campo quedan con `documento: null` hasta que
+alguien se los complete con `PATCH /usuarios/:id`.
 
 ---
 
@@ -148,7 +163,7 @@ Todo el controller exige `ADMIN_SISTEMA`.
 
 | Método | Ruta | Notas |
 |---|---|---|
-| GET | `/roles` | Lista `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` con su `id` (usar el `id` para `idRol` al crear usuarios) |
+| GET | `/roles` | Lista `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` con su `id` (usar el `id` para `idRol` al crear usuarios) |
 
 ---
 
@@ -534,7 +549,7 @@ GET /activos/disponibles?q=DELL&limit=50
 - `400` — `"El activo no está disponible para asignación"`
 - `400` — `"No se puede asignar un activo permanentemente a un empleado inactivo"`
 - `400` — `"Para asignaciones temporales se requiere idFormador"`
-- `400` — `"Esta persona ya tiene una asignación temporal activa"`
+- `400` — `"Este empleado ya tiene un activo de la categoría \"...\" asignado (placa ..., asignación #...). Debe devolverlo antes de recibir otro de la misma categoría."` — un empleado no puede tener más de un activo activo (sin devolver) de la misma categoría (diadema, cámara, YubiKey, etc.) al mismo tiempo, sin importar si la asignación existente es `PERMANENTE` o `TEMPORAL`. Sí puede tener activos de categorías **distintas** simultáneamente (ej. una diadema + una cámara).
 - `404` — `"Activo no encontrado"`, `"Empleado no encontrado"` o `"Formador no encontrado"`
 
 > **Flujo en el frontend después de un 201:** refresca las estadísticas
@@ -542,18 +557,83 @@ GET /activos/disponibles?q=DELL&limit=50
 > cualquier otra categoría) y la lista de disponibles (`GET /diademas/disponibles` /
 > `GET /activos/disponibles`, según corresponda). Los números habrán cambiado automáticamente.
 
-### `PATCH /asignaciones/:id/devolucion` — `TECNICO` o `ADMIN_ACTIVOS_TI`
+### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
 
+> ⚠️ **Cambio de contrato.** Ya no es un simple `ASIGNADO → DISPONIBLE`: el backend evalúa si la
+> unidad físicamente entregada es la misma que estaba asignada, si coincide su placa y si está
+> funcional, y decide en consecuencia (disponibilidad inmediata, replaqueteo, o abrir una
+> revisión con Solicitud). Ver también sección 13 (Solicitudes, aprobación en dos niveles).
+
+**Body:**
 ```json
-{ "observacionesDevolucion": "Sin novedad" }
+{
+  "sinPlaca": false,
+  "numeroActivoRecibido": "DIA-001",
+  "mismaUnidadConfirmada": false,
+  "nuevaPlaca": null,
+  "funcional": true,
+  "observacionesDevolucion": "Sin novedad"
+}
 ```
-`400` si esa asignación ya fue devuelta antes. Efecto: marca `fechaDevolucion`, pasa el activo a
-`DISPONIBLE`, genera `Acta` tipo `DEVOLUCION` + historial. La asignación pasa a
-`estadoAsignacion=DEVUELTA`.
 
-> Nota: esta es la devolución "simple" del flujo diario (solo cambia estados y dispara el acta
-> de trazabilidad interna). Para el **documento PDF oficial** con firmas digitales, ver la
-> sección 16 (`actas-generador`) — son dos cosas complementarias, no la misma.
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `sinPlaca` | boolean | No (default `false`) | `true` = el empleado entrega la diadema sin ninguna placa visible |
+| `numeroActivoRecibido` | string | **Sí, cuando `sinPlaca` no es `true`** | Placa (`numeroActivo`) de la unidad físicamente entregada. Puede coincidir o no con la asignada |
+| `mismaUnidadConfirmada` | boolean | No | Solo aplica con `sinPlaca:true`: el técnico confirma por otro medio (serial, inspección) que es la misma unidad asignada. Si se omite, se trata como **no identificada** |
+| `nuevaPlaca` | string | **Sí, solo cuando `sinPlaca:true` + `mismaUnidadConfirmada:true` + `funcional:true`** | Placa nueva a asignar de inmediato (la unidad físicamente no tiene ninguna) |
+| `funcional` | boolean | **Sí, siempre** | Evaluación física de la unidad recibida |
+| `observacionesDevolucion` | string | No | Texto libre |
+
+**Qué decide el backend según lo anterior** (`Asignacion.clasificacionObservacion`, mismo enum
+`ClasificacionMovimiento` de la sección 17):
+
+| Situación | Clasificación | Efecto |
+|---|---|---|
+| Misma unidad, placa coincide, funcional | `DEVOLUCION_OK` | Activo → `DISPONIBLE`, mantiene su placa. Sin Solicitudes. |
+| Misma unidad (con o sin placa), dañada | `DANO_FISICO` | Activo → `EN_REVISION`. Se crean automáticamente Solicitud `BAJA` + `DESCUENTO` (ver sección 13). |
+| Sin placa, confirmada, funcional | `DEVOLUCION_OK` | Replaqueteo **inmediato** (misma fila, requiere `nuevaPlaca`) → `DISPONIBLE`. |
+| Sin placa, no se pudo confirmar que sea la misma | `SIN_PLACA_NO_IDENTIFICADA` | Activo → `EN_REVISION` + Solicitud `BAJA` + `DESCUENTO`. |
+| Se entregó la placa de OTRA unidad (**el caso más importante**) | `DIADEMA_DIFERENTE` | La **originalmente asignada** → `EN_REVISION` + `BAJA` + `DESCUENTO`. La **recibida** → `EN_REVISION` + Solicitud `REVISION` propia (nunca sustituye a la original en la trazabilidad: `idActivoRecibido` queda aparte de `idActivo`). |
+
+**Response 200** (ejemplo, caso `DIADEMA_DIFERENTE`):
+```json
+{
+  "asignacion": {
+    "id": 502,
+    "idActivo": 7854,
+    "idActivoRecibido": 7900,
+    "placaCoincide": false,
+    "diademaFuncional": true,
+    "diademaIdentificada": null,
+    "clasificacionObservacion": "DIADEMA_DIFERENTE",
+    "estadoDevolucion": "CON_NOVEDAD",
+    "estadoAsignacion": "DEVUELTA",
+    "fechaDevolucion": "2026-09-22T21:30:38.667Z"
+  },
+  "acta": { "id": 14655, "tipoMovimiento": "DEVOLUCION" },
+  "clasificacion": "DIADEMA_DIFERENTE",
+  "solicitudesGeneradas": [
+    { "id": 1, "tipoSolicitud": "BAJA", "idActivo": 7854 },
+    { "id": 2, "tipoSolicitud": "DESCUENTO", "idActivo": 7854 },
+    { "id": 3, "tipoSolicitud": "REVISION", "idActivo": 7900 }
+  ]
+}
+```
+
+**Errores posibles:**
+- `400` — `"Esta asignación ya fue devuelta"`
+- `400` — `"No existe ningún activo registrado con la placa \"...\""` (si `numeroActivoRecibido` no existe en el sistema)
+- `400` — `"Esta devolución requiere replaqueteo inmediato... falta \"nuevaPlaca\""`
+- `400` — `"La placa \"...\" entregada corresponde a un activo con una asignación abierta (asignación #...). Esto es una anomalía que requiere revisión manual antes de continuar."` (la unidad recibida ya está asignada a otro empleado — no se resuelve automáticamente)
+- `404` — `"Asignación no encontrada"`
+
+> Nota: esta es la devolución del flujo diario (cambia estados, evalúa la unidad recibida y
+> dispara el acta de trazabilidad interna). Para el **documento PDF oficial** con firmas
+> digitales, ver la sección 16 (`actas-generador`) — son dos cosas complementarias, no la misma.
+> La plantilla del acta documenta la unidad que el técnico tiene físicamente en sus manos
+> (`activo.placaActivo`/`estadoDiadema`), no el detalle de si coincide con la asignada — eso
+> vive solo en el backend/`Asignacion`.
 
 ### `GET /asignaciones/empleado/:idEmpleado/activas` — cualquiera autenticado
 
@@ -659,29 +739,79 @@ Rechaza una detección de contratación (la asignación temporal sigue vigente, 
 
 ---
 
-## 13. Solicitudes (baja / descuento)
+## 13. Solicitudes (baja / descuento / revisión)
+
+Dos orígenes posibles, con flujos de aprobación distintos:
+
+- **Manual** (`POST /solicitudes`, como siempre existió): `idAsignacionOrigen = null`, un solo
+  nivel de aprobación (`ADMIN_ACTIVOS_TI`).
+- **Automática** (creada por `PATCH /asignaciones/:id/devolucion` cuando detecta una
+  irregularidad, ver sección 12): `idAsignacionOrigen` apunta a la `Asignacion` que la generó,
+  y requiere **dos niveles** de aprobación: primero `TECNICO_II`, después `ADMIN_ACTIVOS_TI`.
+
+```
+PENDIENTE ──(TECNICO_II aprueba)──> APROBADA_NIVEL_1 ──(ADMIN_ACTIVOS_TI aprueba)──> APROBADA
+    │                                                                      └──(rechaza)──> RECHAZADA
+    └──(TECNICO_II rechaza)──> RECHAZADA   (termina aquí, no llega al Administrador de Activos)
+```
 
 ### `POST /solicitudes` — `TECNICO` o `ADMIN_ACTIVOS_TI`
 
 ```json
 { "idActivo": 7854, "tipoSolicitud": "BAJA", "motivo": "Diadema con daño físico irreparable" }
 ```
-`tipoSolicitud`: `"BAJA"` o `"DESCUENTO"`. `motivo` mínimo 10 caracteres. `400` si el activo ya
-está `DADO_DE_BAJA`, o si ya existe una solicitud `PENDIENTE` para ese activo. Envía un correo de
-notificación al administrador de activos TI.
+`tipoSolicitud`: `"BAJA"`, `"DESCUENTO"` o `"REVISION"` (este último, en la práctica, solo lo
+genera automáticamente una devolución — ver sección 12). `motivo` mínimo 10 caracteres. `400` si
+el activo ya está `DADO_DE_BAJA`, o si ya existe una solicitud `PENDIENTE` para ese activo. Envía
+un correo de notificación al administrador de activos TI. Las solicitudes creadas aquí siempre
+son de un solo nivel (`idAsignacionOrigen` queda `null`).
 
 ### `GET /solicitudes/pendientes` — `ADMIN_ACTIVOS_TI`
 
-Lista las solicitudes en estado `PENDIENTE`, con `activo` y `usuarioSolicita` incluidos.
+Cola accionable por el Administrador de Activos: solicitudes manuales `PENDIENTE` +
+solicitudes de devolución que **ya pasaron el nivel 1** (`APROBADA_NIVEL_1`). Las que todavía
+esperan nivel 1 no aparecen aquí — ver `GET /solicitudes/pendientes-nivel1`.
 
 ### `PATCH /solicitudes/:id/aprobar` / `PATCH /solicitudes/:id/rechazar` — `ADMIN_ACTIVOS_TI`
 
 ```json
 { "observacionesRespuesta": "Aprobado, se confirma daño irreparable" }
 ```
-Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA` de forma **irreversible** (nunca
-vuelve a cambiar de estado desde el sistema). `400` si la solicitud ya fue resuelta antes. Envía
-correo al solicitante con la decisión.
+Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA` de forma
+**irreversible** (nunca vuelve a cambiar de estado desde el sistema — ni siquiera si la unidad
+reaparece después, ver `POST /diademas/:id/reaparicion` en la sección 20, que crea una fila
+nueva en vez de revivir esta). Si se **aprueba** una `REVISION`, el activo pasa a `DISPONIBLE`.
+Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
+
+- `400` si la solicitud ya fue resuelta antes.
+- `403` si la solicitud tiene `idAsignacionOrigen` y todavía está `PENDIENTE` (le falta el nivel
+  1) — usar primero `PATCH /solicitudes/:id/aprobar-nivel1`.
+
+Envía correo al solicitante con la decisión.
+
+### Aprobación de primer nivel (`TECNICO_II`) — solo Solicitudes de devolución
+
+### `GET /solicitudes/pendientes-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+Cola de Solicitudes generadas por una devolución (`idAsignacionOrigen != null`) que siguen
+`PENDIENTE`. Incluye `asignacionOrigen.empleado` para saber a quién corresponde el caso.
+
+### `PATCH /solicitudes/:id/aprobar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "observacionesRespuesta": "Revisado, procede" }
+```
+Pasa la solicitud a `APROBADA_NIVEL_1` (queda pendiente de la decisión final del Administrador
+de Activos). `400` si no tiene `idAsignacionOrigen` (es manual, no requiere este paso) o si ya
+no está `PENDIENTE`.
+
+### `PATCH /solicitudes/:id/rechazar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+```json
+{ "observacionesRespuesta": "No procede, fue un error de registro" }
+```
+**Termina el proceso aquí mismo**: la solicitud queda `RECHAZADA` sin llegar al Administrador de
+Activos. Envía correo al solicitante.
 
 ---
 
@@ -715,11 +845,30 @@ todos los empleados al frontend.
 | `page` | number | 1 | Página (mínimo 1) |
 | `limit` | number | 10 | Elementos por página (máximo 50) |
 | `estadoLaboral` | string | — | Filtrar por `ACTIVO` o `INACTIVO` |
+| `idCategoriaActivoDisponible` | number | — | Excluye empleados que ya tengan un activo **sin devolver** de esta categoría (ver "Dos casos de uso" abajo) |
+
+### Dos casos de uso de este mismo endpoint
+
+No hay dos endpoints separados para asignación/devolución — es el mismo `GET /empleados/buscar`
+con parámetros distintos según para qué lo estés usando:
+
+| Caso de uso | Cómo llamarlo |
+|---|---|
+| **Selector al crear una asignación** (el empleado debe poder recibir el activo) | `estadoLaboral=ACTIVO` + `idCategoriaActivoDisponible=<id de la categoría del activo que vas a asignar>` (`1` para diademas) |
+| **Selector al registrar una devolución** (el empleado puede estar activo o ya retirado) | Sin `estadoLaboral` (trae ambos) y sin `idCategoriaActivoDisponible` |
+
+`idCategoriaActivoDisponible` implementa en el buscador la misma regla que ya valida el backend al
+asignar (`AsignacionesService`, ver sección 12): un empleado no puede tener dos activos sin devolver
+de la misma categoría al mismo tiempo. Úsalo para no ofrecer en el selector a alguien que el backend
+igual va a rechazar con `400` al intentar asignárselo — pero **el backend revalida esto de todas
+formas al crear la asignación**, así que nunca confíes solo en este filtro del buscador.
 
 ```
 GET /empleados/buscar?q=jose&page=1&limit=10
 GET /empleados/buscar?q=12345&estadoLaboral=ACTIVO
 GET /empleados/buscar?q=perez&limit=20
+GET /empleados/buscar?estadoLaboral=ACTIVO&idCategoriaActivoDisponible=1   // selector de asignación
+GET /empleados/buscar?q=perez                                              // selector de devolución (activos + retirados)
 ```
 
 ```json
@@ -861,16 +1010,19 @@ GET /actas?desde=2026-01-01&hasta=2026-12-31
 
 ### 16.2. `/actas-generador` (el PDF oficial, con firmas) — `ADMIN_ACTIVOS_TI`  `ADMIN_SISTEMA`  `TECNICO`
 
-Este es el que genera el **documento Excel→PDF real**, con las plantillas oficiales de la
-empresa, firmas digitales incrustadas, y lo guarda en almacenamiento persistente (ver
+Este es el que genera el **PDF oficial real**, con el mismo diseño de las plantillas oficiales de
+la empresa (dibujado directamente en código, no vía Excel/LibreOffice — ver nota de rendimiento
+abajo), firmas digitales incrustadas, y lo guarda en almacenamiento persistente (ver
 `DEPLOYMENT.md` para el detalle de dónde vive físicamente).
 
 ### 16.2.1. Generación ASÍNCRONA — leer antes de integrar
 
-`POST /actas-generador/generar` **ya no espera a que el PDF esté listo para responder**. La
-conversión real (Excel → PDF vía LibreOffice) tarda unos ~20 segundos; el backend responde de
-inmediato (bajo 100ms) con el acta en estado `"PROCESANDO"`, y el frontend debe hacer **polling**
-a `GET /actas-generador/:id/estado` hasta que quede `"LISTA"` (o `"ERROR"`).
+`POST /actas-generador/generar` **no espera a que el PDF esté listo para responder** — el backend
+responde de inmediato (bajo 100ms) con el acta en estado `"PROCESANDO"`, y el frontend debe hacer
+**polling** a `GET /actas-generador/:id/estado` hasta que quede `"LISTA"` (o `"ERROR"`). El
+contrato (async + polling) se mantiene igual aunque la generación del PDF en sí ya no tarda ~20s
+(el acta se dibuja directamente en código, sin LibreOffice) — en la práctica queda `"LISTA"` casi
+de inmediato, pero el frontend no debe asumir eso y debe seguir haciendo polling igual.
 
 Flujo esperado en el frontend:
 
@@ -908,7 +1060,7 @@ mismo shape** — el frontend puede reutilizar un solo tipo/parser para ambos:
 `estado` es uno de `"PROCESANDO"` / `"LISTA"` / `"ERROR"`:
 - **`PROCESANDO`**: `archivo`, `ruta` y `urlDescarga` vienen `null`. Seguir haciendo polling.
 - **`LISTA`**: ya están pobladas todas las rutas y `urlDescarga` apunta al PDF descargable.
-- **`ERROR`**: la generación falló (ej. LibreOffice no pudo convertir); `mensajeError` trae el
+- **`ERROR`**: la generación falló (ej. un dato inesperado al construir el PDF); `mensajeError` trae el
   detalle. Ofrecer al usuario volver a intentar (mismo `POST /generar` con el mismo body — ver
   comportamiento de reintento más abajo).
 
@@ -950,10 +1102,24 @@ Campos por `tipoOperacion`:
 | `observaciones` | no aplica | opcional, texto libre |
 | `firmaQuienEntrega` / `firmaQuienRecibe` | **ambas obligatorias** | opcionales |
 
-**Importante sobre `empleadoEntrega` en una ASIGNACION:** el backend **ignora** el `nombre` que
-mandes ahí y lo reemplaza por el nombre del usuario autenticado (quien está logueado con el
-token). Esto es intencional — el frontend no puede hacerse pasar por otra persona como "quien
-entrega"; solo captura la firma, la identidad la determina el token.
+**Importante sobre la identidad de quien entrega/recibe como TÉCNICO — el backend NUNCA confía en
+lo que mande el frontend para esto, en ninguna de las dos operaciones:**
+
+- **ASIGNACION**: `empleadoEntrega.nombre`, `.documento` y `.cargo` se **ignoran** por completo y
+  se reemplazan por los del usuario autenticado (nombre y documento de su cuenta; el cargo se
+  deriva de su rol: `TECNICO` → "Técnico Nivel 1", `TECNICO_II` → "Técnico Nivel 2",
+  `ADMIN_ACTIVOS_TI` → "Administrador de Activos TI", `ADMIN_SISTEMA` → "Administrador del
+  Sistema"). Pueden mandar cualquier valor ahí (o ni mandarlo) — el PDF final siempre muestra la
+  identidad real de quien está logueado.
+- **DEVOLUCION**: mismo reemplazo, pero sobre `empleadoRecibe` (quien recibe la devolución y
+  certifica el concepto técnico es el usuario autenticado, no `empleadoEntrega` — ese es el
+  empleado que físicamente devuelve el activo, y ese sí viene de ustedes).
+
+Esto es intencional — el frontend no puede hacerse pasar por otra persona como "quien entrega/
+recibe"; solo captura la firma y los demás datos del formulario, la identidad del técnico la
+determina siempre el token. Si el usuario autenticado no tiene `documento` cargado (cuenta creada
+antes de que ese campo existiera), el acta muestra "No identificado" en ese campo — pídanle a un
+`ADMIN_SISTEMA` que se lo complete con `PATCH /usuarios/:id`.
 
 **Formato de las firmas:** string `data:image/<png|jpeg>;base64,<contenido>` — típicamente lo que
 devuelve un `<canvas>.toDataURL('image/png')` en el navegador. Máximo ~3MB decodificado.
@@ -1031,14 +1197,14 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 
 | Enum | Valores |
 |---|---|
-| `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
+| `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA`, `EN_REVISION` |
 | `EstadoLaboral` | `ACTIVO`, `INACTIVO` |
 | `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
-| `TipoSolicitud` | `BAJA`, `DESCUENTO` |
-| `EstadoSolicitud` | `PENDIENTE`, `APROBADA`, `RECHAZADA` |
+| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION` |
+| `EstadoSolicitud` | `PENDIENTE`, `APROBADA_NIVEL_1`, `APROBADA`, `RECHAZADA` |
 | `TipoMovimiento` (actas internas) | `ASIGNACION`, `DEVOLUCION` |
-| `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `INVITADO` |
-| `ClasificacionMovimiento` (cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION` |
+| `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
+| `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
@@ -1340,8 +1506,20 @@ GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
 |-----------|------|-----------|-------------|
 | `estado` | `EstadoActivo` | No | Filtrar por estado: `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
 | `q` | `string` | No | Búsqueda libre por número de activo, serial, marca o modelo |
+| `custodio` | `string` | No | Busca por nombre o identificación del **custodio actual** (quien la tiene asignada ahora mismo, sin devolver). Nunca por historial — ver nota abajo |
 | `page` | `number` | No | Página (default: 1) |
 | `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
+
+> **`custodio` es el campo que alimenta la columna "Custodio / Ubicación" del inventario.** Cada
+> item trae su `custodio` resuelto por el backend (`{ id, nombre }` o `null`) — el frontend **no
+> tiene que reconstruir la relación** buscando la asignación por su cuenta. Se calcula a partir de
+> la asignación **abierta** (`fechaDevolucion: null`) de esa diadema, nunca de la última asignación
+> histórica: una diadema que Juan Pérez tuvo hace 3 meses y ya devolvió trae `custodio: null`
+> (o el nombre de quien la tenga ahora), jamás "Juan Pérez".
+
+```
+GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
+```
 
 **Response:**
 ```json
@@ -1354,7 +1532,8 @@ GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
       "marca": "LOGITECH",
       "modelo": "H390",
       "identificadorPadre": null,
-      "estado": "DISPONIBLE",
+      "estado": "ASIGNADO",
+      "custodio": { "id": 100, "nombre": "JUAN PEREZ" },
       "valorActivo": 150000,
       "fechaIngreso": "2026-07-15T10:00:00.000Z"
     }
@@ -1405,6 +1584,7 @@ GET /diademas/:id
   "modelo": "H390",
   "identificadorPadre": null,
   "estado": "ASIGNADO",
+  "custodio": { "id": 100, "nombre": "Juan Pérez" },
   "valorActivo": 150000,
   "fechaIngreso": "2026-07-15T10:00:00.000Z",
   "asignacionActual": {
@@ -1413,6 +1593,9 @@ GET /diademas/:id
   }
 }
 ```
+`custodio` es un atajo del mismo dato que ya trae `asignacionActual.empleado` (mismo `id`/`nombre`) —
+se agrega aquí para que el detalle use el mismo campo `custodio` que el listado (sección 20.1), sin
+que el frontend tenga que manejar dos formas distintas de leer "quién la tiene ahora".
 
 ### 20.5 Dar de alta una diadema individual
 
@@ -1474,6 +1657,173 @@ Diademas). Uso puntual (ya se corrió una vez al arrancar la Etapa 1), hojas "As
 ```json
 { "filePath": "/uploads/historicos/asignaciones-2026.xlsx" }
 ```
+
+### 20.8 Reaparición de una diadema ya dada de baja
+
+```
+POST /diademas/:id/reaparicion
+Content-Type: application/json
+```
+
+Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI`. Para cuando una unidad `DADO_DE_BAJA`
+aparece físicamente después (ver ciclo de vida de devoluciones, sección 12). **Nunca revive la
+fila original** — la baja sigue siendo irreversible.
+
+**Body:**
+```json
+{ "funcional": true, "nuevaPlaca": "DIA-100", "motivo": "Apareció en bodega" }
+```
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `funcional` | boolean | Sí | Evaluación física de la unidad reaparecida |
+| `nuevaPlaca` | string | **Sí, solo si `funcional:true`** | Placa del `Activo` **nuevo** que se crea |
+| `motivo` | string | No | Texto libre |
+
+- `400` si el activo no está `DADO_DE_BAJA`, o si `nuevaPlaca` ya está en uso por cualquier otro
+  activo (incluidos los ya dados de baja — esas filas nunca se borran ni liberan su placa).
+
+**Response (`funcional: true`):**
+```json
+{
+  "activo": { "id": 7859, "numeroActivo": "DIA-100", "idEstado": 1, "...": "..." },
+  "replaqueteo": { "id": 1, "idActivoAnterior": 7857, "idActivoNuevo": 7859, "motivo": "Apareció en bodega", "idUsuario": 1, "fecha": "2026-09-22T21:33:02.953Z" }
+}
+```
+El `activo` original (`idActivoAnterior`) **no cambia**: sigue `DADO_DE_BAJA` con su placa vieja
+para siempre. El nuevo (`activo` de la respuesta) queda `DISPONIBLE` con la placa nueva.
+
+**Response (`funcional: false`):**
+```json
+{ "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." }, "replaqueteo": null, "mensaje": "Reaparición registrada: la unidad no es funcional, se confirma la baja (sin cambios de estado)." }
+```
+
+### 20.9 Descargar la plantilla oficial de Excel
+
+```
+GET /diademas/plantilla
+```
+
+Roles: cualquiera autenticado. Devuelve el binario del archivo (`Content-Type:
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment;
+filename="plantilla-carga-diademas.xlsx"`) — igual que la descarga de un acta (sección 16.2.1), no JSON.
+En el navegador:
+
+```js
+const res = await fetch(`${BASE_URL}/diademas/plantilla`, { credentials: 'include' });
+const blob = await res.blob();
+const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+a.href = url;
+a.download = 'plantilla-carga-diademas.xlsx';
+a.click();
+```
+
+El archivo trae dos hojas:
+- **"Datos"** — la que se llena y se vuelve a subir. Encabezado fijo (no renombrar):
+  `numero_activo | marca | modelo | serial | valor_unitario`.
+- **"Instrucciones"** — qué es obligatorio y qué significa cada columna (para que el usuario final la lea en Excel, no hace falta traducirla en el frontend).
+
+| Columna | Obligatoria | Descripción |
+|---|---|---|
+| `numero_activo` | Sí | Placa única. No puede repetirse en el archivo ni existir ya en el sistema. |
+| `marca` | Sí | Ej. `LOGITECH`. |
+| `modelo` | No | Ej. `H390`. Si se deja vacío, el tipo de activo se agrupa solo por marca. |
+| `serial` | No | Si se informa, debe ser único (ni repetido en el archivo ni ya existente). |
+| `valor_unitario` | No | Solo números, sin separador de miles ni símbolo de moneda. |
+
+Cada fila es una unidad física distinta. El proveedor, la factura y la fecha de ingreso **no van en el
+Excel** — se mandan como campos del formulario al subir el archivo (sección 20.10).
+
+### 20.10 Carga masiva de diademas nuevas (sube el Excel ya lleno)
+
+```
+POST /diademas/importar
+Content-Type: multipart/form-data
+```
+
+Roles: `ADMIN_ACTIVOS_TI`. Recibe el archivo lleno con la plantilla de 20.9 **y crea automáticamente
+el lote de compra** (no hay que crear el lote a mano antes) — todas las unidades del archivo quedan
+en un solo `LoteCompra`, con nombre autogenerado tipo `LOTE-DIADEMAS-2026-001` (consecutivo por
+categoría + año, nunca se repite).
+
+**Campos del formulario (multipart, junto al archivo):**
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `archivo` | file (.xlsx) | **Sí** | El Excel lleno con la hoja "Datos" de la plantilla. Máximo 5MB. |
+| `idProveedor` | number | Sí | Id de un proveedor existente (`GET /proveedores`). |
+| `ordenCompra` | string | No | — |
+| `numeroFactura` | string | No | — |
+| `fechaIngreso` | string (ISO) | Sí | Fecha de ingreso compartida por todas las unidades del lote. |
+| `fechaInicioGarantia` | string (ISO) | No | — |
+| `fechaFinGarantia` | string (ISO) | No | — |
+
+```js
+const form = new FormData();
+form.append('archivo', archivoSeleccionado); // el File del <input type="file">
+form.append('idProveedor', '3');
+form.append('fechaIngreso', '2026-09-28');
+form.append('numeroFactura', 'F-00456');
+
+const res = await fetch(`${BASE_URL}/diademas/importar`, {
+  method: 'POST',
+  credentials: 'include',
+  body: form, // NUNCA fijar Content-Type manualmente: el navegador pone el boundary correcto
+});
+```
+
+**Qué hace el backend con el archivo (todo dentro de una transacción, todo o nada):**
+1. Valida que el proveedor exista.
+2. Lee la hoja "Datos" y valida **todas** las filas antes de tocar la base de datos: campos
+   obligatorios, placas y seriales duplicados dentro del archivo, placas y seriales que ya existen
+   en el sistema, `valor_unitario` no numérico.
+3. Si hay **cualquier** error, no se crea nada (ni el lote ni un solo activo) y responde `400` con
+   el detalle fila por fila (ver abajo).
+4. Si todo es válido: crea el `LoteCompra` (nombre autogenerado), resuelve/crea un `TipoActivo` por
+   cada combinación marca+modelo distinta que traiga el archivo (no hace falta crearlos antes), y
+   crea cada `Activo` en estado `DISPONIBLE` con `idLoteCompra` apuntando al lote nuevo.
+
+**Response 201 (éxito):**
+```json
+{
+  "lote": {
+    "id": 14,
+    "nombre": "LOTE-DIADEMAS-2026-003",
+    "idProveedor": 3,
+    "numeroFactura": "F-00456",
+    "fechaIngreso": "2026-09-28T00:00:00.000Z",
+    "valorTotal": 115000,
+    "cantidadActivos": 2
+  },
+  "activos": [
+    { "id": 26761, "numeroActivo": "DIA-000201", "serial": "SN-1", "valorActivo": 55000 },
+    { "id": 26762, "numeroActivo": "DIA-000202", "serial": null, "valorActivo": 60000 }
+  ]
+}
+```
+
+**Response 400 (archivo con errores — no se creó nada):**
+```json
+{
+  "statusCode": 400,
+  "message": "El archivo tiene 2 error(es). No se cargó ningún registro (todo o nada).",
+  "errores": [
+    { "fila": 3, "columna": "numero_activo", "mensaje": "Campo obligatorio vacío." },
+    { "fila": 5, "columna": "numero_activo", "mensaje": "La placa \"DIA-000199\" ya existe en el sistema." }
+  ]
+}
+```
+`fila` es el número de fila real en Excel (la fila 1 es el encabezado, los datos empiezan en la 2).
+Usa `fila`+`columna` para resaltar la celda exacta en la UI si tu grilla lo permite; si no, basta con
+listar los errores en una tabla.
+
+**Otros errores posibles:**
+- `400` — `"El archivo debe ser un Excel (.xlsx)."` (extensión o `Content-Type` inválido)
+- `400` — `"Debes adjuntar el archivo Excel en el campo \"archivo\"."` (no se envió el file)
+- `400` — `"No existe el proveedor con id ...".`
+- `400` — `"El archivo no contiene filas de datos..."` (solo encabezado o vacío)
+- `413` — archivo mayor a 5MB
 
 ---
 
@@ -1826,3 +2176,28 @@ Allí puedes:
 > **Nota:** para autenticarte en Swagger, primero haz login vía `POST /auth/login` y copia el
 > valor de la cookie `aqi_access_token` desde las DevTools del navegador (Application → Cookies).
 > Luego en Swagger, haz clic en "Authorize" y pega el token.
+
+---
+
+## 21. Carga masiva de asignaciones temporales (`/api/v1/asignaciones-temporales/carga-masiva`)
+
+Un formador recibe un grupo de diademas para una campaña con **una sola firma y un acta agrupada**. Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` (consultas también `ADMIN_SISTEMA`). Campaña = `Area` (`GET /areas`). Formador = cédula + nombre (no necesita ser usuario del sistema).
+
+| Paso | Endpoint | Notas |
+|---|---|---|
+| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo** |
+| Validar | `POST /validar` (multipart: `archivo` .xlsx ≤5MB, `idArea`, `cedulaFormador`, `nombreFormador`) | No guarda nada. Máx. 500 filas |
+| Errores | `POST /errores` body `{ filas: [{fila, documento, nombre, placa, errores[]}] }` | Devuelve `.xlsx` con los rechazados |
+| Confirmar | `POST /confirmar` body `{ idArea, cedulaFormador, nombreFormador, filas:[{documento,nombre,placa}], firmaFormador (data URL PNG/JPEG), nombreArchivo? }` | Revalida todo en una transacción; todo o nada |
+| Listar / detalle | `GET /`, `GET /:id` | `?idArea=&q=&page=&limit=` |
+| Regenerar acta | `POST /:id/regenerar-acta` | Reutiliza la firma guardada |
+
+**Respuesta de `/validar`:** `{ campana, formador, resumen:{totalRegistros, registrosValidos, registrosConErrores}, puedeConfirmar, filas:[{fila, documento, nombre, placa, idActivo?, estado:'VALIDO'|'ERROR', errores[]}] }`. Solo se puede confirmar si `puedeConfirmar` es `true`.
+
+**Errores por fila:** Documento/Nombre/Placa vacío, Placa no existe, no es diadema, ya está asignada, no disponible (estado), repetida en el archivo, Documento repetido, persona inactiva, persona con diadema ya asignada.
+
+**Respuesta de `/confirmar`:** `{ success, message, carga:{id, codigo:'TMP-2026-0001', campana, formador, asignacionesCreadas, diademasProcesadas, firmaRegistrada}, acta:{id, estado:'PROCESANDO', urlEstado} }`. El acta se genera en segundo plano: hacer polling a `urlEstado` (`/actas-generador/:id/estado`) y descargar con `/actas-generador/:id/archivo` cuando sea `LISTA`.
+
+Errores: `400` con `errores[]` si la carga dejó de ser válida entre validar y confirmar; `409` si el mismo contenido ya se registró para esa campaña (devuelve el código existente).
+
+Notas: las personas que no existen se crean como empleados temporales (`esTemporal=true`, `INACTIVO`, con la campaña como área), por lo que el flujo normal de detección de contratación → aprobación sigue funcionando; la asignación temporal se conserva en el historial. Cada diadema registra en el historial `ASIGNACION_TEMPORAL` con `codigoCarga`, campaña y formador.

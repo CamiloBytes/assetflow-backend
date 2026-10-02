@@ -20,6 +20,7 @@ import { EstadosModule } from './modules/estados/estados.module';
 import { TiposActivoModule } from './modules/tipos-activo/tipos-activo.module';
 import { ActivosModule } from './modules/activos/activos.module';
 import { AsignacionesModule } from './modules/asignaciones/asignaciones.module';
+import { AsignacionesTemporalesModule } from './modules/asignaciones-temporales/asignaciones-temporales.module';
 import { ActasModule } from './modules/actas/actas.module';
 import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
@@ -27,6 +28,7 @@ import { HistorialActivosModule } from './modules/historial-activos/historial-ac
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
 import { DiademasModule } from './modules/diademas/diademas.module';
 import { LicenciasModule } from './modules/licencias/licencias.module';
+import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { MailModule } from './shared/mail/mail.module';
 
 @Module({
@@ -55,6 +57,7 @@ import { MailModule } from './shared/mail/mail.module';
     TiposActivoModule,
     ActivosModule,
     AsignacionesModule,
+    AsignacionesTemporalesModule,
     ActasModule,
     ActasGeneradorModule,
     SolicitudesModule,
@@ -62,6 +65,7 @@ import { MailModule } from './shared/mail/mail.module';
     EstadisticasModule,
     DiademasModule,
     LicenciasModule,
+    NotificacionesModule,
   ],
   providers: [
     // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).

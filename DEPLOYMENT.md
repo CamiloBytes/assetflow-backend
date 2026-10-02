@@ -34,7 +34,6 @@ Servidor
 | Node.js | 20.x LTS o superior (probado en desarrollo con 24.x) |
 | Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`) |
 | PostgreSQL | 14 o superior |
-| LibreOffice | 7.x o superior, en **modo headless** (ver sección 6) |
 | Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
 | Usuario del sistema | Un usuario dedicado sin privilegios de administrador/root (ver sección 4) |
 | Acceso a internet | Solo necesario en el servidor de build/CI para `pnpm install`; el servidor de producción puede no tenerlo si se despliega un `dist/` + `node_modules/` ya construidos |
@@ -170,63 +169,20 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 ---
 
-## 6. LibreOffice (conversión de actas a PDF)
+## 6. Generación de actas (PDF) — ya NO requiere LibreOffice
 
-El generador de actas rellena la plantilla `.xlsx` oficial y usa **LibreOffice en modo headless**
-para convertirla a PDF, preservando el diseño exacto de la plantilla (márgenes, escala, logo).
+El generador de actas antes rellenaba la plantilla `.xlsx` oficial y usaba LibreOffice en modo
+headless para convertirla a PDF (~20s por acta, porque arrancar LibreOffice desde cero domina el
+tiempo). Esto cambió: el PDF se dibuja directamente en código (pdfmake,
+`src/modules/actas-generador/pdf/`), toma milisegundos, y **el servidor ya no necesita tener
+LibreOffice instalado** — si lo instalaste para una versión anterior del backend, puede
+desinstalarse sin problema.
 
-### Instalación
-
-**Linux (Debian/Ubuntu):**
-```bash
-sudo apt update
-sudo apt install libreoffice --no-install-recommends
-```
-
-**Windows Server:** descargar el instalador desde https://www.libreoffice.org/download/ e
-instalarlo con las opciones por defecto. Anotar la ruta del ejecutable
-(típicamente `C:\Program Files\LibreOffice\program\soffice.exe`).
-
-### Verificación
-
-```bash
-libreoffice --version
-# LibreOffice 7.x.x.x ...
-```
-
-Verificar que funciona en modo headless (esto es lo que realmente usa el backend):
-
-```bash
-echo "prueba" > /tmp/prueba.txt
-libreoffice --headless --convert-to pdf --outdir /tmp /tmp/prueba.txt
-ls /tmp/prueba.pdf   # debe existir
-```
-
-Si esto falla, el backend fallará igual al generar cualquier acta — resolver esto ANTES de
-considerar el despliegue terminado.
-
-### Cómo lo invoca el backend
-
-`PdfService` (`src/modules/actas-generador/services/pdf.service.ts`) ejecuta:
-
-```
-libreoffice --headless --norestore -env:UserInstallation=file://<perfil-temporal-único>
-            --convert-to pdf --outdir <directorio-temporal> <archivo.xlsx>
-```
-
-- **Usuario:** el mismo usuario del sistema que ejecuta el proceso Node (sección 4) — no requiere
-  privilegios adicionales.
-- **Perfil de usuario:** se crea uno temporal y único por cada conversión
-  (`-env:UserInstallation=...`), dentro del directorio temporal de esa generación, para que
-  conversiones concurrentes no se bloqueen entre sí compartiendo perfil. Se borra automáticamente
-  al terminar.
-- **Directorio temporal usado:** `ACTAS_TEMP_PATH` (o `<ACTAS_STORAGE_PATH>/.tmp` si no se define) —
-  ver sección 8.
-- **Nota sobre entornos con LibreOffice instalado como snap (algunas distros Linux):** el
-  confinamiento del snap puede impedir leer/escribir fuera del árbol `$HOME` del usuario. Si el
-  servidor usa el paquete snap, verificar que `ACTAS_STORAGE_PATH`/`ACTAS_TEMP_PATH` estén dentro
-  de un directorio accesible para ese confinamiento, o instalar LibreOffice desde el paquete nativo
-  de la distribución (`apt`/`dnf`) en vez del snap para evitar esta restricción.
+Las fuentes (`pdf/fonts/*.ttf`) y el logo (`pdf/assets/logo-atlantic.png`) que usa el generador
+van empaquetados dentro del propio backend (`nest-cli.json` los copia a `dist/` en el build) —
+no hay nada adicional que instalar en el servidor para esto. Los `.xlsx` oficiales en
+`src/modules/actas-generador/templates/` se conservan solo como referencia de diseño; el código
+no los lee.
 
 ---
 
@@ -437,8 +393,8 @@ curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \
 file /tmp/prueba-descarga.pdf   # debe decir "PDF document"
 ```
 
-Si el paso 3 falla con un error de LibreOffice, revisar la sección 6. Si falla con un error de
-permisos de almacenamiento, revisar la sección 4.
+Si el paso 3 falla, revisar el `mensajeError` del acta (`GET /actas-generador/:id/estado`) y la
+sección 6. Si falla con un error de permisos de almacenamiento, revisar la sección 4.
 
 ---
 

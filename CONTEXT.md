@@ -18,8 +18,9 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 | Rol | Permisos |
 |---|---|
 | `ADMIN_SISTEMA` | Usuarios, roles, sync RRHH, todo |
-| `ADMIN_ACTIVOS_TI` | CRUD activos, asignaciones, aprobaciones, actas |
+| `ADMIN_ACTIVOS_TI` | CRUD activos, asignaciones, aprobaciones (nivel final), actas |
 | `TECNICO` | Asignar/devolver, solicitudes bajas/descuentos, generar actas |
+| `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes BAJA/DESCUENTO/REVISION generadas automáticamente por una devolución irregular (ver "Ciclo de Vida de Devoluciones") |
 | `INVITADO` | Solo lectura |
 
 ## Arquitectura de Módulos (19 módulos)
@@ -56,8 +57,17 @@ src/
 
 ### Dominio de Activos Físicos
 - **Activo** → `TipoActivo` (marca/modelo) → `CategoriaActivo` (Diademas)
-- **Asignacion** → `Activo` + `Empleado` (permanente o temporal)
-- **Solicitud** → `Activo` (baja o descuento)
+- **Asignacion** → `Activo` (original, `idActivo`) + `Empleado`. Desde el ciclo de vida de
+  devoluciones, también `idActivoRecibido` (→ `Activo`, la unidad físicamente entregada al
+  devolver, **nunca sustituye** a `idActivo`), `placaCoincide`, `diademaFuncional`,
+  `diademaIdentificada` y reutiliza `estadoDevolucion`/`clasificacionObservacion` (antes
+  existían en el schema pero ningún código vivo los escribía).
+- **Solicitud** → `Activo` (`BAJA`/`DESCUENTO`/`REVISION`). Cuando `idAsignacionOrigen` no es
+  null, la generó automáticamente una devolución irregular y requiere aprobación en dos niveles
+  (`TECNICO_II` → `ADMIN_ACTIVOS_TI`/`ADMIN_SISTEMA`); si es null, sigue el flujo manual de un
+  solo nivel que ya existía.
+- **ReplaqueteoActivo** (nuevo) → enlaza una unidad `DADO_DE_BAJA` (irreversible, nunca se
+  toca) con la fila **nueva** creada cuando reaparece funcional y se le asigna placa nueva.
 - **HistorialActivo** → log de acciones sobre activos
 - **ActaDocumento** → PDFs generados (asignación/devolución)
 - **LoteCompra** → `Proveedor` (compras formales)
@@ -77,9 +87,12 @@ src/
 
 | Enum | Valores |
 |---|---|
-| `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
+| `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA`, `EN_REVISION` (nuevo) |
 | `EstadoAsignacion` | `ASIGNADO`, `PENDIENTE_APROBACION`, `DEFINITIVA`, `DEVUELTA` |
 | `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
+| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION` (nuevo) |
+| `EstadoSolicitud` | `PENDIENTE`, `APROBADA_NIVEL_1` (nuevo), `APROBADA`, `RECHAZADA` |
+| `ClasificacionMovimiento` | ...las de antes + `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` (nuevas) |
 | `EstadoLicencia` | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
 | `TipoLicencia` | `USO`, `VOLUMEN`, `SERVICIO`, `OTRO` |
 
@@ -109,6 +122,79 @@ src/
 - Un admin aprueba (`PATCH /asignaciones/:id/aprobar`) → se convierte en `PERMANENTE`
 - O rechaza (`PATCH /asignaciones/:id/rechazar`) → vuelve a `ASIGNADO`
 
+## Ciclo de Vida de Devoluciones (`AsignacionesService.devolver()`)
+
+⚠️ **Cambio de contrato**: `PATCH /asignaciones/:id/devolucion` ya NO es un simple
+`ASIGNADO → DISPONIBLE`. `DevolucionDto` cambió de forma — antes solo `observacionesDevolucion`
+(opcional); ahora:
+
+```ts
+{
+  sinPlaca?: boolean;              // true = se devuelve sin placa visible
+  numeroActivoRecibido?: string;   // obligatorio si sinPlaca no es true
+  mismaUnidadConfirmada?: boolean; // solo con sinPlaca=true: ¿se confirmó por otro medio?
+  nuevaPlaca?: string;             // obligatorio solo si sinPlaca+mismaUnidadConfirmada+funcional
+  funcional: boolean;              // obligatorio: evaluación física de la unidad recibida
+  observacionesDevolucion?: string;
+}
+```
+
+El backend decide TODO (nunca el frontend): identifica si la unidad físicamente entregada es
+la misma que la asignada, si coincide su placa, y clasifica (`Asignacion.clasificacionObservacion`,
+reutilizando `ClasificacionMovimiento`, que antes existía en el schema pero ningún código vivo
+escribía):
+
+| Situación | Clasificación | Efecto |
+|---|---|---|
+| Misma unidad, placa coincide, funcional | `DEVOLUCION_OK` | → `DISPONIBLE`, sin Solicitudes |
+| Misma unidad, dañada (con o sin placa) | `DANO_FISICO` | → `EN_REVISION` + Solicitud `BAJA` + `DESCUENTO` |
+| Sin placa, confirmada, funcional | `DEVOLUCION_OK` | Replaqueteo **inmediato en la misma fila** (`nuevaPlaca` obligatoria) → `DISPONIBLE` |
+| Sin placa, no se pudo confirmar | `SIN_PLACA_NO_IDENTIFICADA` | → `EN_REVISION` + `BAJA` + `DESCUENTO` (sin activo recibido que auditar) |
+| Placa de OTRA unidad (**el caso más importante**) | `DIADEMA_DIFERENTE` | Original → `EN_REVISION` + `BAJA` + `DESCUENTO`; unidad recibida → `EN_REVISION` + Solicitud `REVISION` propia |
+
+Reglas duras (verificadas con tests, ver `asignaciones.service.spec.ts`):
+- La diadema **originalmente asignada** (`idActivo`) nunca se sustituye por la **físicamente
+  recibida** (`idActivoRecibido`) en la trazabilidad — ambos IDs quedan en la misma `Asignacion`.
+- Ningún activo pasa a `DISPONIBLE` automáticamente salvo los dos casos de la tabla marcados
+  arriba; todo lo demás queda `EN_REVISION` hasta que se resuelva la Solicitud correspondiente.
+- Si la unidad recibida ya tiene una asignación abierta con otro empleado, o ya está
+  `DADO_DE_BAJA`, se trata como anomalía/no se toca (nunca se sobreescribe silenciosamente) —
+  ver `AsignacionesService.registrarActivoRecibidoDiferente()`.
+
+### Aprobación en dos niveles (Solicitudes generadas por devolución)
+
+Solo las `Solicitud` con `idAsignacionOrigen != null` (las que crea `devolver()` automáticamente)
+pasan por dos niveles; las creadas manualmente (`POST /solicitudes`) siguen el flujo de un solo
+nivel de siempre.
+
+```
+PENDIENTE → (TECNICO_II) → APROBADA_NIVEL_1 → (ADMIN_ACTIVOS_TI/ADMIN_SISTEMA) → APROBADA/RECHAZADA
+         └→ (TECNICO_II rechaza) → RECHAZADA  (termina aquí, no llega al admin)
+```
+
+- `GET /solicitudes/pendientes-nivel1`, `PATCH /solicitudes/:id/aprobar-nivel1`,
+  `PATCH /solicitudes/:id/rechazar-nivel1` — roles `TECNICO_II`/`ADMIN_ACTIVOS_TI`.
+- `GET /solicitudes/pendientes` (cola del admin) ya no incluye las que faltan nivel 1.
+- `PATCH /solicitudes/:id/aprobar`/`rechazar` (nivel final) rechaza con `403` si a una Solicitud
+  con `idAsignacionOrigen` todavía le falta el nivel 1.
+- Al aprobar una `BAJA` (como ya hacía) → `Activo` → `DADO_DE_BAJA`. Al aprobar una `REVISION`
+  (nuevo) → `Activo` → `DISPONIBLE`. Rechazar cualquiera de las dos deja el activo tal cual
+  (`EN_REVISION`) para que alguien decida manualmente qué hacer.
+
+### Reaparición y replaqueteo (`POST /diademas/:id/reaparicion`)
+
+Una diadema `DADO_DE_BAJA` **nunca revive su fila** (`activos.service.ts: cambiarEstado()` ya
+hacía la baja irreversible, y esto se respeta). Si reaparece:
+
+- **No funcional**: se confirma la baja, solo se audita (`HistorialActivo`), sin cambios.
+- **Funcional**: se crea un `Activo` **nuevo** (`nuevaPlaca` obligatoria) enlazado al anterior
+  vía `ReplaqueteoActivo`; la fila vieja sigue `DADO_DE_BAJA` para siempre. La placa vieja nunca
+  se reutiliza porque esa fila nunca se borra (el `@unique` de `numeroActivo` la protege gratis)
+  — `ActivosService.validarPlacaDisponible()` traduce ese choque a un `400` legible en vez de
+  un P2002 crudo, tanto aquí como en cualquier alta nueva (`create`/`createLote`).
+
+Roles: `TECNICO`/`TECNICO_II`/`ADMIN_ACTIVOS_TI`.
+
 ## Módulo Activos (genérico, multi-categoría — reservado para Etapa 2)
 
 CRUD genérico sobre `Activo`, pensado para las categorías que se agreguen en Etapa 2 (PC,
@@ -137,6 +223,7 @@ lógica transaccional de alta — ver `diademas.module.ts` importando `ActivosMo
 | `/diademas` | POST | `ADMIN_ACTIVOS_TI` | Alta individual (antes `POST /activos`) |
 | `/diademas/lote` | POST | `ADMIN_ACTIVOS_TI` | Alta por lote de compra (antes `POST /activos/lote`) |
 | `/diademas/carga-historica` | POST | `ADMIN_ACTIVOS_TI` | Carga histórica desde Excel (antes `POST /activos/carga-historica`) |
+| `/diademas/:id/reaparicion` | POST | `TECNICO`/`TECNICO_II`/`ADMIN_ACTIVOS_TI` | Reaparición de una unidad `DADO_DE_BAJA` (ver "Ciclo de Vida de Devoluciones") |
 
 ## Módulo Licencias (API Dedicada)
 
@@ -175,8 +262,9 @@ explícito). `ADMIN` = `ADMIN_ACTIVOS_TI`/`ADMIN_SISTEMA`.
 
 Strategy pattern: cada tipo de activo tiene su generador.
 
-- Solo `DIADEMA` tiene generador implementado (`templates/diademas/`)
-- Generación **asíncrona**: `POST /actas-generador/generar` responde de inmediato, PDF se genera en background (~20s)
+- Solo `DIADEMA` tiene generador implementado
+- El PDF se dibuja directamente en código (pdfmake, ver `pdf/`) — no hay Excel ni LibreOffice de por medio; los `.xlsx` oficiales en `templates/diademas/` se conservan solo como referencia de diseño, ya no los lee el código
+- Generación **asíncrona** igual (`POST /actas-generador/generar` responde de inmediato, PDF en background), pero ahora toma milisegundos en vez de ~20s — el servidor ya no necesita LibreOffice instalado
 - Frontend hace **polling** a `GET /actas-generador/:id/estado` hasta `LISTA`
 - Firmas digitales en base64 (PNG/JPEG)
 - Regeneración posible con `regenerar: true`
@@ -192,30 +280,44 @@ Strategy pattern: cada tipo de activo tiene su generador.
 | `src/modules/actas-generador/` | Strategy pattern para PDFs |
 | `src/modules/licencias/` | 3 servicios (CRUD/consumo/costos) + `LicenciasVencimientosTask` (cron) |
 | `src/common/constants/categorias-activo.constant.ts` | `CATEGORIA_DIADEMA_ID`, compartida entre `activos` y `diademas` |
+| `src/modules/asignaciones/asignaciones.service.ts` | `devolver()` = máquina de estados del ciclo de vida de devoluciones |
+| `src/modules/diademas/diademas.service.ts` | `reaparicion()` = replaqueteo de unidades dadas de baja |
 | `API_FRONTEND.md` | Documentación completa de la API (1600+ líneas) |
 
 ## Estado Actual
 
-- **Rama:** `feature/arquitectura-multi-dominio` (pushed a GitHub)
-- **Migraciones:** Todas aplicadas (incluye `licencias_campana_proveedor`: catálogo `Campana`,
-  FK `Proveedor`, índice único parcial en `consumo_licencias`, CHECK de cantidades)
+- **Rama:** `feature/ciclo-vida-devoluciones-diademas` (creada desde `feature/arquitectura-multi-dominio`)
+- **Migraciones:** Todas aplicadas (incluye `licencias_campana_proveedor`; y las 3 de
+  devoluciones: `devolucion_diademas_ciclo_vida` (enums + columnas + `ReplaqueteoActivo`),
+  `seed_rol_tecnico_ii`, `seed_estado_en_revision` — separadas porque Postgres no permite usar
+  un valor de enum recién agregado en la misma transacción en que se agregó)
 - **Compilación:** verificar con `pnpm run build` antes de dar por bueno cualquier cambio —
   este archivo no debe volver a afirmar un resultado que no se corrió en el momento de editarlo
-- **Documentación:** API_FRONTEND.md actualizada con todos los endpoints de licencias, y con la
-  separación `/activos` (genérico, hoy vacío) vs `/diademas` (lectura + escritura)
+- **Tests:** `pnpm test` — 39 tests (`asignaciones.service.spec.ts`, `diademas.service.spec.ts`,
+  `solicitudes.service.spec.ts`, `activos.service.spec.ts` + los 2 preexistentes de actas-generador)
+- **Documentación:** API_FRONTEND.md actualizada con todos los endpoints de licencias y del
+  ciclo de vida de devoluciones; separación `/activos` (genérico, hoy vacío) vs `/diademas`
 
 ## Qué Falta (pendiente para siguientes iteraciones)
 
 - Agregar categorías de activos: PC, Pantallas, etc. — cuando se agreguen, `/activos` empieza
   a devolver datos reales (hoy está vacío porque Diademas es la única categoría y quedó excluida)
-- **Frontend:** si algo del frontend todavía llama `/activos/disponibles`, `/activos/estadisticas`,
+- **Frontend:** `DevolucionDto` cambió de forma (ya no es solo `observacionesDevolucion`) y hay
+  4 endpoints nuevos (`aprobar-nivel1`/`rechazar-nivel1`/`pendientes-nivel1`/`reaparicion`) —
+  cambio de contrato que el frontend tiene que adoptar, ver API_FRONTEND.md sección 12/13/20
+- Si algo del frontend todavía llama `/activos/disponibles`, `/activos/estadisticas`,
   `/activos/:id` o `POST /activos*` para diademas, hay que migrarlo a los equivalentes en
   `/diademas` — es un cambio de contrato, no solo de datos (ver API_FRONTEND.md sección 11/20)
 - Crear generadores de actas para nuevos tipos de activo
 - Migrar datos de licencias existentes si los hay
-- Tests unitarios y de integración
 - Endpoints de reportes/exportación
 - Deprecar del todo `Licencia.campanaResponsable` (string) una vez el frontend consuma
   `idCampanaResponsable`/`campanaResponsableRel` — hoy coexisten por compatibilidad
 - No hay endpoint para crear/editar `Campana` directamente: el catálogo se puebla por
   backfill histórico y find-or-create al crear/actualizar una licencia con `campanaResponsable`
+- Rechazar una Solicitud `BAJA`/`DESCUENTO`/`REVISION` (en cualquier nivel) deja el activo
+  `EN_REVISION` sin más automatismo — alguien debe decidir manualmente el siguiente paso
+  (p. ej. abrir una `BAJA` aparte) con los flujos ya existentes
+
+## Carga masiva de asignaciones temporales
+Módulo `asignaciones-temporales` (`/asignaciones-temporales/carga-masiva`): valida un Excel (Documento, Nombre, Placa activo) y, en UNA transacción, crea `CargaTemporal` (código `TMP-AAAA-NNNN`, consecutivo con `pg_advisory_xact_lock`), las `Asignacion` TEMPORAL (`idCargaTemporal`), el cambio de estado de las diademas (filas bloqueadas con `FOR UPDATE` y revalidadas), `Acta` e historial en lote. El acta agrupada (pdfmake, `ActaCargaTemporalService`, `TipoOperacionActa.CARGA_TEMPORAL`) lleva la firma única del formador en la misma hoja; la firma se guarda como archivo (`CargaTemporal.rutaFirmaFormador`). Campaña = `Area`; el formador se identifica por cédula/nombre (no es `UsuarioSistema`, `Asignacion.idFormador` queda null en estas asignaciones). Idempotencia: `@@unique([hashArchivo, idArea])`.

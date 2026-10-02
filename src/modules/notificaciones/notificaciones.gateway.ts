@@ -1,0 +1,117 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
+import type { Server, Socket } from 'socket.io';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ACCESS_TOKEN_COOKIE } from '../auth/cookies.util';
+import type { JwtPayload } from '../auth/strategies/jwt.strategy';
+
+function roomUsuario(idUsuario: number): string {
+  return `usuario:${idUsuario}`;
+}
+
+function roomRol(rol: string): string {
+  return `rol:${rol}`;
+}
+
+/** Busca "aqi_access_token=..." dentro del header Cookie crudo del handshake (mismo mecanismo
+ * que JwtStrategy usa para requests HTTP normales — ver extraerDeCookie en jwt.strategy.ts). */
+function extraerTokenDeCookies(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const parte of cookieHeader.split(';')) {
+    const igual = parte.indexOf('=');
+    if (igual === -1) continue;
+    const clave = parte.slice(0, igual).trim();
+    if (clave === ACCESS_TOKEN_COOKIE) return decodeURIComponent(parte.slice(igual + 1).trim());
+  }
+  return null;
+}
+
+/**
+ * Gateway de notificaciones en tiempo real. NO expone mensajes entrantes (@SubscribeMessage):
+ * es un canal exclusivamente servidor -> cliente. Por eso la autenticación se hace a mano en
+ * handleConnection() en vez de depender de los guards globales (JwtAuthGuard/RolesGuard) — Nest
+ * no pasa las conexiones WS por el pipeline de guards de HTTP.
+ *
+ * Cada socket se une a dos rooms:
+ *  - "usuario:<id>": avisos dirigidos a esa persona (ej. "tu solicitud fue aprobada").
+ *  - "rol:<RolNombre>": avisos al pool de un rol completo (ej. cualquier TECNICO_II conectado
+ *    ve al instante una nueva solicitud pendiente de nivel 1).
+ *
+ * `origin: true` en cors refleja el Origin de cada conexión en vez de una lista fija — se opta
+ * por esto porque el límite de seguridad real aquí es la verificación del JWT en
+ * handleConnection() (que si falla, desconecta de inmediato), no el CORS del handshake.
+ */
+@Injectable()
+@WebSocketGateway({
+  namespace: '/notificaciones',
+  cors: { origin: true, credentials: true },
+})
+export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  private readonly logger = new Logger(NotificacionesGateway.name);
+
+  @WebSocketServer()
+  private server!: Server;
+
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  async handleConnection(client: Socket): Promise<void> {
+    try {
+      const token = this.extraerToken(client);
+      if (!token) throw new Error('Sin token de acceso');
+
+      const payload = await this.jwt.verifyAsync<JwtPayload>(token, {
+        secret: this.config.get<string>('JWT_ACCESS_SECRET'),
+      });
+
+      const usuario = await this.prisma.usuarioSistema.findUnique({
+        where: { id: payload.sub },
+        include: { rol: true },
+      });
+      if (!usuario || !usuario.estado) throw new Error('Usuario inactivo o inexistente');
+
+      client.data.idUsuario = usuario.id;
+      client.data.rol = usuario.rol.nombre;
+      client.join(roomUsuario(usuario.id));
+      client.join(roomRol(usuario.rol.nombre));
+    } catch (err) {
+      this.logger.warn(`Conexión WebSocket rechazada: ${(err as Error).message}`);
+      client.disconnect(true);
+    }
+  }
+
+  handleDisconnect(): void {
+    // Nada que limpiar a mano: socket.io saca al socket de sus rooms automáticamente.
+  }
+
+  private extraerToken(client: Socket): string | null {
+    const deCookie = extraerTokenDeCookies(client.handshake.headers.cookie);
+    if (deCookie) return deCookie;
+
+    // Fallback para clientes que no pueden usar cookies (ej. `auth: { token }` en socket.io-client).
+    const authToken = client.handshake.auth?.token;
+    if (typeof authToken === 'string' && authToken.length > 0) return authToken;
+
+    const encabezado = client.handshake.headers.authorization;
+    if (encabezado?.startsWith('Bearer ')) return encabezado.slice('Bearer '.length);
+
+    return null;
+  }
+
+  /** Notificación dirigida a una persona puntual (ej. el resultado final de su solicitud). */
+  emitirAUsuario(idUsuario: number, payload: unknown): void {
+    this.server.to(roomUsuario(idUsuario)).emit('notificacion', payload);
+  }
+
+  /** Aviso a todo el pool de un rol (ej. "hay una nueva solicitud pendiente" a los TECNICO_II
+   * conectados). Quien no esté conectado la ve igual al abrir la app: se persiste aparte en
+   * NotificacionesService antes de llamar aquí. */
+  emitirARol(rol: string, payload: unknown): void {
+    this.server.to(roomRol(rol)).emit('notificacion', payload);
+  }
+}
