@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, MinLength, ValidateIf, validateSync } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Matches, MinLength, ValidateIf, validateSync } from 'class-validator';
 
 enum Environment {
   Development = 'development',
@@ -57,6 +57,32 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   ACTAS_TEMP_PATH?: string;
+
+  // Raíz obligatoria para el filePath que envían los clientes en los tres endpoints de
+  // importación de Excel (/activos/carga-historica, /diademas/carga-historica y
+  // /empleados/sincronizar). El filePath se resuelve contra esta raíz y se rechaza si sale de
+  // ella, de modo que un administrador no pueda elegir qué archivo del disco lee el servidor.
+  // Opcional: por defecto "<cwd>/uploads/importaciones".
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  IMPORTES_XLSX_PATH?: string;
+
+  // Capas de proxy confiables para que req.ip sea la IP real del cliente (rate limiting, bloqueo
+  // de cuenta y auditoría). Opcional; si se omite no se configura trust proxy.
+  // Debe ser un entero de saltos o una lista de CIDR/nombres: NUNCA "true", porque confiaría en
+  // cabeceras X-Forwarded-For que puede falsificar el propio cliente.
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+$|^[a-zA-Z0-9_,\s-]+$/, {
+    message: 'TRUST_PROXY debe ser un número de saltos o una lista de CIDR/nombres, nunca "true"',
+  })
+  TRUST_PROXY?: string;
+
+  // Interruptor explícito para servir Swagger en producción. Opcional; por defecto apagado.
+  @IsOptional()
+  @IsBoolean()
+  ENABLE_SWAGGER?: boolean;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.
