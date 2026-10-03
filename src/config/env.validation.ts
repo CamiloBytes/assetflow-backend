@@ -1,5 +1,16 @@
 import { plainToInstance } from 'class-transformer';
-import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Matches, MinLength, ValidateIf, validateSync } from 'class-validator';
+import {
+  IsEnum,
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  MinLength,
+  IsNotIn,
+  ValidateIf,
+  validateSync,
+} from 'class-validator';
 
 enum Environment {
   Development = 'development',
@@ -74,15 +85,22 @@ class EnvironmentVariables {
   // cabeceras X-Forwarded-For que puede falsificar el propio cliente.
   @IsOptional()
   @IsString()
-  @Matches(/^\d+$|^[a-zA-Z0-9_,\s-]+$/, {
-    message: 'TRUST_PROXY debe ser un número de saltos o una lista de CIDR/nombres, nunca "true"',
+  @Matches(/^(?:\d+|[a-zA-Z0-9_.\-/,\s]+)$/, {
+    message:
+      'TRUST_PROXY debe ser un número de saltos o una lista de CIDR/nombres separados por coma (ej. "loopback, 10.0.0.0/8")',
+  })
+  @IsNotIn(['true', 'false', 'all'], {
+    message: 'TRUST_PROXY no puede ser "true": confía en cabeceras X-Forwarded-For que el cliente controla',
   })
   TRUST_PROXY?: string;
 
-  // Interruptor explícito para servir Swagger en producción. Opcional; por defecto apagado.
+  // Interruptor explícito para servir Swagger en producción. Se declara como texto y no como
+  // booleano a propósito: con enableImplicitConversion cualquier string no vacío se convertiría a
+  // true, y basta con escribir "si" o "false " para activar la exposición de la API.
   @IsOptional()
-  @IsBoolean()
-  ENABLE_SWAGGER?: boolean;
+  @IsString()
+  @IsIn(['true', 'false'], { message: 'ENABLE_SWAGGER solo admite "true" o "false"' })
+  ENABLE_SWAGGER?: string;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.

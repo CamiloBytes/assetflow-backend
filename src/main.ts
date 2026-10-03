@@ -17,6 +17,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 const LIMITE_BODY_JSON = '15mb';
 
 async function bootstrap() {
+  const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule, { bufferLogs: true, bodyParser: false });
   const config = app.get(ConfigService);
 
@@ -27,6 +28,17 @@ async function bootstrap() {
   // Necesario para leer las cookies de sesión (aqi_access_token / aqi_refresh_token) en
   // JwtStrategy y en el controller de auth.
   app.use(cookieParser());
+
+  // Sin esto, req.ip es la IP del proxy en todas las peticiones y el ThrottlerGuard global agrupa
+  // a todos los usuarios en un mismo cubo: el rate limiting del login deja de proteger y solo
+  // produce denegación de servicio para toda la organización. NUNCA se usa `true`, que haría
+  // confiar en la cabecera X-Forwarded-For —controlada por el cliente— en lugar de en el proxy.
+  const trustProxy = config.get<string>('TRUST_PROXY');
+  if (trustProxy) {
+    // Express expone la opción en la instancia HTTP; INestApplication no la tipa.
+    app.getHttpAdapter().getInstance().set('trust proxy', trustProxy);
+    logger.log(`trust proxy configurado con "${trustProxy}"`);
+  }
 
   // `credentials: true` + origen explícito (nunca "*") son obligatorios para que el navegador
   // acepte cookies en requests cross-origin (el frontend corre en otro puerto en desarrollo, y
@@ -56,18 +68,28 @@ async function bootstrap() {
 
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('AQI AssesFlow API')
-    .setDescription('API de gestión de activos, asignaciones e inventario de diademas')
-    .setVersion('1')
-    .addCookieAuth('aqi_access_token')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  const puerto = config.get<number>('PORT') ?? 3000;
+  const nodeEnv = config.get<string>('NODE_ENV') ?? 'development';
+  // En producción la superficie de la API no se publica sin credenciales: /api/docs y el JSON
+  // OpenAPI enumeran todos los endpoints y el rol que exige cada uno. Para revisarlo en un
+  // entorno productivo se define ENABLE_SWAGGER=true de forma explícita y temporal.
+  const swaggerHabilitado = nodeEnv !== 'production' || config.get<string>('ENABLE_SWAGGER') === 'true';
 
-  const port = config.get<number>('PORT') ?? 3000;
-  await app.listen(port);
-  Logger.log(`🚀 AQI AssesFlow corriendo en http://localhost:${port}/api/v1`, 'Bootstrap');
-  Logger.log(`📖 Swagger UI disponible en http://localhost:${port}/api/docs`, 'Bootstrap');
+  if (swaggerHabilitado) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('AQI AssesFlow API')
+      .setDescription('API de gestión de activos, asignaciones e inventario de diademas')
+      .setVersion('1')
+      .addCookieAuth('aqi_access_token')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document);
+  }
+
+  await app.listen(puerto);
+  logger.log(`🚀 AQI AssesFlow corriendo en http://localhost:${puerto}/api/v1`);
+  if (swaggerHabilitado) {
+    logger.log(`📖 Swagger UI disponible en http://localhost:${puerto}/api/docs`);
+  }
 }
 bootstrap();
