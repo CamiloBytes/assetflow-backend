@@ -10,6 +10,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
+import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
 
 export class UpdateLicenciaDto {
   @IsOptional()
@@ -42,10 +43,12 @@ export class UpdateLicenciaDto {
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idAreaResponsable?: number;
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idCampanaResponsable?: number;
 
   /** @deprecated usar idCampanaResponsable. Se conserva por compatibilidad con el frontend actual. */
@@ -55,10 +58,12 @@ export class UpdateLicenciaDto {
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idProveedor?: number;
 
   @IsOptional()
   @IsBoolean()
+  @StrictBoolean()
   renovable?: boolean;
 
   @IsOptional()

@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsEmail, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class CreateUsuarioDto {
@@ -19,5 +20,6 @@ export class CreateUsuarioDto {
   password: string;
 
   @IsInt()
+  @Type(() => Number)
   idRol: number;
 }

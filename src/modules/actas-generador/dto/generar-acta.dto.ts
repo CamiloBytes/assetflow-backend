@@ -12,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
+import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
 
 // data:image/png;base64,.... o data:image/jpeg;base64,.... Solo valida la FORMA (prefijo +
 // alfabeto base64); el contenido real (tamaño, magic bytes) lo valida FirmaService antes de
@@ -31,6 +32,7 @@ export class ActivoActaDto {
 
   @IsOptional()
   @IsNumber()
+  @Type(() => Number)
   valor?: number;
 
   @IsOptional()
@@ -125,5 +127,6 @@ export class GenerarActaDto {
   // reutiliza (no se duplica silenciosamente). regenerar=true crea una nueva versión explícita.
   @IsOptional()
   @IsBoolean()
+  @StrictBoolean()
   regenerar?: boolean;
 }

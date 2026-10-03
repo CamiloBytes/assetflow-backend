@@ -46,7 +46,11 @@ async function bootstrap() {
       whitelist: true, // elimina propiedades no declaradas en el DTO
       forbidNonWhitelisted: true, // rechaza el request si vienen propiedades extra
       transform: true, // convierte payloads planos a instancias de clase (para @IsX)
-      transformOptions: { enableImplicitConversion: true },
+      // Conversión implícita DESACTIVADA a propósito: convertía cualquier string no vacío a `true`
+      // en los campos @IsBoolean() (por ejemplo DevolucionDto.mismaUnidadConfirmada), lo que
+      // permitía saltarse la obligatoriedad de `nuevaPlaca` y dejar una diadema sin placa como
+      // DISPONIBLE. Ahora cada DTO declara su propio @Type(() => Number) o @StrictBoolean().
+      transformOptions: { enableImplicitConversion: false },
     }),
   );
 

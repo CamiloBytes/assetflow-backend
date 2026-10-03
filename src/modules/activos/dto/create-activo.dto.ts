@@ -6,13 +6,16 @@ export class CreateActivoDto {
   numeroActivo: string;
 
   @IsInt()
+  @Type(() => Number)
   idCategoriaActivo: number;
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idLoteCompra?: number;
 
   @IsInt()
+  @Type(() => Number)
   idTipoActivo: number;
 
   @IsOptional()

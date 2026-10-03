@@ -1,4 +1,5 @@
 import { IsBoolean, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
 
 /**
  * Captura lo que el técnico observa físicamente al recibir una devolución. El backend decide
@@ -9,6 +10,7 @@ export class DevolucionDto {
   // true = el usuario entrega la diadema sin ninguna placa/numeroActivo visible.
   @IsOptional()
   @IsBoolean()
+  @StrictBoolean()
   sinPlaca?: boolean;
 
   // Obligatorio cuando sinPlaca no es true: la placa (numeroActivo) de la unidad físicamente
@@ -22,6 +24,7 @@ export class DevolucionDto {
   // Si se omite (o es false) con sinPlaca=true, se trata como NO identificada.
   @IsOptional()
   @IsBoolean()
+  @StrictBoolean()
   mismaUnidadConfirmada?: boolean;
 
   // Placa nueva a asignar cuando la devolución sin placa se confirma como la misma unidad Y
@@ -34,6 +37,7 @@ export class DevolucionDto {
   // Evaluación física obligatoria de la unidad que el técnico tiene en sus manos (la
   // recibida). Determina daño/baja/descuento cuando corresponde.
   @IsBoolean()
+  @StrictBoolean()
   funcional!: boolean;
 
   @IsOptional()

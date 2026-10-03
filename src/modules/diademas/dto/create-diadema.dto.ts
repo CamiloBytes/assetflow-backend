@@ -11,9 +11,11 @@ export class CreateDiademaDto {
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idLoteCompra?: number;
 
   @IsInt()
+  @Type(() => Number)
   idTipoActivo: number;
 
   @IsOptional()

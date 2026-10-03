@@ -22,6 +22,7 @@ class UnidadLoteDiademaDto {
 /** Igual que CreateLoteActivosDto (activos/dto/create-lote-activos.dto.ts), sin idCategoriaActivo. */
 export class CreateLoteDiademasDto {
   @IsInt()
+  @Type(() => Number)
   idProveedor: number;
 
   @IsOptional()
@@ -48,6 +49,7 @@ export class CreateLoteDiademasDto {
   valorTotal: number;
 
   @IsInt()
+  @Type(() => Number)
   idTipoActivo: number;
 
   @IsArray()

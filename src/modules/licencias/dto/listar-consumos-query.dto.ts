@@ -1,12 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
 
 export class ListarConsumosQueryDto {
   @ApiPropertyOptional({ description: 'true = solo activos, false = solo liberados. Si se omite, trae ambos.' })
   @IsOptional()
   @IsBoolean()
-  @Type(() => Boolean)
+  @StrictBoolean()
   activo?: boolean;
 
   @ApiPropertyOptional({ default: 1 })

@@ -1,4 +1,5 @@
 import { TipoAsignacion } from '@prisma/client';
+import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateAsignacionDto {
@@ -9,6 +10,7 @@ export class CreateAsignacionDto {
   // Si NO se envía y tipoAsignacion=TEMPORAL, se crea un empleado temporal automáticamente.
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idEmpleado?: number;
 
   @IsOptional()
@@ -34,5 +36,6 @@ export class CreateAsignacionDto {
   // Formador responsable de la persona en capacitación (obligatorio para TEMPORAL)
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idFormador?: number;
 }
