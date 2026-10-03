@@ -22,7 +22,8 @@ cp .env.example .env
 pnpm prisma generate
 pnpm prisma migrate dev --name init
 
-# crea roles, estados y un usuario admin inicial
+# crea roles, estados y un usuario admin inicial.
+# Requiere SEED_ADMIN_PASSWORD en el .env (mínimo 12 caracteres); no hay contraseña por defecto.
 pnpm prisma db seed
 
 pnpm run start:dev

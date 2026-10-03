@@ -236,6 +236,8 @@ pnpm exec prisma generate
 pnpm exec prisma migrate deploy      # NO usar "migrate dev" en producción
 
 # 6. (primera vez) sembrar catálogos base (roles, categoría Diademas, estados...)
+#    REQUIERE SEED_ADMIN_PASSWORD en el .env (mínimo 12 caracteres): el seed aborta si falta,
+#    porque no existe contraseña por defecto para el usuario administrador.
 pnpm exec prisma db seed
 
 # 7. Compilar
