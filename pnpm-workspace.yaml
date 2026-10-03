@@ -1,3 +1,9 @@
+# pnpm >=12 ya no lee el campo "pnpm" de package.json: allowBuilds y overrides viven aquí.
+# Sin este override, xlsx se resolvería contra el registry de npm, donde la última versión
+# publicada es la 0.18.5 sin los arreglos de ReDoS y de contaminación de prototipo.
+overrides:
+  xlsx: https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+
 allowBuilds:
   '@nestjs/core': true
   # El script solo compila desde fuente si no hay prebuild para la plataforma.
