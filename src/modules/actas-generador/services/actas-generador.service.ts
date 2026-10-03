@@ -10,6 +10,7 @@ import {
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
+import { saneaMensajeErrorInterno } from '../../../common/utils/sanea-mensaje-error.util';
 import { ActaDocumento, EstadoActaDocumento, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CARGO_POR_ROL, RolNombre } from '../../../common/enums/rol.enum';
@@ -271,10 +272,14 @@ export class ActasGeneradorService {
       }
     } catch (err) {
       for (const ruta of archivosEscritos) await this.storageService.eliminar(ruta);
-      const mensaje = err instanceof Error ? err.message : 'Error desconocido generando el acta.';
-      this.logger.error(`Error generando acta id=${id}: ${mensaje}`);
+      // El detalle crudo va al log; a `mensajeError` solo se persiste una versión saneada, porque
+      // ese campo se devuelve al cliente desde GET /actas-generador/:id/archivo y desde el detalle
+      // de la carga masiva. Un `err.message` de fs o de Prisma traería rutas absolutas y SQL.
+      const detalle = err instanceof Error ? err.message : 'Error desconocido generando el acta.';
+      this.logger.error(`Error generando acta id=${id}: ${detalle}`);
+      const mensajePublico = saneaMensajeErrorInterno(detalle);
       await this.prisma.actaDocumento
-        .update({ where: { id }, data: { estado: EstadoActaDocumento.ERROR, mensajeError: mensaje } })
+        .update({ where: { id }, data: { estado: EstadoActaDocumento.ERROR, mensajeError: mensajePublico } })
         .catch((e) => this.logger.error(`No se pudo marcar el acta id=${id} como ERROR: ${(e as Error).message}`));
     } finally {
       await fs.rm(directorioTemporal, { recursive: true, force: true }).catch(() => undefined);

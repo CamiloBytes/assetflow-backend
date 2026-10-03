@@ -1,4 +1,4 @@
-import { ArgumentsHost, BadRequestException } from '@nestjs/common';
+import { ArgumentsHost, BadRequestException, HttpException, InternalServerErrorException } from '@nestjs/common';
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
 function crearHost(request: any) {
@@ -74,6 +74,49 @@ describe('AllExceptionsFilter', () => {
     filter.catch(new Error('boom interno con detalle sensible de Prisma/SQL'), host);
 
     expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 500, message: 'Error interno del servidor' }));
+  });
+
+  // `new InternalServerErrorException(err.message)` era la vía por la que un error de fs o de
+  // Prisma devolvía rutas absolutas del servidor: el mensaje venía en `getResponse()` y se
+  // copiaba tal cual al body.
+  it('no filtra detalle interno cuando el 500 viene envuelto en una HttpException', () => {
+    const filter = new AllExceptionsFilter();
+    const { host, status, json } = crearHost({ url: '/api/v1/actas-generador/generar', method: 'POST' });
+
+    filter.catch(
+      new InternalServerErrorException(
+        "ENOENT: no such file or directory, open '/srv/aqi-assesflow/storage/actas/2026/03/acta.pdf'",
+      ),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 500, message: 'Error interno del servidor' }),
+    );
+    expect(JSON.stringify(json.mock.calls[0][0])).not.toContain('/srv/aqi-assesflow');
+  });
+
+  it('no filtra detalle interno cuando el 503 viene como HttpException', () => {
+    const filter = new AllExceptionsFilter();
+    const { host, json } = crearHost({ url: '/api/v1/estadisticas', method: 'GET' });
+
+    filter.catch(new HttpException('conexión a /var/run/postgresql/.s.PGSQL.5432 rechazada', 503), host);
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 503, message: 'Error interno del servidor' }),
+    );
+  });
+
+  it('sigue devolviendo el mensaje real en los 4xx', () => {
+    const filter = new AllExceptionsFilter();
+    const { host, json } = crearHost({ url: '/api/v1/x', method: 'POST' });
+
+    filter.catch(new BadRequestException('numeroActivo ya existe'), host);
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 400, message: 'numeroActivo ya existe' }),
+    );
   });
 
   it('reconoce un PayloadTooLargeError de body-parser (413, no 500) y da un mensaje claro', () => {

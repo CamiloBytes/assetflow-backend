@@ -28,8 +28,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const responseBody = exception instanceof HttpException ? exception.getResponse() : null;
 
-    const message =
-      typeof responseBody === 'string'
+    // Un 5xx NUNCA debe devolver el mensaje crudo, ni siquiera cuando viene envuelto en una
+    // HttpException: `new InternalServerErrorException(err.message)` es la forma más común de que
+    // un error de fs o de Prisma termine exponiendo rutas absolutas del servidor o SQL. El detalle
+    // real se queda en el log de más abajo.
+    const esErrorServidor = status >= HttpStatus.INTERNAL_SERVER_ERROR;
+
+    const message = esErrorServidor
+      ? 'Error interno del servidor'
+      : typeof responseBody === 'string'
         ? responseBody
         : responseBody && typeof responseBody === 'object'
           ? (responseBody as any).message ?? responseBody
@@ -43,7 +50,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // tiene estos campos, así que el shape documentado en la sección 1.1 de API_FRONTEND.md
     // (statusCode/path/timestamp/message) no cambia para ellas.
     const camposExtra =
-      responseBody && typeof responseBody === 'object'
+      !esErrorServidor && responseBody && typeof responseBody === 'object'
         ? Object.fromEntries(
             Object.entries(responseBody as Record<string, unknown>).filter(
               ([clave]) => !['statusCode', 'message', 'error'].includes(clave),
@@ -53,7 +60,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     // Loggeamos el detalle completo internamente, pero al cliente nunca le mandamos
     // stack traces ni detalles de Prisma/SQL (evita fuga de info de la BD).
-    if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
+    if (esErrorServidor) {
       this.logger.error(
         `${request.method} ${request.url}`,
         exception instanceof Error ? exception.stack : String(exception),
