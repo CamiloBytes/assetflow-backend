@@ -31,8 +31,8 @@ Servidor
 | Componente | Versión / detalle |
 |---|---|
 | Sistema operativo | Linux (Ubuntu 22.04+/Debian 12+ recomendado) o Windows Server 2019+ |
-| Node.js | 20.x LTS o superior (probado en desarrollo con 24.x) |
-| Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`) |
+| Node.js | 24.x (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24-bookworm-slim`) |
+| Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`). Los ajustes de pnpm (`allowBuilds`, `overrides`) viven en `pnpm-workspace.yaml`, no en `package.json` |
 | PostgreSQL | 14 o superior |
 | Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
 | Usuario del sistema | Un usuario dedicado sin privilegios de administrador/root (ver sección 4) |
@@ -128,8 +128,12 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
-| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH (funcionalidad aparte, solo lectura) |
-| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo |
+| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH. Es una ruta del **servidor** leída al arrancar; si no se define, la sincronización falla (configuración confiable, no la expone ningún cliente) |
+| `IMPORTES_XLSX_PATH` | No | Carpeta del servidor desde la que se resuelven las rutas de los Excel de carga. Por defecto `uploads/importaciones`. **Las rutas que manda el cliente solo pueden caer dentro de esta carpeta**: el backend rechaza absolutas, `..` y extensiones distintas de `.xlsx` |
+| `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
+| `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
+| `SEED_ADMIN_PASSWORD` | Solo al ejecutar el seed | Mínimo 12 caracteres. Sin ella el seed aborta: no existe contraseña por defecto para el admin |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo. El transporte **exige TLS**: `MAIL_PORT=587` hace STARTTLS y `465` usa TLS implícito. Si el servidor SMTP no anuncia STARTTLS el envío falla en vez de mandar las credenciales en claro |
 
 Ejemplo Linux:
 
@@ -211,6 +215,13 @@ docker compose logs -f backend
 El contenedor ejecuta `prisma migrate deploy` antes de iniciar NestJS. No usar `prisma migrate
 dev` en este entorno. Respaldar conjuntamente `/var/lib/aqi-assesflow/postgres` (o usar
 `pg_dump`) y `/var/lib/aqi-assesflow/storage`; no borrar esas rutas al actualizar la imagen.
+
+El proceso corre como el usuario sin privilegios `aqi` (uid 1001), no como root: un RCE en la
+API da control del proceso y no del contenedor. Solo `/var/lib/aqi-assesflow/storage` es
+escribible; el resto de la imagen es de lectura.
+
+El healthcheck consulta `GET /api/v1/health` (público y sin datos de negocio). No usar
+`/api/docs` para esto: Swagger no se sirve en producción salvo con `ENABLE_SWAGGER=true`.
 
 Si se necesita que otro contenedor del mismo servidor consuma el backend directamente, se puede
 usar la red `aqi-internal` y el nombre `backend:3000`; los navegadores, sin embargo, deben llegar

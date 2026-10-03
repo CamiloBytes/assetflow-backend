@@ -9,9 +9,14 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 - **Framework:** NestJS 10
 - **ORM:** Prisma 5.22
 - **DB:** PostgreSQL 14+
+- **Node:** 24 (declarado en `engines`; imagen `node:24-bookworm-slim`). El proceso en Docker
+  corre como el usuario sin privilegios `aqi` (uid 1001), no como root.
 - **Auth:** JWT cookie-based (access 15min / refresh 7d)
-- **Docs:** Swagger en `http://localhost:3001/api/docs`
+- **Docs:** Swagger en `http://localhost:3001/api/docs` — **solo fuera de producción**, o con
+  `ENABLE_SWAGGER=true`. En producción `/api/docs` y su JSON devuelven `404`.
 - **Base URL:** `http://localhost:3001/api/v1`
+- **Health check:** `GET /api/v1/health` (público, sin datos de negocio). Ojo: es `/api/v1/health`,
+  no `/api/health`, por el prefijo global `api` + versionado por URL.
 
 ## Roles
 
@@ -23,14 +28,14 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 | `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes BAJA/DESCUENTO/REVISION generadas automáticamente por una devolución irregular (ver "Ciclo de Vida de Devoluciones") |
 | `INVITADO` | Solo lectura |
 
-## Arquitectura de Módulos (19 módulos)
+## Arquitectura de Módulos (22 módulos)
 
 ```
 src/
-├── common/                  # decorators, enums, filters, guards compartidos
+├── common/                  # decorators, enums, filters, guards, transforms compartidos
 ├── config/                  # validación de variables de entorno
 ├── prisma/                  # PrismaService + PrismaModule (global)
-├── shared/mail/             # envío de notificaciones por correo
+├── shared/mail/             # envío de notificaciones por correo (exige TLS)
 └── modules/
     ├── auth/                    # Login, logout, refresh, me
     ├── usuarios/                # CRUD usuarios del sistema
@@ -44,11 +49,14 @@ src/
     ├── tipos-activo/            # Marca/modelo por categoría
     ├── activos/                 # CRUD activos (genérico)
     ├── asignaciones/            # Asignar/devolver activos + aprobaciones
+    ├── asignaciones-temporales/ # Carga masiva de asignaciones temporales desde Excel
     ├── solicitudes/             # Bajas y descuentos de activos
     ├── historial-activos/       # Bitácora de cambios
     ├── actas/                   # Actas internas (log de movimientos)
     ├── actas-generador/         # Generación PDF con firmas (strategy pattern)
     ├── estadisticas/            # Dashboard, métricas, reportes
+    ├── notificaciones/          # Notificaciones internas del usuario
+    ├── health/                  # Sonda de vida pública (GET /api/v1/health)
     ├── diademas/                # API dedicada para diademas (filtrado por categoría)
     └── licencias/               # Control de licenciamiento (SIN actas, ver sección propia)
 ```
@@ -277,6 +285,12 @@ Strategy pattern: cada tipo de activo tiene su generador.
 | `src/app.module.ts` | Registro de todos los módulos |
 | `src/common/guards/` | JWT + Roles guards |
 | `src/common/decorators/` | `@CurrentUser()`, `@Roles()`, `@Public()` |
+| `src/common/transforms/strict-boolean.transform.ts` | `@StrictBoolean()`: evita que `"false"` se convierta en `true` |
+| `src/common/filters/all-exceptions.filter.ts` | Fuerza mensaje genérico en cualquier 5xx (no fuga rutas ni SQL) |
+| `src/common/utils/sanea-mensaje-error.util.ts` | Redacta lo que se persiste en `ActaDocumento.mensajeError` |
+| `src/common/utils/ruta-excel.util.ts` | Confina las rutas de Excel a `IMPORTES_XLSX_PATH` |
+| `src/common/utils/validar-imagen-firma.util.ts` | Cotas anti decompression-bomb sobre las firmas PNG |
+| `src/modules/health/` | Sonda pública `GET /api/v1/health` |
 | `src/modules/actas-generador/` | Strategy pattern para PDFs |
 | `src/modules/licencias/` | 3 servicios (CRUD/consumo/costos) + `LicenciasVencimientosTask` (cron) |
 | `src/common/constants/categorias-activo.constant.ts` | `CATEGORIA_DIADEMA_ID`, compartida entre `activos` y `diademas` |
@@ -286,15 +300,21 @@ Strategy pattern: cada tipo de activo tiene su generador.
 
 ## Estado Actual
 
-- **Rama:** `feature/ciclo-vida-devoluciones-diademas` (creada desde `feature/arquitectura-multi-dominio`)
+- **Rama:** `feature/security-hardening` (desde `feature/ciclo-vida-devoluciones-diademas`)
 - **Migraciones:** Todas aplicadas (incluye `licencias_campana_proveedor`; y las 3 de
   devoluciones: `devolucion_diademas_ciclo_vida` (enums + columnas + `ReplaqueteoActivo`),
   `seed_rol_tecnico_ii`, `seed_estado_en_revision` — separadas porque Postgres no permite usar
-  un valor de enum recién agregado en la misma transacción en que se agregó)
+  un valor de enum recién agregado en la misma transacción en que se agregó). **Esta rama no
+  agregan migraciones**: los cambios son de runtime/configuración, no de schema.
 - **Compilación:** verificar con `pnpm run build` antes de dar por bueno cualquier cambio —
   este archivo no debe volver a afirmar un resultado que no se corrió en el momento de editarlo
-- **Tests:** `pnpm test` — 39 tests (`asignaciones.service.spec.ts`, `diademas.service.spec.ts`,
-  `solicitudes.service.spec.ts`, `activos.service.spec.ts` + los 2 preexistentes de actas-generador)
+- **Tests:** `pnpm test` — 186 tests en 20 suites (los 39 del ciclo de vida más los de
+  seguridad: rutas Excel, PNG, booleanos estrictos, saneado de errores, filtro 5xx,
+  validación de env y login)
+- **Docker:** `docker build` + arranque real verificados. Ojo: el runtime **no** lleva ningún
+  package manager, porque `pnpm exec` en el CMD lanzaba un `pnpm install` completo; el CLI de
+  Prisma se invoca con `node node_modules/prisma/build/index.js`. `openssl` se instala en build
+  **antes** de `prisma generate`, si no el Query Engine se genera para la libssl equivocada.
 - **Documentación:** API_FRONTEND.md actualizada con todos los endpoints de licencias y del
   ciclo de vida de devoluciones; separación `/activos` (genérico, hoy vacío) vs `/diademas`
 

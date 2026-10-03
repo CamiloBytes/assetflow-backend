@@ -19,6 +19,11 @@ de frontend pueda integrar sin tener que leer el código del backend.
   el frontend nunca maneja el JWT directamente, solo manda `credentials: 'include'`.
 - **Formato de fechas:** ISO 8601 (`"2026-09-17"` o `"2026-09-17T00:00:00.000Z"`) tanto para
   enviar como para recibir.
+- **Booleanos y números:** manda booleanos JSON reales (`true`/`false`) y números JSON reales
+  (`0`/`1`). El backend acepta además `"true"`, `"false"`, `1` y `0` en los campos booleanos por
+  compatibilidad con formularios, pero rechaza cualquier otra cosa con `400`; en los numéricos no
+  hay conversión de strings. No construyas estos valores concatenando texto: un `"false"` que llega
+  como string se interpretaba como `true`. Ver el detalle en la sección de devoluciones.
 
 ### 1.1. Errores
 
@@ -38,11 +43,23 @@ Códigos que vas a ver: `400` (validación / regla de negocio), `401` (no autent
 inválido o expirado), `403` (autenticado pero sin el rol requerido), `404` (no existe), `409`
 (conflicto, ej. duplicado), `500` (error interno).
 
+**`500` y cualquier otro `5xx` siempre traen `"Error interno del servidor"` en `message`.** El
+backend sustituye el texto por completo en los 5xx (no solo cuando la excepción no viene
+controlada, sino también cuando alguien la envuelve en una `HttpException` con el mensaje del
+error original). Consecuencia práctica: **el frontend nunca puede parsear el detalle de un 5xx**,
+aunque en desarrollo te sirva para diagnosing: el texto real queda solo en el log del servidor.
+Para esos casos, muéstrale al usuario el mensaje genérico y registra el `path` + `timestamp` de la
+respuesta para poder cruzarlo con los logs.
+
+Los `4xx` sí traen el mensaje real y accionable (`"numeroActivo ya existe"`, `"Credenciales
+inválidas"`, la lista de errores de validación). La única excepción sigue siendo la de abajo.
+
 **Excepción puntual:** un puñado de endpoints agregan campos extra además de `message` cuando el
 error trae detalle estructurado (hoy, solo la carga masiva de Excel — sección 20.10 — con un array
 `errores: [{ fila, columna, mensaje }]`). Esos campos viajan **junto** a los cuatro de siempre, nunca
 en su lugar. Si un endpoint documenta un campo así, es real y llega en la respuesta; si no lo
-documenta, asume que solo tienes `statusCode/path/timestamp/message`.
+documenta, asume que solo tienes `statusCode/path/timestamp/message`. Esta excepción **no aplica a
+los 5xx**, que siempre se reducen a los cuatro campos de siempre.
 
 ### 1.2. Filtros por query string
 
@@ -576,6 +593,13 @@ GET /activos/disponibles?q=DELL&limit=50
 }
 ```
 
+> ⚠️ **Los booleanos son estrictos.** Además de `true`/`false` reales, el backend acepta `"true"`,
+> `"false"`, `1` y `0`; cualquier otro valor (un string como `"sí"`, `"no"`, `""`, `"1"` ambiguo,
+> etc.) devuelve `400`. Antes se convertía con `enableImplicitConversion` y **`"false"` se
+> aceptaba como `true`**: mandar `"sinPlaca": "false"` en lugar de `false` dejaba de exigir
+> `numeroActivoRecibido` y podía dejar una diadema sin placa como `DISPONIBLE`. Desde el frontend,
+> manda siempre booleanos JSON de verdad: no los construyas concatenando strings.
+
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `sinPlaca` | boolean | No (default `false`) | `true` = el empleado entrega la diadema sin ninguna placa visible |
@@ -1063,6 +1087,10 @@ mismo shape** — el frontend puede reutilizar un solo tipo/parser para ambos:
 - **`ERROR`**: la generación falló (ej. un dato inesperado al construir el PDF); `mensajeError` trae el
   detalle. Ofrecer al usuario volver a intentar (mismo `POST /generar` con el mismo body — ver
   comportamiento de reintento más abajo).
+  > `mensajeError` se **persiste**, así que el texto que llega puede ser un mensaje redactado por
+  > el backend ("Ocurrió un error interno al procesar la operación...") en vez del error original
+  > de la librería: es deliberado, ese detalle contiene rutas del servidor y fragmentos de SQL y se
+  > queda solo en el log del backend. Muéstralo tal cual, sin parsear.
 
 **Doble-click / reintentar el mismo request mientras está `PROCESANDO`:** el backend detecta que
 ya existe un acta con el mismo `tipoActivo`+`tipoOperacion`+`consecutivo` en curso y devuelve el
@@ -2167,6 +2195,10 @@ El backend expone Swagger UI en:
 http://localhost:3001/api/docs
 ```
 
+> **En producción Swagger está apagado.** `/api/docs` y su JSON solo se sirven si
+> `NODE_ENV` no es `production`, o si se define `ENABLE_SWAGGER=true` en el servidor. En un
+> despliegue normal ambos devuelven `404`.
+
 Allí puedes:
 - Ver todos los endpoints disponibles con sus parámetros.
 - Probar requests directamente desde el navegador.
@@ -2176,6 +2208,27 @@ Allí puedes:
 > **Nota:** para autenticarte en Swagger, primero haz login vía `POST /auth/login` y copia el
 > valor de la cookie `aqi_access_token` desde las DevTools del navegador (Application → Cookies).
 > Luego en Swagger, haz clic en "Authorize" y pega el token.
+
+---
+
+## 23. Health check
+
+```
+GET /api/v1/health
+```
+
+**Público** (no requiere cookie ni token), pensado para el orquestador y los monitores. No
+expone datos de negocio: solo confirma que el proceso está respondiendo.
+
+```json
+{
+  "status": "ok",
+  "timestamp": "2026-10-03T17:20:02.606Z"
+}
+```
+
+> Ojo con la ruta: es `/api/v1/health`, no `/api/health` (prefijo global `api` + versionado por
+> URL). El `healthcheck` de `docker-compose.yml` apunta a esta.
 
 ---
 
