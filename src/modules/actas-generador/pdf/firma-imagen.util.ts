@@ -1,5 +1,22 @@
 import * as zlib from 'zlib';
 
+/**
+ * Cotas del decodificador de PNG.
+ *
+ * FirmaService ya limita la imagen *comprimida* a 3MB, pero el png es un formato comprimido: un
+ * archivo de unos pocos KB puede declarar en IHDR unos cientos de miles de píxeles por lado y
+ * forzar una asignación de ancho x alto x 4 bytes, además de la descompresión. Como el decode es
+ * síncrono (`zlib.inflateSync`) y corre en el event loop, un PNG de 40KB con IHDR 30000x30000
+ * basta para dejar el proceso sin memoria. Los límites son holgados para un canvas de firma real
+ * (típicamente 800x400, hasta 4K con pantallas retina) y están muy por debajo del espacio de
+ * direcciones.
+ */
+const ANCHO_MAXIMO = 4096;
+const ALTO_MAXIMO = 4096;
+const PIXELES_MAXIMOS = 4_000_000; // 16MB con RGBA de 8 bits
+const BYTES_PNG_MAXIMOS = 8 * 1024 * 1024;
+const BYTES_IDAT_MAXIMOS = 4 * 1024 * 1024;
+
 const TABLA_CRC32 = (() => {
   const tabla = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -31,6 +48,9 @@ function leerChunksPng(buffer: Buffer): { tipo: string; datos: Buffer }[] {
   while (offset + 8 <= buffer.length) {
     const longitud = buffer.readUInt32BE(offset);
     const tipo = buffer.toString('ascii', offset + 4, offset + 8);
+    // Un chunk que declara más bytes de los que quedan en el buffer no se trunca en silencio:
+    // se abandona el recorrido para no construir un PNG de走私 con datos incompletos.
+    if (offset + 12 + longitud > buffer.length) break;
     const datos = buffer.subarray(offset + 8, offset + 8 + longitud);
     chunks.push({ tipo, datos });
     offset += 8 + longitud + 4; // longitud + tipo(4) + datos + crc(4)
@@ -135,6 +155,8 @@ function dilatarMascaraDeTinta(pixeles: Buffer, width: number, height: number, b
  */
 function oscurecerFirmaPng(buffer: Buffer): Buffer {
   try {
+    if (buffer.length > BYTES_PNG_MAXIMOS) return buffer;
+
     const chunks = leerChunksPng(buffer);
     const ihdr = chunks.find((c) => c.tipo === 'IHDR');
     if (!ihdr || ihdr.datos.length < 13) return buffer;
@@ -146,9 +168,25 @@ function oscurecerFirmaPng(buffer: Buffer): Buffer {
     const metodoInterlace = ihdr.datos[12];
     if (bitDepth !== 8 || colorType !== 6 || metodoInterlace !== 0) return buffer; // no es RGBA-8 sin entrelazar
 
+    // Las dimensiones se validan ANTES de cualquier asignación: width y height son enteros de 32
+    // bits controlados por el archivo, y desfiltrarScanlinesPng reserva width*height*4 bytes.
+    if (width === 0 || height === 0) return buffer;
+    if (width > ANCHO_MAXIMO || height > ALTO_MAXIMO) return buffer;
+    if (width * height > PIXELES_MAXIMOS) return buffer;
+
     const idat = Buffer.concat(chunks.filter((c) => c.tipo === 'IDAT').map((c) => c.datos));
-    const sinComprimir = zlib.inflateSync(idat);
+    if (idat.length > BYTES_IDAT_MAXIMOS) return buffer;
+
     const bpp = 4; // RGBA de 8 bits
+    const stride = width * bpp;
+    // Tamaño exacto que debe tener el stream descomprimido: un byte de filtro por fila más la
+    // fila completa. maxOutputLength convierte una bomba de descompresión en un throw controlado.
+    const bytesDescomprimidos = (stride + 1) * height;
+    const sinComprimir = zlib.inflateSync(idat, { maxOutputLength: bytesDescomprimidos });
+    // Un PNG válido descomprime exactamente a width*(bpp+1)*height bytes. Si no cuadra, el archivo
+    // está truncado o es hostil: se devuelve la firma original en vez de reempaquetar píxeles de
+    // relleno, que es lo que produciría desfiltrar una entrada corta.
+    if (sinComprimir.length !== bytesDescomprimidos) return buffer;
     const pixeles = desfiltrarScanlinesPng(sinComprimir, width, height, bpp);
 
     const UMBRAL_ALPHA = 8; // por debajo de esto se considera "sin tinta" (ruido/antialiasing residual)
@@ -165,7 +203,6 @@ function oscurecerFirmaPng(buffer: Buffer): Buffer {
       }
     }
 
-    const stride = width * bpp;
     const reFiltrado = Buffer.alloc((stride + 1) * height);
     for (let y = 0; y < height; y++) {
       reFiltrado[y * (stride + 1)] = 0; // filtro "None" en toda la imagen (simple y correcto)
