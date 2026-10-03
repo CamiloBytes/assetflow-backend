@@ -188,6 +188,34 @@ no los lee.
 
 ## 7. Instalación y ejecución del backend
 
+### Opción recomendada: Docker Compose en servidor Linux
+
+El archivo `docker-compose.yml` publica el backend únicamente en la interfaz local del
+servidor (`127.0.0.1:3001` por defecto). PostgreSQL no tiene ningún puerto publicado: solo
+puede recibir conexiones del contenedor del backend en la red interna de Docker. El frontend
+debe consumir la API mediante un proxy inverso del servidor, por ejemplo
+`https://intranet.miempresa.com/api` hacia `http://127.0.0.1:3001/api`.
+
+```bash
+cd /opt/aqi-assesflow/backend
+cp .env.docker.example .env
+# Editar .env: secretos, CORS_ORIGIN y rutas persistentes.
+sudo mkdir -p /var/lib/aqi-assesflow/postgres /var/lib/aqi-assesflow/storage
+sudo chown -R 999:999 /var/lib/aqi-assesflow/postgres
+
+docker compose up -d --build
+docker compose ps
+docker compose logs -f backend
+```
+
+El contenedor ejecuta `prisma migrate deploy` antes de iniciar NestJS. No usar `prisma migrate
+dev` en este entorno. Respaldar conjuntamente `/var/lib/aqi-assesflow/postgres` (o usar
+`pg_dump`) y `/var/lib/aqi-assesflow/storage`; no borrar esas rutas al actualizar la imagen.
+
+Si se necesita que otro contenedor del mismo servidor consuma el backend directamente, se puede
+usar la red `aqi-internal` y el nombre `backend:3000`; los navegadores, sin embargo, deben llegar
+a través del proxy inverso porque no pueden resolver esa red Docker.
+
 ```bash
 # 1. Copiar el código al directorio de aplicación (git clone, o copiar el artefacto de build)
 cd /opt/aqi-assesflow/backend

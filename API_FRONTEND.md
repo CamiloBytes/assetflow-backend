@@ -2181,23 +2181,24 @@ Allí puedes:
 
 ## 21. Carga masiva de asignaciones temporales (`/api/v1/asignaciones-temporales/carga-masiva`)
 
-Un formador recibe un grupo de diademas para una campaña con **una sola firma y un acta agrupada**. Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` (consultas también `ADMIN_SISTEMA`). Campaña = `Area` (`GET /areas`). Formador = cédula + nombre (no necesita ser usuario del sistema).
+Un formador recibe un grupo de diademas de una campaña nueva. La carga (`TMP-AAAA-NNNN`) agrupa y traza las asignaciones; **cada asesor tiene su propia acta IT-F-44** (la misma de la asignación individual, marcada TEMPORAL), con la firma digital del asesor. Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` (consultas también `ADMIN_SISTEMA`). Campaña = `Area` (`GET /areas`). El formador se identifica por cédula + nombre (no necesita ser usuario del sistema).
 
 | Paso | Endpoint | Notas |
 |---|---|---|
-| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo** |
-| Validar | `POST /validar` (multipart: `archivo` .xlsx ≤5MB, `idArea`, `cedulaFormador`, `nombreFormador`) | No guarda nada. Máx. 500 filas |
+| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo, Firma asesor** (la firma es opcional) |
+| Validar | `POST /validar` (multipart: `archivo` .xlsx ≤5MB, `idArea`, `cedulaFormador`, `nombreFormador`) | No guarda nada. Máx. 200 filas |
 | Errores | `POST /errores` body `{ filas: [{fila, documento, nombre, placa, errores[]}] }` | Devuelve `.xlsx` con los rechazados |
-| Confirmar | `POST /confirmar` body `{ idArea, cedulaFormador, nombreFormador, filas:[{documento,nombre,placa}], firmaFormador (data URL PNG/JPEG), nombreArchivo? }` | Revalida todo en una transacción; todo o nada |
-| Listar / detalle | `GET /`, `GET /:id` | `?idArea=&q=&page=&limit=` |
-| Regenerar acta | `POST /:id/regenerar-acta` | Reutiliza la firma guardada |
+| Confirmar | `POST /confirmar` body `{ idArea, cedulaFormador, nombreFormador, sede, firmaEntrega, filas:[{documento,nombre,placa,firma}], nombreArchivo? }` | Revalida todo en una transacción; todo o nada |
+| Listar / detalle | `GET /`, `GET /:id` | `?idArea=&q=&page=&limit=`. El detalle trae el acta de cada asesor |
+
+Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada asesor) son data URL PNG/JPEG. La columna **Firma asesor** del Excel puede traer la firma (data URL PNG/JPEG; `/validar` la devuelve en `filas[].firma`); si viene vacía, se captura en pantalla **después** de validar. En `/confirmar` cada fila debe llevar su `firma`, de cualquiera de las dos fuentes. El body puede ser grande (hasta ~15 MB).
 
 **Respuesta de `/validar`:** `{ campana, formador, resumen:{totalRegistros, registrosValidos, registrosConErrores}, puedeConfirmar, filas:[{fila, documento, nombre, placa, idActivo?, estado:'VALIDO'|'ERROR', errores[]}] }`. Solo se puede confirmar si `puedeConfirmar` es `true`.
 
 **Errores por fila:** Documento/Nombre/Placa vacío, Placa no existe, no es diadema, ya está asignada, no disponible (estado), repetida en el archivo, Documento repetido, persona inactiva, persona con diadema ya asignada.
 
-**Respuesta de `/confirmar`:** `{ success, message, carga:{id, codigo:'TMP-2026-0001', campana, formador, asignacionesCreadas, diademasProcesadas, firmaRegistrada}, acta:{id, estado:'PROCESANDO', urlEstado} }`. El acta se genera en segundo plano: hacer polling a `urlEstado` (`/actas-generador/:id/estado`) y descargar con `/actas-generador/:id/archivo` cuando sea `LISTA`.
+**Respuesta de `/confirmar`:** `{ success, message, carga:{id, codigo, campana, formador, asignacionesCreadas, diademasProcesadas}, actas:{total, generandose, conError:[{idAsignacion, mensaje}]} }`. Los PDF se arman en segundo plano: consultar `GET /:id` (`actas:{listas, procesando, conError}` y `asignaciones[].acta.{estado, urlDescarga}`) y descargar cada uno con `/actas-generador/:id/archivo`. Un acta en `ERROR` se reintenta con `POST /actas-generador/generar` (`regenerar: true`, `idRegistro` = id de la asignación) reenviando las firmas.
 
 Errores: `400` con `errores[]` si la carga dejó de ser válida entre validar y confirmar; `409` si el mismo contenido ya se registró para esa campaña (devuelve el código existente).
 
-Notas: las personas que no existen se crean como empleados temporales (`esTemporal=true`, `INACTIVO`, con la campaña como área), por lo que el flujo normal de detección de contratación → aprobación sigue funcionando; la asignación temporal se conserva en el historial. Cada diadema registra en el historial `ASIGNACION_TEMPORAL` con `codigoCarga`, campaña y formador.
+Notas: las personas que no existen se crean como empleados temporales (`esTemporal=true`, `INACTIVO`, con la campaña como área), por lo que el flujo normal de detección de contratación → aprobación sigue funcionando; la asignación temporal se conserva en el historial (`ASIGNACION_TEMPORAL` con `codigoCarga`, campaña y formador).

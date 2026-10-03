@@ -5,7 +5,6 @@ import { ConsecutivoService } from './services/consecutivo.service';
 import { PdfBuilderService } from './pdf/pdf-builder.service';
 import { StorageService } from './services/storage.service';
 import { FirmaService } from './services/firma.service';
-import { ActaCargaTemporalService } from './services/acta-carga-temporal.service';
 import { ACTA_GENERATORS } from './interfaces/acta-generator.interface';
 import { EntregaDiademaGenerator } from './generators/diadema/entrega-diadema.generator';
 import { RetornoDiademaGenerator } from './generators/diadema/retorno-diadema.generator';
@@ -18,7 +17,6 @@ import { RetornoDiademaGenerator } from './generators/diadema/retorno-diadema.ge
     PdfBuilderService,
     StorageService,
     FirmaService,
-    ActaCargaTemporalService,
     EntregaDiademaGenerator,
     RetornoDiademaGenerator,
     {
@@ -32,6 +30,6 @@ import { RetornoDiademaGenerator } from './generators/diadema/retorno-diadema.ge
       inject: [EntregaDiademaGenerator, RetornoDiademaGenerator],
     },
   ],
-  exports: [ActasGeneradorService, ActaCargaTemporalService, FirmaService, StorageService],
+  exports: [ActasGeneradorService, FirmaService],
 })
 export class ActasGeneradorModule {}

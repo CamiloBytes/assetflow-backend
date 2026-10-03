@@ -508,7 +508,8 @@ model HistorialActivo {
 // "version" permite regenerar explícitamente sin duplicar silenciosamente (ver punto 20 del
 // requerimiento: no crear duplicados sin una acción explícita de regeneración).
 // Carga masiva de asignaciones temporales: un formador recibe un grupo de diademas para una
-// campaña (Area) con UNA sola firma y UN acta agrupada. Código TMP-AAAA-NNNN.
+// campaña (Area). Agrupa/traza las asignaciones; cada asesor tiene su propia acta IT-F-44
+// (ActaDocumento con idRegistro = Asignacion.id). Código TMP-AAAA-NNNN.
 model CargaTemporal {
   id                Int            @id @default(autoincrement())
   codigo            String         @unique
@@ -523,13 +524,9 @@ model CargaTemporal {
   totalRegistros    Int            @map("total_registros") // filas de datos del Excel
   totalAsignaciones Int            @map("total_asignaciones")
   totalRechazados   Int            @default(0) @map("total_rechazados")
-  // SHA-256 del Excel: impide registrar dos veces el mismo archivo para la misma campaña.
+  // SHA-256 del contenido: impide registrar dos veces la misma carga para la misma campaña.
   hashArchivo       String         @map("hash_archivo")
   nombreArchivo     String?        @map("nombre_archivo")
-  // Ruta RELATIVA a ACTAS_STORAGE_PATH (mismo mecanismo que ActaDocumento; no hay base64 en BD).
-  rutaFirmaFormador String         @map("ruta_firma_formador")
-  idActaDocumento   Int?           @unique @map("id_acta_documento")
-  actaDocumento     ActaDocumento? @relation(fields: [idActaDocumento], references: [id])
   createdAt         DateTime       @default(now()) @map("create_up")
 
   asignaciones Asignacion[]
@@ -568,8 +565,6 @@ model ActaDocumento {
   rutaFirmaQuienEntrega String?             @map("ruta_firma_quien_entrega")
   rutaFirmaQuienRecibe  String?             @map("ruta_firma_quien_recibe")
   createdAt             DateTime            @default(now()) @map("create_up")
-
-  cargaTemporal CargaTemporal?
 
   @@unique([tipoActivo, tipoOperacion, consecutivo, version])
   @@map("actas_documentos")
