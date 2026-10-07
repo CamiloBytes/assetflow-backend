@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, TipoMovimiento, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { construirDescripcion, traducirAccion } from './historial-activo-presentacion.util';
+import { HistorialMovimientosQueryDto } from './dto/historial-movimientos.query.dto';
 
 interface DetallesHistorial {
   idEmpleado?: number;
@@ -28,11 +30,118 @@ export interface PersonaResumen {
 export class HistorialActivosService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findByActivo(idActivo: number) {
+  /** Traduce los filtros de la API al where de Prisma. `desde`/`hasta` son inclusivos: se compara
+   * contra el día completo del extremo, no contra el instante 00:00, para que filtrar "hasta
+   * 2026-10-05" no esconda los movimientos de ese mismo día. */
+  private construirWhere(idActivo: number, filtros: HistorialMovimientosQueryDto): Prisma.HistorialActivoWhereInput {
+    const where: Prisma.HistorialActivoWhereInput = { idActivo };
+
+    if (filtros.tipoMovimiento) where.tipoMovimiento = filtros.tipoMovimiento;
+    if (filtros.codigoOperacion) where.codigoOperacion = filtros.codigoOperacion;
+    if (filtros.accion) where.accion = filtros.accion;
+
+    if (filtros.desde || filtros.hasta) {
+      where.fechaAccion = {
+        ...(filtros.desde ? { gte: new Date(`${filtros.desde}T00:00:00.000Z`) } : {}),
+        ...(filtros.hasta ? { lte: new Date(`${filtros.hasta}T23:59:59.999Z`) } : {}),
+      };
+    }
+
+    return where;
+  }
+
+  /**
+   * Reconstruye UNA operación completa a partir de su codigoOperacion, aunque toque varios activos
+   * (un CAMBIO toca dos). Devuelve los eventos, las asignaciones involucradas y las actas, de modo
+   * que "qué salió y qué entró" se puede mostrar junto en lugar de inferido por fechas contiguas.
+   */
+  async findByOperacion(codigoOperacion: string) {
+    const eventos = await this.prisma.historialActivo.findMany({
+      where: { codigoOperacion },
+      include: { usuario: { select: { id: true, nombre: true } } },
+      orderBy: { fechaAccion: 'asc' },
+    });
+
+    if (eventos.length === 0) {
+      throw new NotFoundException(`No existe ninguna operación con el código "${codigoOperacion}"`);
+    }
+
+    const idsActivo = [...new Set(eventos.map((e) => e.idActivo))];
+    const idsAsignacion = [
+      ...new Set(
+        eventos
+          .map((e) => {
+            const d = (e.detalles ?? {}) as DetallesHistorial;
+            return typeof d.idAsignacion === 'number' ? d.idAsignacion : undefined;
+          })
+          .filter((id): id is number => id !== undefined),
+      ),
+    ];
+
+    const [activos, asignaciones, actasDocumento] = await Promise.all([
+      this.prisma.activo.findMany({
+        where: { id: { in: idsActivo } },
+        select: { id: true, numeroActivo: true, serial: true, idEstado: true, estado: { select: { nombreEstado: true } } },
+      }),
+      idsAsignacion.length
+        ? this.prisma.asignacion.findMany({
+            where: { id: { in: idsAsignacion } },
+            select: {
+              id: true,
+              idActivo: true,
+              idEmpleado: true,
+              fechaAsignacion: true,
+              fechaDevolucion: true,
+              tipoAsignacion: true,
+              estadoAsignacion: true,
+              empleado: { select: { id: true, nombre: true, identificacion: true } },
+            },
+          })
+        : Promise.resolve([]),
+      this.prisma.actaDocumento.findMany({
+        where: { codigoOperacion },
+        select: { id: true, tipoOperacion: true, consecutivo: true, nombreArchivo: true, estado: true, idRegistro: true },
+      }),
+    ]);
+
+    return {
+      codigoOperacion,
+      // El tipo de movimiento se toma de los propios eventos; si discrepan entre sí (no debería
+      // pasar: los escribe una sola transacción) se reporta en vez de elegir uno en silencio.
+      tipoMovimiento: [...new Set(eventos.map((e) => e.tipoMovimiento).filter((t): t is TipoMovimiento => !!t))],
+      eventos: eventos.map((e) => ({
+        id: e.id,
+        fecha: e.fechaAccion.toISOString(),
+        idActivo: e.idActivo,
+        accion: e.accion,
+        tipoMovimiento: e.tipoMovimiento,
+        rolEnElCambio: (e.detalles as DetallesHistorial | null)?.rolEnElCambio ?? null,
+        realizadoPor: e.usuario,
+        detalles: e.detalles,
+      })),
+      activos,
+      asignaciones,
+      actas: actasDocumento,
+    };
+  }
+
+  async findByActivo(idActivo: number, filtros: HistorialMovimientosQueryDto = {}) {
+    const where = this.construirWhere(idActivo, filtros);
+
+    const total = await this.prisma.historialActivo.count({ where });
+
+    // Sin `limite` no se pagina: el contrato anterior devolvía la bitácora completa y el frontend
+    // la usa tal cual para pintar la línea de tiempo.
+    const paginacion: { take?: number; skip?: number } =
+      filtros.limite !== undefined
+        ? { take: filtros.limite, skip: ((filtros.pagina ?? 1) - 1) * filtros.limite }
+        : {};
+
     const historial = await this.prisma.historialActivo.findMany({
-      where: { idActivo },
+      where,
       include: { usuario: { select: { id: true, nombre: true, email: true } } },
       orderBy: { fechaAccion: 'desc' },
+      ...paginacion,
     });
 
     const idsEmpleado = new Set<number>();
@@ -98,7 +207,7 @@ export class HistorialActivosService {
       : [];
     const actaDocumentoPorClave = new Map(actasDocumento.map((a) => [`${a.idRegistro}:${a.tipoOperacion}`, a]));
 
-    return historial.map((item) => {
+    const eventos = historial.map((item) => {
       const detalles = (item.detalles ?? {}) as DetallesHistorial;
 
       const actaLegado = typeof detalles.idActa === 'number' ? (actaPorId.get(detalles.idActa) ?? null) : null;
@@ -113,11 +222,20 @@ export class HistorialActivosService {
       const idAsignacionResuelto = actaLegado?.idAsignacion ?? asignacionDirecta?.id ?? (typeof detalles.idAsignacion === 'number' ? detalles.idAsignacion : undefined);
       // El tipo de operación del ActaDocumento a buscar viene del propio Acta legado
       // (tipoMovimiento) cuando existe — es el dato real, no una suposición — y si no, se infiere
-      // del prefijo de la acción (ASIGNACION_HISTORICA/DEVOLUCION_HISTORICA). Nunca se muestra el
-      // acta de la operación contraria (ej. el acta de entrega en un evento de devolución) solo
-      // porque comparten la misma asignación.
-      const tipoOperacionParaActa: 'ASIGNACION' | 'DEVOLUCION' | undefined =
-        actaLegado?.tipoMovimiento ?? (item.accion.startsWith('ASIGNACION') ? 'ASIGNACION' : item.accion.startsWith('DEVOLUCION') ? 'DEVOLUCION' : undefined);
+      // del prefijo de la acción (ASIGNACION_HISTORICA/DEVOLUCION_HISTORICA/CAMBIO). Nunca se
+      // muestra el acta de la operación contraria (ej. el acta de entrega en un evento de
+      // devolución) solo porque comparten la misma asignación. Los tres valores son los mismos
+      // que admite TipoOperacionActa (incluido CAMBIO), por eso se tipa con el enum y no con una
+      // unión literal: un cambio genera ACTA de CAMBIO, y esta búsqueda debe encontrarla.
+      const tipoOperacionParaActa: TipoOperacionActa | undefined =
+        actaLegado?.tipoMovimiento ??
+        (item.accion.startsWith('ASIGNACION')
+          ? 'ASIGNACION'
+          : item.accion.startsWith('DEVOLUCION')
+            ? 'DEVOLUCION'
+            : item.accion.startsWith('CAMBIO')
+              ? 'CAMBIO'
+              : undefined);
       const actaDocumento =
         idAsignacionResuelto !== undefined && tipoOperacionParaActa
           ? (actaDocumentoPorClave.get(`${idAsignacionResuelto}:${tipoOperacionParaActa}`) ?? null)
@@ -138,6 +256,11 @@ export class HistorialActivosService {
         descripcion: construirDescripcion(item.accion, detalles, { colaborador, numeroActivoRecibido }),
         colaborador,
         realizadoPor: item.usuario ? { id: item.usuario.id, nombre: item.usuario.nombre, email: item.usuario.email } : null,
+        // El tipo de movimiento es la columna consultable del evento (no se infiere del prefijo
+        // de la acción), y el código es lo que permite reconstruir una operación completa — en un
+        // CAMBIO, las dos filas de historial de las dos unidades comparten el mismo código.
+        tipoMovimiento: item.tipoMovimiento,
+        codigoOperacion: item.codigoOperacion,
         estadoAnterior: estadoAnterior ?? null,
         estadoPosterior: estadoPosterior ?? null,
         actaRelacionada: actaDocumento
@@ -152,9 +275,18 @@ export class HistorialActivosService {
           idActivo: item.idActivo,
           idUsuario: item.idUsuario,
           accion: item.accion,
+          tipoMovimiento: item.tipoMovimiento,
+          codigoOperacion: item.codigoOperacion,
           detalles: item.detalles,
         },
       };
     });
+
+    // Sin filtros ni paginación la respuesta sigue siendo el array plano de siempre (el frontend
+    // ya lo consume así y cambiarlo rompería el render). Los metadatos solo se agregan cuando el
+    // cliente pidió paginación, que es cuando necesita saber si hay más.
+    if (filtros.limite === undefined && filtros.pagina === undefined) return eventos;
+
+    return { eventos, total, pagina: filtros.pagina ?? 1, limite: filtros.limite };
   }
 }

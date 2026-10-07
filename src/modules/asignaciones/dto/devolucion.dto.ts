@@ -1,44 +1,103 @@
-import { IsBoolean, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { TipoAfectacion } from '@prisma/client';
+import { ArrayUnique, IsArray, IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
 import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
+import { FallaFuncional, MetodoConfirmacionIdentidad } from '../devolucion/devolucion.enums';
 
 /**
- * Captura lo que el técnico observa físicamente al recibir una devolución. El backend decide
- * TODO lo demás (si coincide con lo asignado, si corresponde baja/descuento/replaqueteo) a
- * partir de estos hechos — ver AsignacionesService.devolver().
+ * Respuestas del cuestionario de inspección de una devolución (ver PREGUNTAS_DEVOLUCION).
+ *
+ * Aquí solo se valida el TIPO de cada respuesta. Qué preguntas son obligatorias y cuáles no aplican
+ * según las respuestas anteriores lo decide normalizarRespuestasDevolucion() recorriendo el árbol
+ * de preguntas, que es la fuente única de esas reglas (y lo que publica
+ * GET /asignaciones/devolucion/preguntas).
+ *
+ * Deliberadamente NO existe ningún campo de resultado, clasificación ni estado final: el
+ * ValidationPipe global (forbidNonWhitelisted) rechaza con 400 cualquier intento de enviarlo. El
+ * resultado lo calcula siempre el backend a partir de estas respuestas.
  */
 export class DevolucionDto {
-  // true = el usuario entrega la diadema sin ninguna placa/numeroActivo visible.
-  @IsOptional()
-  @IsBoolean()
-  @StrictBoolean()
-  sinPlaca?: boolean;
+  // --- 1. Funcionamiento ---
 
-  // Obligatorio cuando sinPlaca no es true: la placa (numeroActivo) de la unidad físicamente
-  // entregada, exista o no en el sistema, coincida o no con la asignada.
-  @ValidateIf((dto: DevolucionDto) => dto.sinPlaca !== true)
-  @IsString()
-  numeroActivoRecibido?: string;
-
-  // Solo relevante cuando sinPlaca=true: el técnico confirma, por un medio confiable (serial,
-  // inspección física), que es efectivamente la misma unidad que tenía asignada el empleado.
-  // Si se omite (o es false) con sinPlaca=true, se trata como NO identificada.
-  @IsOptional()
-  @IsBoolean()
-  @StrictBoolean()
-  mismaUnidadConfirmada?: boolean;
-
-  // Placa nueva a asignar cuando la devolución sin placa se confirma como la misma unidad Y
-  // resulta funcional (caso "sin placa + misma diadema + funcional" => replaqueteo inmediato,
-  // la unidad nunca fue dada de baja así que no aplica la regla de fila nueva).
-  @ValidateIf((dto: DevolucionDto) => dto.sinPlaca === true && dto.mismaUnidadConfirmada === true)
-  @IsString()
-  nuevaPlaca?: string;
-
-  // Evaluación física obligatoria de la unidad que el técnico tiene en sus manos (la
-  // recibida). Determina daño/baja/descuento cuando corresponde.
   @IsBoolean()
   @StrictBoolean()
   funcional!: boolean;
+
+  // --- 2. Rama funcional: daño físico ---
+
+  @IsOptional()
+  @IsBoolean()
+  @StrictBoolean()
+  danioFisico?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsEnum(TipoAfectacion, {
+    each: true,
+    message: `tiposDanio debe contener solo: ${Object.values(TipoAfectacion).join(', ')}`,
+  })
+  tiposDanio?: TipoAfectacion[];
+
+  @IsOptional()
+  @IsString()
+  observacionDanio?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @StrictBoolean()
+  afectaFuncionamiento?: boolean;
+
+  // --- 3. Rama NO funcional ---
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsEnum(FallaFuncional, {
+    each: true,
+    message: `fallasPrincipales debe contener solo: ${Object.values(FallaFuncional).join(', ')}`,
+  })
+  fallasPrincipales?: FallaFuncional[];
+
+  @IsOptional()
+  @IsString()
+  descripcionFalla?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @StrictBoolean()
+  defectoFabricante?: boolean;
+
+  // --- 4. Identificación ---
+
+  @IsBoolean()
+  @StrictBoolean()
+  placaVisible!: boolean;
+
+  @IsOptional()
+  @IsString()
+  numeroPlaca?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @StrictBoolean()
+  identidadConfirmada?: boolean;
+
+  @IsOptional()
+  @IsEnum(MetodoConfirmacionIdentidad, {
+    message: `metodoConfirmacion debe ser uno de: ${Object.values(MetodoConfirmacionIdentidad).join(', ')}`,
+  })
+  metodoConfirmacion?: MetodoConfirmacionIdentidad;
+
+  @IsOptional()
+  @IsString()
+  observacionMetodo?: string;
+
+  // Solo ADMIN_ACTIVOS_TI (403 para cualquier otro rol).
+  @IsOptional()
+  @IsString()
+  nuevaPlaca?: string;
+
+  // --- Complemento libre (no determina el resultado) ---
 
   @IsOptional()
   @IsString()

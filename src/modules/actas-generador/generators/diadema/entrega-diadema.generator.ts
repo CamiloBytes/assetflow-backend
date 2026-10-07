@@ -48,11 +48,9 @@ export class EntregaDiademaGenerator implements ActaGenerator {
     if (!dto.activo.placaActivo) {
       throw new BadRequestException('Falta "activo.placaActivo" para el acta de entrega de diadema.');
     }
-    // El acta de entrega SIEMPRE requiere ambas firmas (ver requerimiento de firmas digitales).
-    // La de devolución no las exige (no se inventa esa regla para un flujo que no la pidió).
-    if (!dto.firmaQuienEntrega) {
-      throw new BadRequestException('Falta "firmaQuienEntrega": es obligatoria para generar el acta de entrega de diadema.');
-    }
+    // El acta de entrega SIEMPRE requiere ambas firmas. La del técnico que entrega no viene en el
+    // DTO: ActasGeneradorService la toma del perfil del usuario autenticado (y falla si no la
+    // tiene), así que aquí solo se exige la del empleado que recibe.
     if (!dto.firmaQuienRecibe) {
       throw new BadRequestException('Falta "firmaQuienRecibe": es obligatoria para generar el acta de entrega de diadema.');
     }

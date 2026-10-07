@@ -84,6 +84,15 @@ export class GenerarActaDto {
   @IsString()
   fecha!: string; // ISO (YYYY-MM-DD)
 
+  /**
+   * Código de operación (MOV-AAAA-NNNNNN) que se imprime en el acta. Opcional de entrada: el
+   * servicio lo resuelve desde la asignación (`Asignacion.codigoOperacion`) y lo persiste en
+   * ActaDocumento, así que el frontend no tiene que mandarlo ni puede inventar uno.
+   */
+  @IsOptional()
+  @IsString()
+  codigoOperacion?: string;
+
   @ValidateNested()
   @Type(() => ActivoActaDto)
   activo!: ActivoActaDto;

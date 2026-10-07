@@ -1,14 +1,67 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
+import { FirmaService } from '../actas-generador/services/firma.service';
+import { StorageService } from '../actas-generador/services/storage.service';
 
 const SALT_ROUNDS = 12;
 
 @Injectable()
 export class UsuariosService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly firmaService: FirmaService,
+    private readonly storageService: StorageService,
+  ) {}
+
+  // --- Perfil del usuario autenticado ---
+
+  async obtenerPerfil(id: number) {
+    const u = await this.prisma.usuarioSistema.findUnique({
+      where: { id },
+      select: { id: true, email: true, nombre: true, documento: true, rutaFirma: true, rol: { select: { nombre: true } } },
+    });
+    if (!u) throw new NotFoundException('Usuario no encontrado');
+    const { rutaFirma, rol, ...resto } = u;
+    return { ...resto, rol: rol.nombre, tieneFirma: Boolean(rutaFirma) };
+  }
+
+  async actualizarPerfil(id: number, dto: UpdateProfileDto) {
+    if (dto.documento) {
+      const otro = await this.prisma.usuarioSistema.findUnique({ where: { documento: dto.documento } });
+      if (otro && otro.id !== id) throw new ConflictException('Ya existe un usuario con ese documento');
+    }
+    await this.prisma.usuarioSistema.update({ where: { id }, data: { nombre: dto.nombre, documento: dto.documento } });
+    return this.obtenerPerfil(id);
+  }
+
+  async guardarFirma(id: number, dataUrl: string) {
+    const { buffer, extension } = this.firmaService.decodificar(dataUrl, 'firma');
+    const ruta = await this.storageService.guardarFirmaUsuario(buffer, id, extension);
+    await this.prisma.usuarioSistema.update({ where: { id }, data: { rutaFirma: ruta } });
+    return { success: true, tieneFirma: true };
+  }
+
+  async obtenerFirma(id: number): Promise<{ buffer: Buffer; mimeType: string }> {
+    const u = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { rutaFirma: true } });
+    if (!u?.rutaFirma || !(await this.storageService.existe(u.rutaFirma))) {
+      throw new NotFoundException('Aún no has cargado una firma en tu perfil');
+    }
+    return {
+      buffer: await this.storageService.leer(u.rutaFirma),
+      mimeType: u.rutaFirma.endsWith('.png') ? 'image/png' : 'image/jpeg',
+    };
+  }
+
+  async eliminarFirma(id: number) {
+    const u = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { rutaFirma: true } });
+    if (u?.rutaFirma) await this.storageService.eliminar(u.rutaFirma);
+    await this.prisma.usuarioSistema.update({ where: { id }, data: { rutaFirma: null } });
+    return { success: true, tieneFirma: false };
+  }
 
   findAll() {
     return this.prisma.usuarioSistema.findMany({

@@ -26,17 +26,11 @@ function dtoBase(overrides: Partial<GenerarActaDto> = {}): GenerarActaDto {
 describe('EntregaDiademaGenerator.validar', () => {
   const generator = new EntregaDiademaGenerator();
 
-  it('caso 1: no lanza error cuando ambas firmas y el resto de los datos están completos', () => {
+  it('caso 1: no lanza error cuando la firma del empleado y el resto de los datos están completos', () => {
     expect(() => generator.validar(dtoBase())).not.toThrow();
   });
 
-  it('caso 2: lanza BadRequestException si falta firmaQuienEntrega', () => {
-    const dto = dtoBase({ firmaQuienEntrega: undefined });
-    expect(() => generator.validar(dto)).toThrow(BadRequestException);
-    expect(() => generator.validar(dto)).toThrow(/firmaQuienEntrega/);
-  });
-
-  it('caso 3: lanza BadRequestException si falta firmaQuienRecibe', () => {
+  it('caso 2: lanza BadRequestException si falta firmaQuienRecibe', () => {
     const dto = dtoBase({ firmaQuienRecibe: undefined });
     expect(() => generator.validar(dto)).toThrow(BadRequestException);
     expect(() => generator.validar(dto)).toThrow(/firmaQuienRecibe/);

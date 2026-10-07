@@ -2,6 +2,7 @@ import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { GenerarActaDto } from '../dto/generar-acta.dto';
 import type { FirmaDecodificada } from '../services/firma.service';
+import type { InformeDevolucion } from '../../asignaciones/devolucion/informe-devolucion';
 
 /** Token de inyección para el arreglo de generadores registrados (multi-provider). Agregar un
  * tipo de activo nuevo no requiere tocar el orquestador: solo registrar el generador acá. */
@@ -12,6 +13,15 @@ export const ACTA_GENERATORS = 'ACTA_GENERATORS';
 export interface FirmasParaActa {
   quienEntrega?: FirmaDecodificada;
   quienRecibe?: FirmaDecodificada;
+}
+
+/**
+ * Datos que el BACKEND resuelve para el acta y que el cliente no puede enviar ni alterar. Hoy solo
+ * el informe consolidado de una devolución hecha con el cuestionario de inspección: el acta de
+ * retorno lo consume en vez de re-derivar observaciones o estados por su cuenta.
+ */
+export interface ContextoActa {
+  informeDevolucion?: InformeDevolucion;
 }
 
 /**
@@ -37,5 +47,5 @@ export interface ActaGenerator {
 
   /** Arma la definición completa del documento (pdfmake) con los datos ya resueltos, incluidas
    * las firmas si este tipo de acta las usa. */
-  construirDocumento(dto: GenerarActaDto, consecutivo: string, firmas: FirmasParaActa): TDocumentDefinitions;
+  construirDocumento(dto: GenerarActaDto, consecutivo: string, firmas: FirmasParaActa, contexto?: ContextoActa): TDocumentDefinitions;
 }

@@ -55,8 +55,9 @@ Los `4xx` sí traen el mensaje real y accionable (`"numeroActivo ya existe"`, `"
 inválidas"`, la lista de errores de validación). La única excepción sigue siendo la de abajo.
 
 **Excepción puntual:** un puñado de endpoints agregan campos extra además de `message` cuando el
-error trae detalle estructurado (hoy, solo la carga masiva de Excel — sección 20.10 — con un array
-`errores: [{ fila, columna, mensaje }]`). Esos campos viajan **junto** a los cuatro de siempre, nunca
+error trae detalle estructurado (hoy: la carga masiva de Excel — sección 20.10 — con un array
+`errores: [{ fila, columna, mensaje }]`, y la devolución con cuestionario — sección 12 — con
+`faltantes: string[]` y `noAplican: string[]`). Esos campos viajan **junto** a los cuatro de siempre, nunca
 en su lugar. Si un endpoint documenta un campo así, es real y llega en la respuesta; si no lo
 documenta, asume que solo tienes `statusCode/path/timestamp/message`. Esta excepción **no aplica a
 los 5xx**, que siempre se reducen a los cuatro campos de siempre.
@@ -197,8 +198,45 @@ alguien se los complete con `PATCH /usuarios/:id`.
 
 | Método | Ruta | Rol | Body |
 |---|---|---|---|
-| GET | `/proveedores` | cualquiera | — |
+| GET | `/proveedores` | cualquiera | — (solo proveedores activos, ordenados por nombre; úsalo para selectores) |
+| GET | `/proveedores/admin/todos` | `ADMIN_ACTIVOS_TI` | — (activos e inactivos, para la pantalla de administración) |
+| GET | `/proveedores/:id` | `ADMIN_ACTIVOS_TI` | — |
 | POST | `/proveedores` | `ADMIN_ACTIVOS_TI` | `{ nombre, nit, contacto?, telefono? }` |
+| PATCH | `/proveedores/:id` | `ADMIN_ACTIVOS_TI` | `{ nombre?, nit?, contacto?, telefono? }` (no acepta `estado`) |
+| PATCH | `/proveedores/:id/desactivar` | `ADMIN_ACTIVOS_TI` | — (baja lógica: `estado = false`) |
+| PATCH | `/proveedores/:id/activar` | `ADMIN_ACTIVOS_TI` | — (`estado = true`) |
+
+Notas:
+- No existe `DELETE`: un proveedor solo se desactiva. Los lotes y licencias que lo referencian conservan su historial.
+- Un NIT repetido (al crear o editar) responde `409` con "Ya existe un proveedor con ese NIT".
+- `404` si el id no existe. Un proveedor inactivo deja de aparecer en `GET /proveedores`.
+- Respuesta de cada proveedor: `{ id, nombre, nit, contacto, telefono, estado, createdAt, updatedAt }`.
+
+---
+
+## 6.1. Sedes y ciudades
+
+| Método | Ruta | Rol | Descripción |
+|---|---|---|---|
+| GET | `/sedes` | cualquiera autenticado | Sedes activas con sus alias. Filtro opcional **`?ciudades=BOGOTA,BARRANQUILLA`** (una o varias, separadas por coma) |
+| GET | `/sedes/ciudades` | cualquiera autenticado | Ciudades con sedes activas: las opciones del **checklist de ciudades** |
+| GET | `/sedes/:id` | cualquiera autenticado | Detalle de una sede |
+| POST | `/sedes` | `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA` | `{ codigo, nombre, ciudad?, alias? }` |
+
+`GET /sedes/ciudades` responde:
+```json
+{
+  "ciudades": [
+    { "ciudad": "BARRANQUILLA", "totalSedes": 2, "sedes": [ { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" }, { "id": 2, "codigo": "77-2", "nombre": "Calle 77 - 2" } ] },
+    { "ciudad": "BOGOTA", "totalSedes": 1, "sedes": [ { "id": 3, "codigo": "TOBERIN", "nombre": "Tobérín" } ] }
+  ],
+  "sedesSinCiudad": 0
+}
+```
+- Las ciudades se guardan en **MAYÚSCULAS y sin tildes** (`BOGOTA`, no `Bogotá`). Para mostrarlas,
+  formatea en el front. Al filtrar, el backend normaliza lo que mandes (`Bogotá` == `BOGOTA`).
+- Una ciudad existe mientras tenga al menos una sede activa; no hay tabla de ciudades.
+- **Toberín está en BOGOTA** (estaba sembrada por error como CALI; corregido).
 
 ---
 
@@ -574,90 +612,230 @@ GET /activos/disponibles?q=DELL&limit=50
 > cualquier otra categoría) y la lista de disponibles (`GET /diademas/disponibles` /
 > `GET /activos/disponibles`, según corresponda). Los números habrán cambiado automáticamente.
 
-### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### Devolución guiada por preguntas (cuestionario de inspección)
 
-> ⚠️ **Cambio de contrato.** Ya no es un simple `ASIGNADO → DISPONIBLE`: el backend evalúa si la
-> unidad físicamente entregada es la misma que estaba asignada, si coincide su placa y si está
-> funcional, y decide en consecuencia (disponibilidad inmediata, replaqueteo, o abrir una
-> revisión con Solicitud). Ver también sección 13 (Solicitudes, aprobación en dos niveles).
+> ⚠️ **Cambio de contrato (rompe el anterior).** Toda devolución —y la unidad que sale en un
+> cambio— pasa por un **cuestionario de inspección**. El técnico **solo responde preguntas**; el
+> backend calcula el **resultado**, el **estado final** y las **observaciones**. Ya **no existen**
+> `sinPlaca`, `numeroActivoRecibido`, `mismaUnidadConfirmada` ni `checklist`, y **no hay ningún
+> campo para elegir el resultado**: si envías `clasificacion`, `resultado`, `estadoFinal` o
+> cualquier campo desconocido, responde `400` (`forbidNonWhitelisted`).
 
-**Body:**
+El frontend **no duplica reglas**: pinta el árbol que publica el backend y envía las respuestas.
+
+#### `GET /asignaciones/devolucion/preguntas` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+Devuelve `{ version, preguntas: [...] }`. Cada pregunta:
+
+| Campo | Significado |
+|---|---|
+| `id` | Nombre del campo en el body de la devolución |
+| `texto` | Texto de la pregunta |
+| `tipo` | `BOOLEAN`, `ENUM`, `ENUM_MULTI` (una o varias opciones) o `TEXTO` |
+| `opciones` | `[{ valor, etiqueta }]` (en `BOOLEAN`: `true`/`false`) |
+| `visibleSi` | Cuándo se muestra. Lista de grupos (**OR**) de condiciones (**AND**): `{ campo, es }`, `{ campo, noEs }` o `{ campo, incluye }`. `[]` = siempre |
+| `obligatoria` | Si debe responderse cuando se muestra |
+| `soloRoles` | Si existe, solo esos roles pueden responderla (el resto recibe `403`) |
+
+Para decidir si mostrar una pregunta, evalúa su `visibleSi` contra las respuestas ya dadas. El
+backend usa **exactamente la misma tabla** para validar.
+
+#### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+**Árbol de preguntas** (resumen; la fuente de verdad es el endpoint de arriba):
+
+```
+funcional (siempre, obligatoria)
+├─ funcional = true
+│   ├─ danioFisico (obligatoria)
+│   │   └─ danioFisico = true → tiposDanio[] (≥1), observacionDanio (si incluye OTRO),
+│   │                           afectaFuncionamiento (obligatoria)
+│   └─ (sin daño → no se pregunta nada más de la unidad)
+└─ funcional = false
+    ├─ fallasPrincipales[] (≥1; si incluye OTRA_FALLA → descripcionFalla;
+    │                        si incluye DANO_FISICO → tiposDanio[] ≥1)
+    └─ defectoFabricante (opcional; solo aquí y cuando un daño afecta el funcionamiento)
+
+placaVisible (siempre, obligatoria)
+├─ true  → numeroPlaca (obligatoria)
+└─ false → identidadConfirmada (obligatoria)
+            └─ true → metodoConfirmacion (obligatoria; si OTRO_METODO → observacionMetodo)
+                      └─ solo si la unidad es funcional → nuevaPlaca (opcional, SOLO ADMIN_ACTIVOS_TI)
+
+observacionesDevolucion (opcional, complemento libre: nunca cambia el resultado)
+```
+
+**Body** (ejemplo: funcional, con daño que no afecta, placa visible):
 ```json
 {
-  "sinPlaca": false,
-  "numeroActivoRecibido": "DIA-001",
-  "mismaUnidadConfirmada": false,
-  "nuevaPlaca": null,
   "funcional": true,
-  "observacionesDevolucion": "Sin novedad"
+  "danioFisico": true,
+  "tiposDanio": ["CABLE_DETERIORADO"],
+  "afectaFuncionamiento": false,
+  "placaVisible": true,
+  "numeroPlaca": "DIA-001"
 }
 ```
 
-> ⚠️ **Los booleanos son estrictos.** Además de `true`/`false` reales, el backend acepta `"true"`,
-> `"false"`, `1` y `0`; cualquier otro valor (un string como `"sí"`, `"no"`, `""`, `"1"` ambiguo,
-> etc.) devuelve `400`. Antes se convertía con `enableImplicitConversion` y **`"false"` se
-> aceptaba como `true`**: mandar `"sinPlaca": "false"` en lugar de `false` dejaba de exigir
-> `numeroActivoRecibido` y podía dejar una diadema sin placa como `DISPONIBLE`. Desde el frontend,
-> manda siempre booleanos JSON de verdad: no los construyas concatenando strings.
-
-| Campo | Tipo | Requerido | Descripción |
-|---|---|---|---|
-| `sinPlaca` | boolean | No (default `false`) | `true` = el empleado entrega la diadema sin ninguna placa visible |
-| `numeroActivoRecibido` | string | **Sí, cuando `sinPlaca` no es `true`** | Placa (`numeroActivo`) de la unidad físicamente entregada. Puede coincidir o no con la asignada |
-| `mismaUnidadConfirmada` | boolean | No | Solo aplica con `sinPlaca:true`: el técnico confirma por otro medio (serial, inspección) que es la misma unidad asignada. Si se omite, se trata como **no identificada** |
-| `nuevaPlaca` | string | **Sí, solo cuando `sinPlaca:true` + `mismaUnidadConfirmada:true` + `funcional:true`** | Placa nueva a asignar de inmediato (la unidad físicamente no tiene ninguna) |
-| `funcional` | boolean | **Sí, siempre** | Evaluación física de la unidad recibida |
-| `observacionesDevolucion` | string | No | Texto libre |
-
-**Qué decide el backend según lo anterior** (`Asignacion.clasificacionObservacion`, mismo enum
-`ClasificacionMovimiento` de la sección 17):
-
-| Situación | Clasificación | Efecto |
+| Campo | Tipo | Valores |
 |---|---|---|
-| Misma unidad, placa coincide, funcional | `DEVOLUCION_OK` | Activo → `DISPONIBLE`, mantiene su placa. Sin Solicitudes. |
-| Misma unidad (con o sin placa), dañada | `DANO_FISICO` | Activo → `EN_REVISION`. Se crean automáticamente Solicitud `BAJA` + `DESCUENTO` (ver sección 13). |
-| Sin placa, confirmada, funcional | `DEVOLUCION_OK` | Replaqueteo **inmediato** (misma fila, requiere `nuevaPlaca`) → `DISPONIBLE`. |
-| Sin placa, no se pudo confirmar que sea la misma | `SIN_PLACA_NO_IDENTIFICADA` | Activo → `EN_REVISION` + Solicitud `BAJA` + `DESCUENTO`. |
-| Se entregó la placa de OTRA unidad (**el caso más importante**) | `DIADEMA_DIFERENTE` | La **originalmente asignada** → `EN_REVISION` + `BAJA` + `DESCUENTO`. La **recibida** → `EN_REVISION` + Solicitud `REVISION` propia (nunca sustituye a la original en la trazabilidad: `idActivoRecibido` queda aparte de `idActivo`). |
+| `funcional` | boolean | — |
+| `danioFisico` | boolean | solo si `funcional=true` |
+| `tiposDanio` | string[] | `CARCASA_ROTA`, `DIADEMA_ROTA` (estructura), `CABLE_DETERIORADO`, `CONECTOR_DANADO`, `ALMOHADILLAS_DETERIORADAS`, `MICROFONO_DANADO`, `OTRO` |
+| `observacionDanio` | string | obligatoria si `tiposDanio` incluye `OTRO` |
+| `afectaFuncionamiento` | boolean | solo con `danioFisico=true` |
+| `fallasPrincipales` | string[] | `NO_REPRODUCE_AUDIO`, `NO_FUNCIONA_MICROFONO`, `SIN_CONEXION`, `AUDIO_INTERMITENTE`, `MICROFONO_INTERMITENTE`, `CABLE_CONECTOR_DEFECTUOSO`, `NO_ENCIENDE_NO_DETECTADA`, `DANO_FISICO`, `OTRA_FALLA` |
+| `descripcionFalla` | string | obligatoria si incluye `OTRA_FALLA` |
+| `defectoFabricante` | boolean | opcional; sin respuesta se asume `false` |
+| `placaVisible` | boolean | — |
+| `numeroPlaca` | string | placa de la unidad físicamente entregada (puede no ser la asignada) |
+| `identidadConfirmada` | boolean | solo con `placaVisible=false` |
+| `metodoConfirmacion` | string | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
+| `observacionMetodo` | string | obligatoria con `OTRO_METODO` |
+| `nuevaPlaca` | string | **solo `ADMIN_ACTIVOS_TI`** (`403` para los demás) |
+| `observacionesDevolucion` | string | opcional |
 
-**Response 200** (ejemplo, caso `DIADEMA_DIFERENTE`):
+> ⚠️ **Los booleanos son estrictos** (igual que antes): `true`/`false` reales, o `"true"`, `"false"`,
+> `1`, `0`. Cualquier otro valor da `400`. Manda siempre booleanos JSON de verdad.
+
+**Validaciones del backend (`400`):**
+- Falta una respuesta obligatoria que aplica → `faltantes: [...]` en el cuerpo del error.
+- Se respondió una pregunta que **no aplica** según las anteriores (p. ej. `danioFisico` con
+  `funcional=false`) → `noAplican: [...]`. Es información inconsistente: se rechaza, no se ignora.
+- Un texto en blanco cuenta como no respondido.
+
+El `403` (placa sin permiso) se evalúa **antes** que el `400`: a quien no puede registrar placas no
+se le explica qué le falta.
+
+**Qué decide el backend** (`resultado` = `Asignacion.clasificacionObservacion`, enum
+`ClasificacionMovimiento`; no se reinventaron reglas, son las de siempre):
+
+| Situación (derivada de las respuestas) | `resultado` | `estadoFinal` del activo | Efecto |
+|---|---|---|---|
+| Misma unidad, placa visible y coincide, funcional (con o sin daño que **no** afecta el funcionamiento) | `DEVOLUCION_OK` | `DISPONIBLE` | Sin Solicitudes. El daño queda registrado en la inspección y en el acta. |
+| Funcional pero el daño **sí afecta** el funcionamiento | `DANO_FISICO` | `EN_REVISION` | Se trata como no funcional (ver siguiente fila). |
+| Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
+| No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano con `PATCH /diademas/:id/estado`). |
+| Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
+| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes. |
+| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
+| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
+
+**Response 200:**
 ```json
 {
-  "asignacion": {
-    "id": 502,
-    "idActivo": 7854,
-    "idActivoRecibido": 7900,
-    "placaCoincide": false,
-    "diademaFuncional": true,
-    "diademaIdentificada": null,
-    "clasificacionObservacion": "DIADEMA_DIFERENTE",
-    "estadoDevolucion": "CON_NOVEDAD",
-    "estadoAsignacion": "DEVUELTA",
-    "fechaDevolucion": "2026-09-22T21:30:38.667Z"
-  },
+  "tipoMovimiento": "DEVOLUCION",
+  "codigoOperacion": "MOV-2026-000042",
+  "resultado": "SIN_PLACA_CONFIRMADA",
+  "clasificacion": "SIN_PLACA_CONFIRMADA",
+  "estadoFinal": "EN_REVISION",
+  "observacionesGeneradas": "La unidad fue recibida funcional. No presenta daño físico. La placa de identificación no es visible. La identidad de la unidad se confirmó por otro medio (Serial). Resultado: Sin placa, identidad confirmada: requiere replaquetado. Estado final de la unidad: En revisión. Pendiente: registrar la nueva placa (replaquetado).",
+  "accionesPendientes": ["REGISTRAR_NUEVA_PLACA"],
+  "permisosRequeridos": { "REGISTRAR_NUEVA_PLACA": ["ADMIN_ACTIVOS_TI"] },
+  "asignacion": { "id": 502, "idActivo": 7854, "fechaDevolucion": "2026-10-08T15:00:00.000Z" },
   "acta": { "id": 14655, "tipoMovimiento": "DEVOLUCION" },
-  "clasificacion": "DIADEMA_DIFERENTE",
-  "solicitudesGeneradas": [
-    { "id": 1, "tipoSolicitud": "BAJA", "idActivo": 7854 },
-    { "id": 2, "tipoSolicitud": "DESCUENTO", "idActivo": 7854 },
-    { "id": 3, "tipoSolicitud": "REVISION", "idActivo": 7900 }
-  ]
+  "placaCoincide": false,
+  "activo": { "id": 7854, "numeroActivo": "DIA-001" },
+  "activoRecibido": null,
+  "empleado": { "id": 100 },
+  "respuestas": { "funcional": true, "danioFisico": false, "placaVisible": false, "identidadConfirmada": true, "metodoConfirmacion": "SERIAL", "funcionalEfectivo": true },
+  "informe": { "...": "ver GET /asignaciones/:id/devolucion" },
+  "solicitudesGeneradas": []
 }
 ```
+
+- `clasificacion` es un alias de `resultado` (compatibilidad); usa `resultado`.
+- `accionesPendientes`/`permisosRequeridos`: si hay una acción abierta, muéstrala **solo** a los roles
+  listados en `permisosRequeridos` (el backend igual responde `403` al resto).
+- `observacionesGeneradas` se redacta desde las respuestas. Lo que el técnico escribe en
+  `observacionesDevolucion` se anexa al final ("Observación del técnico: …") y no influye en nada.
 
 **Errores posibles:**
+- `400` — inspección incompleta o inconsistente (`faltantes` / `noAplican`)
 - `400` — `"Esta asignación ya fue devuelta"`
-- `400` — `"No existe ningún activo registrado con la placa \"...\""` (si `numeroActivoRecibido` no existe en el sistema)
-- `400` — `"Esta devolución requiere replaqueteo inmediato... falta \"nuevaPlaca\""`
-- `400` — `"La placa \"...\" entregada corresponde a un activo con una asignación abierta (asignación #...). Esto es una anomalía que requiere revisión manual antes de continuar."` (la unidad recibida ya está asignada a otro empleado — no se resuelve automáticamente)
+- `400` — `"No existe ningún activo registrado con la placa \"...\""` (`numeroPlaca` inexistente)
+- `400` — `"La placa \"...\" ya está en uso por otro activo."` (`nuevaPlaca` repetida, solo admin)
+- `400` — `"La placa \"...\" entregada corresponde a un activo con una asignación abierta (asignación #...). Esto es una anomalía que requiere revisión manual antes de continuar."`
+- `403` — `nuevaPlaca` enviada por un rol que no es `ADMIN_ACTIVOS_TI`
 - `404` — `"Asignación no encontrada"`
 
-> Nota: esta es la devolución del flujo diario (cambia estados, evalúa la unidad recibida y
-> dispara el acta de trazabilidad interna). Para el **documento PDF oficial** con firmas
-> digitales, ver la sección 16 (`actas-generador`) — son dos cosas complementarias, no la misma.
-> La plantilla del acta documenta la unidad que el técnico tiene físicamente en sus manos
-> (`activo.placaActivo`/`estadoDiadema`), no el detalle de si coincide con la asignada — eso
-> vive solo en el backend/`Asignacion`.
+#### `PATCH /asignaciones/:id/replaquetear` — solo `ADMIN_ACTIVOS_TI`
+
+Completa una devolución que quedó `SIN_PLACA_CONFIRMADA` (pendiente de replaquetado): registra la
+placa nueva, deja la unidad `DISPONIBLE` y anota quién y cuándo. Body: `{ "nuevaPlaca": "DIA-200" }`.
+
+Responde el **informe** actualizado (ver abajo), con `estadoFinal: "DISPONIBLE"`,
+`accionesPendientes: []` y `placa.{anterior,nueva,cambiadaPor,fechaCambio}` rellenos.
+
+- `403` — cualquier otro rol (`TECNICO`, `TECNICO_II`, `ADMIN_SISTEMA`, `INVITADO`)
+- `400` — la devolución no está pendiente de replaquetado, ya fue replaquetada, la unidad ya no está
+  `EN_REVISION`, o la placa ya está en uso
+- `404` — asignación no encontrada
+
+> Estos son **los únicos** caminos para registrar una placa en una devolución. El resto de roles
+> responde `403` aunque el campo se envíe por API.
+
+#### `GET /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA`
+
+Informe consolidado de una devolución ya procesada. Responde "¿por qué quedó así?":
+
+```json
+{
+  "idAsignacion": 502,
+  "tipoMovimiento": "DEVOLUCION",
+  "codigoOperacion": "MOV-2026-000042",
+  "fechaDevolucion": "2026-10-08T15:00:00.000Z",
+  "realizadaPor": { "id": 7, "nombre": "Técnico Prueba" },
+  "activo": { "id": 7854, "placaEsperada": "DIA-001" },
+  "empleado": { "id": 100 },
+  "estadoUnidad": "NO_FUNCIONAL",
+  "respuestas": { "funcional": false, "fallasPrincipales": ["SIN_CONEXION"], "placaVisible": true, "numeroPlaca": "DIA-001", "funcionalEfectivo": false },
+  "resultado": "DANO_FISICO",
+  "estadoFinal": "EN_REVISION",
+  "accionesPendientes": [],
+  "permisosRequeridos": {},
+  "observacionesGeneradas": "La unidad fue recibida no funcional. Falla principal: No tiene conexión. ...",
+  "placa": { "esperada": "DIA-001", "recibida": "DIA-001", "coincide": true, "anterior": null, "nueva": null, "cambiadaPor": null, "fechaCambio": null },
+  "inspeccion": [ { "etiqueta": "Estado de la unidad", "valor": "NO FUNCIONAL" }, { "etiqueta": "Resultado de la devolución", "valor": "..." } ],
+  "acta": { "id": 14655 },
+  "origen": "CUESTIONARIO"
+}
+```
+
+`origen: "LEGADO"` = devolución anterior al cuestionario: solo se conserva lo que entonces se
+guardaba (columnas + texto libre). `respuestas` queda incompleta y **no es una inspección completa**;
+no la muestres como tal. `tipoMovimiento` es `CAMBIO` si la devolución ocurrió dentro de un cambio.
+
+#### `POST /asignaciones/:id/cambio` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+
+Devuelve la unidad actual y entrega otra **en el mismo movimiento** (`tipoMovimiento = CAMBIO`;
+ambas filas de historial y ambas actas comparten `codigoOperacion`). La unidad que sale pasa por el
+**mismo cuestionario**, en el campo `devolucion` (obligatorio):
+
+```json
+{
+  "idActivoNuevo": 2,
+  "observacionesEntrega": "opcional",
+  "devolucion": { "funcional": true, "danioFisico": false, "placaVisible": true, "numeroPlaca": "DIA-001" }
+}
+```
+
+La respuesta trae, además de `activoRetirado`, `activoEntregado` y `solicitudesGeneradas`, el bloque
+`devolucion: { resultado, estadoFinal, observacionesGeneradas, accionesPendientes, permisosRequeridos }`
+de la unidad retirada. Un cambio **no blanquea un daño real**: una unidad que sale dañada genera
+`BAJA`/`DESCUENTO` y la nueva se entrega igual. Mismas reglas de `403` para `nuevaPlaca`.
+
+#### Acta PDF de la devolución
+
+`POST /actas-generador/generar` con `tipoOperacion: "DEVOLUCION"` ya **no usa** las
+`observaciones` ni el `estadoDiadema` que mande el frontend cuando la devolución se hizo con el
+cuestionario: el backend los toma del informe (observaciones generadas; estado `FUNCIONAL` /
+`NO FUNCIONAL`) y agrega al PDF la sección **INSPECCIÓN DE LA DEVOLUCIÓN** (tipo de movimiento,
+estado de la unidad, daño físico, tipo de daño, estado de la placa, método de identificación,
+resultado). Para devoluciones anteriores al cuestionario el acta se genera como siempre.
+
+> El acta de devolución sigue documentando la unidad que el técnico tiene físicamente en sus manos
+> (`activo.placaActivo`); si coincide o no con la asignada vive en el backend/`Asignacion`.
 
 ### `GET /asignaciones/empleado/:idEmpleado/activas` — cualquiera autenticado
 
@@ -1230,7 +1408,11 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
 | `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION` |
 | `EstadoSolicitud` | `PENDIENTE`, `APROBADA_NIVEL_1`, `APROBADA`, `RECHAZADA` |
-| `TipoMovimiento` (actas internas) | `ASIGNACION`, `DEVOLUCION` |
+| `TipoMovimiento` | `ASIGNACION` (en la UI se rotula "Entrega"), `DEVOLUCION`, `CAMBIO` |
+| `TipoAfectacion` (tipos de daño físico, `tiposDanio`) | `CARCASA_ROTA`, `DIADEMA_ROTA`, `CABLE_DETERIORADO`, `ALMOHADILLAS_DETERIORADAS`, `MICROFONO_DANADO`, `CONECTOR_DANADO`, `OTRO` |
+| `FallaFuncional` (`fallasPrincipales`) | `NO_REPRODUCE_AUDIO`, `NO_FUNCIONA_MICROFONO`, `SIN_CONEXION`, `AUDIO_INTERMITENTE`, `MICROFONO_INTERMITENTE`, `CABLE_CONECTOR_DEFECTUOSO`, `NO_ENCIENDE_NO_DETECTADA`, `DANO_FISICO`, `OTRA_FALLA` |
+| `MetodoConfirmacionIdentidad` (`metodoConfirmacion`) | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
+| `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`) |
 | `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
 | `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |

@@ -126,8 +126,14 @@ export function filaConsecutivo(consecutivo: string): Content {
   };
 }
 
-/** Fila "FECHA DE ENTREGA | DIA n | MES n | AÑO n", igual en ambas actas. */
-export function filaFecha(fecha: Date): Content {
+/**
+ * Fila "FECHA ... | DIA n | MES n | AÑO n".
+ *
+ * La etiqueta es parametrizable porque "FECHA DE ENTREGA" no describe la fecha de una devolución
+ * ni de un cambio: en IT-F-49 la fecha es la del movimiento que se documenta. El default se
+ * mantiene para no tocar el acta de entrega.
+ */
+export function filaFecha(fecha: Date, etiqueta: string = 'FECHA DE\nENTREGA'): Content {
   const celdaEtiqueta = (texto: string): TableCell => ({ text: texto, bold: true, fillColor: COLOR_TINTE_NAVY, color: COLOR_NAVY, alignment: 'center' });
   const celdaValor = (texto: string | number): TableCell => ({ text: String(texto), alignment: 'center' });
   return {
@@ -135,7 +141,7 @@ export function filaFecha(fecha: Date): Content {
       widths: [90, 40, 30, 40, 30, 50, '*'],
       body: [
         [
-          celdaEtiqueta('FECHA DE\nENTREGA'),
+          celdaEtiqueta(etiqueta),
           celdaEtiqueta('DIA'),
           celdaValor(fecha.getUTCDate()),
           celdaEtiqueta('MES'),

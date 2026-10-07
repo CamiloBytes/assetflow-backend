@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
-import { ActaGenerator, FirmasParaActa } from '../../interfaces/acta-generator.interface';
+import { ActaGenerator, ContextoActa, FirmasParaActa } from '../../interfaces/acta-generator.interface';
 import { GenerarActaDto } from '../../dto/generar-acta.dto';
 import { prepararFirmaComoDataUrl } from '../../pdf/firma-imagen.util';
 import {
@@ -47,7 +47,7 @@ export class RetornoDiademaGenerator implements ActaGenerator {
     }
   }
 
-  construirDocumento(dto: GenerarActaDto, consecutivo: string, firmas: FirmasParaActa): TDocumentDefinitions {
+  construirDocumento(dto: GenerarActaDto, consecutivo: string, firmas: FirmasParaActa, contexto?: ContextoActa): TDocumentDefinitions {
     const fecha = new Date(dto.fecha);
     const valorFormateado = dto.activo.valor != null ? `$ ${new Intl.NumberFormat('es-CO').format(dto.activo.valor)}` : '';
 
@@ -64,7 +64,7 @@ export class RetornoDiademaGenerator implements ActaGenerator {
       }),
       avisoDocumentoControlado(),
       filaConsecutivo(consecutivo),
-      filaFecha(fecha),
+      filaFecha(fecha, 'FECHA DE\nDEVOLUCIÓN'),
       { text: '', margin: [0, 3, 0, 0] },
       barraSeccion('ACUSE DE ENTREGA'),
       this.filaAcuseEntrega(dto),
@@ -86,6 +86,7 @@ export class RetornoDiademaGenerator implements ActaGenerator {
         { encabezado: 'VALOR', ancho: '*', italico: true, valor: valorFormateado },
       ]),
       { text: '', margin: [0, 3, 0, 0] },
+      ...this.seccionInspeccion(contexto),
       barraSeccion('OBSERVACIONES'),
       {
         table: { widths: ['*'], body: [[{ text: dto.observaciones || 'Sin observaciones' }]] },
@@ -126,6 +127,30 @@ export class RetornoDiademaGenerator implements ActaGenerator {
       images: registrarImagenesComunes(),
       content,
     };
+  }
+
+  /**
+   * Resultado de la inspección de la devolución (daño físico, tipo de daño, placa, método de
+   * identificación, resultado). Sale del informe consolidado que arma el backend; si la devolución
+   * es anterior al cuestionario no hay informe y la sección simplemente no aparece.
+   */
+  private seccionInspeccion(contexto?: ContextoActa): Content[] {
+    const informe = contexto?.informeDevolucion;
+    if (!informe) return [];
+    return [
+      barraSeccion('INSPECCIÓN DE LA DEVOLUCIÓN'),
+      {
+        table: {
+          widths: [190, '*'],
+          body: informe.inspeccion.map((l) => [
+            { text: l.etiqueta, bold: true },
+            { text: l.valor },
+          ]),
+        },
+        layout: BORDES_FORMULARIO,
+      },
+      { text: '', margin: [0, 3, 0, 0] },
+    ];
   }
 
   private filaAcuseEntrega(dto: GenerarActaDto): Content {

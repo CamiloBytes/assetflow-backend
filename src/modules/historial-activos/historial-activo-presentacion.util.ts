@@ -74,13 +74,45 @@ export function traducirAccion(accion: string, detalles: Detalles = {}): Traducc
       return { etiqueta: 'Asignación rechazada', estadoAnterior: traducirEstado('ASIGNADO'), estadoPosterior: traducirEstado('DISPONIBLE') };
     case 'DEVOLUCION': {
       const clasificacion = typeof detalles.clasificacion === 'string' ? detalles.clasificacion : undefined;
-      // AsignacionesService.devolver(): DEVOLUCION_OK -> DISPONIBLE; cualquier otra
-      // clasificación (daño, placa distinta, no identificada) -> EN_REVISION.
-      const estadoPosterior = clasificacion ? traducirEstado(clasificacion === 'DEVOLUCION_OK' ? 'DISPONIBLE' : 'EN_REVISION') : undefined;
+      // El estado final lo calcula el backend y queda en detalles.estadoFinal. Las entradas
+      // anteriores a ese campo se infieren como siempre: DEVOLUCION_OK -> DISPONIBLE; cualquier
+      // otra clasificación (daño, placa distinta, no identificada) -> EN_REVISION.
+      const estadoPosterior = typeof detalles.estadoFinal === 'string'
+        ? traducirEstado(detalles.estadoFinal)
+        : clasificacion ? traducirEstado(clasificacion === 'DEVOLUCION_OK' ? 'DISPONIBLE' : 'EN_REVISION') : undefined;
       return { etiqueta: 'Devolución', estadoAnterior: traducirEstado('ASIGNADO'), estadoPosterior };
     }
     case 'DEVOLUCION_IRREGULAR_EN_REVISION':
       return { etiqueta: 'Devolución en revisión (irregularidad)', estadoAnterior: traducirEstado('ASIGNADO'), estadoPosterior: traducirEstado('EN_REVISION') };
+    case 'DEVOLUCION_PENDIENTE_REPLAQUETADO':
+      return { etiqueta: 'Devolución pendiente de replaquetado', estadoAnterior: traducirEstado('ASIGNADO'), estadoPosterior: traducirEstado('EN_REVISION') };
+    case 'DEVOLUCION_EN_GARANTIA':
+      return { etiqueta: 'Devolución por defecto de fabricante (pasa a garantía)', estadoAnterior: traducirEstado('ASIGNADO'), estadoPosterior: traducirEstado('EN_GARANTIA') };
+    case 'CAMBIO': {
+      // Un cambio deja DOS filas de historial (una por unidad) con el mismo codigoOperacion. La
+      // etiqueta dice cuál de las dos es, porque sin eso el usuario ve dos eventos que parecen
+      // ajenos entre sí en vez de las dos caras del mismo movimiento.
+      const rol = detalles.rolEnElCambio;
+      if (rol !== 'ACTIVO_RETIRADO' && rol !== 'ACTIVO_ENTREGADO') {
+        // Rol desconocido: se dice que hubo un cambio, pero no se afirma de qué lado está esta
+        // fila ni qué estado quedó. Suponerlo sería mostrar una transición que no se verificó.
+        return { etiqueta: 'Cambio de unidad' };
+      }
+      const retirado = rol === 'ACTIVO_RETIRADO';
+      const clasificacion = typeof detalles.clasificacion === 'string' ? detalles.clasificacion : undefined;
+      const estadoPosterior = retirado
+        ? typeof detalles.estadoFinal === 'string'
+          ? traducirEstado(detalles.estadoFinal)
+          : clasificacion
+            ? traducirEstado(clasificacion === 'DEVOLUCION_OK' ? 'DISPONIBLE' : 'EN_REVISION')
+            : undefined
+        : traducirEstado('ASIGNADO');
+      return {
+        etiqueta: retirado ? 'Cambio de unidad — unidad retirada' : 'Cambio de unidad — unidad entregada',
+        estadoAnterior: retirado ? traducirEstado('ASIGNADO') : traducirEstado('DISPONIBLE'),
+        estadoPosterior,
+      };
+    }
     case 'RECIBIDA_EN_DEVOLUCION_AJENA':
       return { etiqueta: 'Recibida como devolución de otra asignación' };
     case 'REPLAQUETEO':
@@ -153,6 +185,30 @@ export function construirDescripcion(accion: string, detalles: Detalles, context
     }
     case 'DEVOLUCION_IRREGULAR_EN_REVISION':
       return 'Devolución con irregularidad: queda en revisión hasta resolver una solicitud.';
+    case 'DEVOLUCION_PENDIENTE_REPLAQUETADO':
+      return 'La unidad se recibió sin placa visible, con la identidad confirmada y funcional: queda en revisión hasta que ADMIN_ACTIVOS_TI registre la nueva placa.';
+    case 'DEVOLUCION_EN_GARANTIA': {
+      const falla = typeof detalles.falla === 'string' ? detalles.falla : undefined;
+      return `La unidad se devolvió con un defecto declarado como de fabricante y queda en garantía, sin baja ni descuento${falla ? ` (${falla})` : ''}.`;
+    }
+    case 'CAMBIO': {
+      const rol = detalles.rolEnElCambio;
+      const placaRetirada = typeof detalles.numeroActivoRetirado === 'string' ? detalles.numeroActivoRetirado : undefined;
+      const placaRecibida = contexto.numeroActivoRecibido ?? (typeof detalles.numeroActivoRecibido === 'string' ? detalles.numeroActivoRecibido : undefined);
+
+      if (rol !== 'ACTIVO_RETIRADO' && rol !== 'ACTIVO_ENTREGADO') {
+        return 'Participó en un cambio de unidad.';
+      }
+
+      if (rol === 'ACTIVO_RETIRADO') {
+        const clasificacionTexto = traducirClasificacion(detalles.clasificacion);
+        const partes = ['Unidad retirada en un cambio'];
+        if (placaRecibida) partes.push(`se recibió ${placaRecibida}${placaRetirada ? ` en lugar de ${placaRetirada}` : ''}`);
+        if (clasificacionTexto && detalles.clasificacion !== 'DEVOLUCION_OK') partes.push(`la unidad retirada quedó en revisión: ${clasificacionTexto}`);
+        return partes.join('; ') + '.';
+      }
+      return `Unidad entregada en un cambio${colaborador ? ` a ${colaborador}` : ''}${placaRetirada ? ` en reemplazo de ${placaRetirada}` : ''}.`;
+    }
     case 'RECIBIDA_EN_DEVOLUCION_AJENA':
       return `Esta unidad fue recibida físicamente como parte de la devolución de otra asignación${
         contexto.numeroActivoRecibido ? ` (en lugar de ${contexto.numeroActivoRecibido})` : ''

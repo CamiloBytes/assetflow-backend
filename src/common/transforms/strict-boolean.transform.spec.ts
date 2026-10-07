@@ -1,6 +1,8 @@
 import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
+import { RolNombre } from '../enums/rol.enum';
 import { DevolucionDto } from '../../modules/asignaciones/dto/devolucion.dto';
+import { normalizarRespuestasDevolucion } from '../../modules/asignaciones/devolucion/respuestas-devolucion';
 import { ReaparicionDiademaDto } from '../../modules/diademas/dto/reaparicion-diadema.dto';
 import { ListarConsumosQueryDto } from '../../modules/licencias/dto/listar-consumos-query.dto';
 
@@ -29,25 +31,27 @@ describe('ValidaciónPipe sin enableImplicitConversion', () => {
   describe('booleanos', () => {
     it('interpreta el string "false" como false, no como true', async () => {
       const { dto, errores } = await validar(DevolucionDto, {
-        sinPlaca: 'true',
-        mismaUnidadConfirmada: 'false',
         funcional: 'false',
-        numeroActivoRecibido: 'ABC-1',
+        fallasPrincipales: ['SIN_CONEXION'],
+        placaVisible: 'true',
+        numeroPlaca: 'ABC-1',
       });
       expect(errores).toEqual([]);
-      expect(dto.mismaUnidadConfirmada).toBe(false);
       expect(dto.funcional).toBe(false);
+      expect(dto.placaVisible).toBe(true);
     });
 
     it('interpreta el string "true" como true', async () => {
       const { dto, errores } = await validar(DevolucionDto, {
-        sinPlaca: 'true',
-        mismaUnidadConfirmada: 'true',
         funcional: 'true',
-        nuevaPlaca: 'PLACA-NUEVA',
+        danioFisico: 'false',
+        placaVisible: 'false',
+        identidadConfirmada: 'true',
+        metodoConfirmacion: 'SERIAL',
       });
       expect(errores).toEqual([]);
-      expect(dto.mismaUnidadConfirmada).toBe(true);
+      expect(dto.identidadConfirmada).toBe(true);
+      expect(dto.danioFisico).toBe(false);
     });
 
     it('rechaza un booleano que no sea true/false en vez de asumir true', async () => {
@@ -63,37 +67,45 @@ describe('ValidaciónPipe sin enableImplicitConversion', () => {
   });
 
   describe('la brecha que abre el string "false" en DevolucionDto', () => {
-    // El backend exige nuevaPlaca cuando sinPlaca=true, mismaUnidadConfirmada=true y funcional=true.
-    // Si el booleano llega como texto y se coerciona a true, la validación cruzada se salta y la
-    // diadema queda DISPONIBLE sin volver a identificarse.
-    it('exige nuevaPlaca cuando los tres booleanos llegan como string', async () => {
-      const { errores } = await validar(DevolucionDto, {
-        sinPlaca: 'true',
-        mismaUnidadConfirmada: 'true',
-        funcional: 'true',
-      });
-      expect(errores.length).toBeGreaterThan(0);
-      expect(errores.join(' ')).toContain('nuevaPlaca');
-    });
-
-    it('no exige nuevaPlaca si mismaUnidadConfirmada es false de verdad', async () => {
-      const { errores } = await validar(DevolucionDto, {
-        sinPlaca: 'true',
-        mismaUnidadConfirmada: 'false',
-        funcional: 'true',
-      });
+    // Las preguntas del cuestionario dependen de las respuestas booleanas anteriores (qué aplica y
+    // qué es obligatorio). Si un "false" llegara coercionado a true, se pediría la rama equivocada:
+    // p. ej. una unidad SIN placa visible se trataría como "con placa" y nunca se exigiría confirmar
+    // su identidad, dejándola pasar como identificada.
+    async function respuestaDelNormalizador(payload: Record<string, unknown>) {
+      const { dto, errores } = await validar(DevolucionDto, payload);
       expect(errores).toEqual([]);
+      try {
+        normalizarRespuestasDevolucion(dto, RolNombre.TECNICO);
+        return undefined;
+      } catch (e) {
+        return (e as { getResponse: () => { faltantes: string[]; noAplican: string[] } }).getResponse();
+      }
+    }
+
+    it('placaVisible="false" activa la rama sin placa: exige confirmar la identidad (no pide numeroPlaca)', async () => {
+      const r = await respuestaDelNormalizador({ funcional: 'true', danioFisico: 'false', placaVisible: 'false' });
+      expect(r?.faltantes).toEqual(['identidadConfirmada']);
     });
 
-    // Regresión verificada contra el código anterior (enableImplicitConversion: true):
-    //   sinPlaca: 'false'  ->  se coercionaba a true  ->  numeroActivoRecibido dejaba de ser
-    //   obligatorio  ->  el backend tomaba el camino "devolución sin placa" con una unidad que sí
-    //   traía placa, sin haber registrado nunca el numeroActivoRecibido.
-    it('sigue exigiendo numeroActivoRecibido cuando sinPlaca llega como "false"', async () => {
-      const { dto, errores } = await validar(DevolucionDto, { sinPlaca: 'false', funcional: 'true' });
-      expect(dto.sinPlaca).toBe(false);
-      expect(errores.length).toBeGreaterThan(0);
-      expect(errores.join(' ')).toContain('numeroActivoRecibido');
+    it('funcional="false" activa la rama no funcional: el daño físico ya no aplica', async () => {
+      const r = await respuestaDelNormalizador({
+        funcional: 'false',
+        danioFisico: 'true',
+        fallasPrincipales: ['SIN_CONEXION'],
+        placaVisible: 'true',
+        numeroPlaca: 'ABC-1',
+      });
+      expect(r?.noAplican).toEqual(['danioFisico']);
+    });
+
+    it('identidadConfirmada="false" NO pide método de confirmación', async () => {
+      const r = await respuestaDelNormalizador({
+        funcional: 'true',
+        danioFisico: 'false',
+        placaVisible: 'false',
+        identidadConfirmada: 'false',
+      });
+      expect(r).toBeUndefined();
     });
   });
 

@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validate } from './config/env.validation';
 import { PrismaModule } from './prisma/prisma.module';
+import { CommonDomainModule } from './modules/common/common-domain.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 
@@ -30,6 +31,7 @@ import { DiademasModule } from './modules/diademas/diademas.module';
 import { LicenciasModule } from './modules/licencias/licencias.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { HealthModule } from './modules/health/health.module';
+import { SedesModule } from './modules/sedes/sedes.module';
 import { MailModule } from './shared/mail/mail.module';
 
 @Module({
@@ -45,6 +47,7 @@ import { MailModule } from './shared/mail/mail.module';
 
     PrismaModule,
     MailModule,
+    CommonDomainModule,
 
     AuthModule,
     UsuariosModule,
@@ -68,6 +71,7 @@ import { MailModule } from './shared/mail/mail.module';
     LicenciasModule,
     NotificacionesModule,
     HealthModule,
+    SedesModule,
   ],
   providers: [
     // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).
