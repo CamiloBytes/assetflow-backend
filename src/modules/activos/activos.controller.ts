@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService, FiltrosActivo } from './activos.service';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
@@ -72,16 +73,20 @@ export class ActivosController {
     return this.activosService.findOne(id);
   }
 
-  // Solo el Administrador de Activos de TI puede dar de alta activos individuales
+  // Solo el Administrador de Activos de TI puede dar de alta activos individuales.
+  // Diademas tiene su propio POST /diademas: se rechaza aquí para que no exista doble puerta
+  // de entrada al mismo inventario (ver CATEGORIA_DIADEMA_ID).
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Post()
   create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas');
     return this.activosService.create(dto, user.id);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Post('lote')
   createLote(@Body() dto: CreateLoteActivosDto, @CurrentUser() user: AuthenticatedUser) {
+    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/lote');
     return this.activosService.createLote(dto, user.id);
   }
 
@@ -92,7 +97,14 @@ export class ActivosController {
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Post('carga-historica')
   importarHistorico(@Body() dto: ImportarHistoricoDto) {
+    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/carga-historica');
     return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo);
+  }
+
+  private rechazarSiEsDiadema(idCategoriaActivo: number, endpointSugerido: string): void {
+    if (idCategoriaActivo === CATEGORIA_DIADEMA_ID) {
+      throw new BadRequestException(`Las diademas se gestionan desde ${endpointSugerido}, no desde /activos.`);
+    }
   }
 
   private parsearFiltros(raw: {

@@ -10,6 +10,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 const MAX_INTENTOS_FALLIDOS = 5;
 const MINUTOS_BLOQUEO = 15;
 
+// bcrypt con el mismo factor de coste que usa el seed, pero sobre una contraseña que nadie
+// conoce. Sirve para que `login` ejecute un `compare` real aunque el usuario no exista: sin
+// esto, un email inexistente respondía en milisegundos y uno existente tardaba el coste de
+// bcrypt, y esa diferencia de tiempo ya es enumeración de cuentas.
+const HASH_SENUELO = bcrypt.hashSync('aqi-assesflow-senuelo-nunca-coincide', 10);
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -26,6 +32,9 @@ export class AuthService {
 
     // Mensaje genérico a propósito: no revelamos si el email existe o no.
     if (!usuario || !usuario.estado) {
+      // Se gasta el mismo bcrypt que con usuario real, para que el tiempo de respuesta no
+      // distinga "el email no existe" de "la contraseña no coincide".
+      await bcrypt.compare(password, HASH_SENUELO);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 

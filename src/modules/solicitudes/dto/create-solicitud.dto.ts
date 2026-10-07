@@ -1,8 +1,10 @@
+import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsString, MinLength } from 'class-validator';
 import { TipoSolicitud } from '@prisma/client';
 
 export class CreateSolicitudDto {
   @IsInt()
+  @Type(() => Number)
   idActivo: number;
 
   @IsEnum(TipoSolicitud)

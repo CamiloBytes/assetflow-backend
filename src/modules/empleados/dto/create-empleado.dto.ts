@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { EstadoLaboral } from '@prisma/client';
 
@@ -10,6 +11,7 @@ export class CreateEmpleadoDto {
 
   @IsOptional()
   @IsInt()
+  @Type(() => Number)
   idArea?: number;
 
   @IsOptional()

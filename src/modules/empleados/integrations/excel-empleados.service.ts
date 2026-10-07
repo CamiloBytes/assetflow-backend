@@ -1,8 +1,10 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EstadoLaboral, Prisma } from '@prisma/client';
+import * as path from 'node:path';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { resolverRutaExcelConfinada } from '../../../common/utils/ruta-excel.util';
 import { EmpleadosService, ResultadoDeteccionContratacion } from '../empleados.service';
 
 // Columnas reales del cubo de RRHH (hoja "Consulta1"). Si el archivo no trae exactamente
@@ -107,13 +109,21 @@ export class ExcelEmpleadosService {
   ) {}
 
   private resolverRutaCubo(filePathOverride?: string): string {
-    const ruta = filePathOverride || this.config.get<string>('CUBO_EMPLEADOS_PATH');
-    if (!ruta) {
-      throw new BadRequestException(
-        'No hay ruta configurada para el cubo de empleados. Define CUBO_EMPLEADOS_PATH en el .env o envía filePath explícitamente.',
-      );
+    // Sin override, la ruta viene de CUBO_EMPLEADOS_PATH, que es configuración del servidor y no
+    // entrada del cliente: se respeta tal cual. Con override, el valor viene del cuerpo de la
+    // petición y se confina a la raíz de importaciones.
+    if (!filePathOverride) {
+      const ruta = this.config.get<string>('CUBO_EMPLEADOS_PATH');
+      if (!ruta) {
+        throw new BadRequestException(
+          'No hay ruta configurada para el cubo de empleados. Define CUBO_EMPLEADOS_PATH en el .env o envía filePath explícitamente.',
+        );
+      }
+      return ruta;
     }
-    return ruta;
+
+    const raiz = this.config.get<string>('IMPORTES_XLSX_PATH') ?? path.join(process.cwd(), 'uploads', 'importaciones');
+    return resolverRutaExcelConfinada(filePathOverride, raiz);
   }
 
   private validarColumnas(header: unknown[]): void {

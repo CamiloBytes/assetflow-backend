@@ -21,22 +21,35 @@ enum EstadoActivo {
   ASIGNADO
   EN_GARANTIA
   DADO_DE_BAJA
+  EN_REVISION // devolución irregular: unidad físicamente recibida que no coincide con la
+  // originalmente asignada (o no pudo identificarse). No es "disponible" hasta que se
+  // resuelva vía Solicitud tipo REVISION (ver ciclo de vida de devoluciones).
 }
 
 enum TipoSolicitud {
   BAJA
   DESCUENTO
+  REVISION // decide si un activo EN_REVISION vuelve a DISPONIBLE o se maneja de otra forma
 }
 
 enum EstadoSolicitud {
   PENDIENTE
+  APROBADA_NIVEL_1 // solo para solicitudes con idAsignacionOrigen: aprobada por TECNICO_II,
+  // pendiente de la aprobación final de ADMIN_ACTIVOS_TI/ADMIN_SISTEMA.
   APROBADA
   RECHAZADA
 }
 
+// Tipo de operación que produce un movimiento sobre un activo. Es el campo que permite
+// reconstruir el ciclo de vida completo de una unidad (fecha, empleado, tipo de movimiento,
+// estado resultante, motivo, acta relacionada) sin inferir nada a partir de texto.
+// No usar strings libres para esto: los tres valores se escriben siempre desde el backend
+// (ver AsignacionesService.asignar/devolver/cambiar).
 enum TipoMovimiento {
-  ASIGNACION
-  DEVOLUCION
+  ASIGNACION // entrega de una unidad (permanente o temporal). En la UI se rotula "Entrega".
+  DEVOLUCION // el empleado devuelve la unidad que tenía asignada
+  CAMBIO // el empleado devuelve una unidad y recibe otra en el MISMO movimiento.
+  // El activo retirado y el entregado quedan relacionados por Asignacion.codigoOperacion.
 }
 
 enum TipoAsignacion {
@@ -45,10 +58,10 @@ enum TipoAsignacion {
 }
 
 enum EstadoAsignacion {
-  ASIGNADO              // Asignación activa (normal o temporal)
-  PENDIENTE_APROBACION  // Persona detectada como contratada, esperando revisión
-  DEFINITIVA            // Aprobada y convertida a permanente
-  DEVUELTA              // Activo devuelto
+  ASIGNADO // Asignación activa (normal o temporal)
+  PENDIENTE_APROBACION // Persona detectada como contratada, esperando revisión
+  DEFINITIVA // Aprobada y convertida a permanente
+  DEVUELTA // Activo devuelto
 }
 
 enum EstadoDevolucion {
@@ -57,22 +70,29 @@ enum EstadoDevolucion {
 }
 
 // Resultado de cruzar una asignación (empleado + diadema) contra el cubo de RRHH y la
-// observación de devolución. Ver ClasificarObservacionService para las reglas (configurables).
+// observación de devolución, Y (desde el ciclo de vida de devoluciones) resultado directo de
+// procesar una devolución en vivo — ver AsignacionesService.devolver().
 enum ClasificacionMovimiento {
-  DEVOLUCION_OK           // devuelta sin novedad
-  DANO_FISICO             // devuelta con novedad atribuible al usuario -> sujeta a descuento
-  DESGASTE_USO            // devuelta con novedad por desgaste/falla normal -> NO genera descuento
-  DEFECTO                 // devuelta con novedad pero el texto no calza con daño ni desgaste
-  PERDIDA                 // extravío/robo reportado
-  SIN_DEVOLUCION          // empleado retirado, activo nunca devuelto -> revisar/posible descuento
-  DESCUENTO_YA_REALIZADO  // ya existe una Solicitud de tipo DESCUENTO aprobada para este activo
-  PENDIENTE_REVISION      // no hay suficiente información para clasificar automáticamente
+  DEVOLUCION_OK // devuelta sin novedad: misma unidad, placa coincide (o confirmada sin placa), funcional
+  DANO_FISICO // devuelta con novedad atribuible al usuario -> sujeta a descuento
+  DESGASTE_USO // devuelta con novedad por desgaste/falla normal -> NO genera descuento
+  DEFECTO // devuelta con novedad pero el texto no calza con daño ni desgaste
+  PERDIDA // extravío/robo reportado
+  SIN_DEVOLUCION // empleado retirado, activo nunca devuelto -> revisar/posible descuento
+  DESCUENTO_YA_REALIZADO // ya existe una Solicitud de tipo DESCUENTO aprobada para este activo
+  PENDIENTE_REVISION // no hay suficiente información para clasificar automáticamente
+  DIADEMA_DIFERENTE // se entregó una unidad distinta a la originalmente asignada
+  SIN_PLACA_CONFIRMADA // sin placa, pero se confirmó por otro medio que es la misma unidad
+  SIN_PLACA_NO_IDENTIFICADA // sin placa y no se pudo confirmar que sea la misma unidad
 }
 
 enum RolNombre {
   ADMIN_SISTEMA
   ADMIN_ACTIVOS_TI
   TECNICO
+  TECNICO_II // aprobación de primer nivel para Solicitudes BAJA/DESCUENTO/REVISION generadas
+  // automáticamente por una devolución irregular (ver idAsignacionOrigen en Solicitud). Incluye
+  // los mismos permisos operativos que TECNICO (asignar/devolver).
   INVITADO
 }
 
@@ -90,12 +110,59 @@ enum TipoActivoActa {
 enum TipoOperacionActa {
   ASIGNACION
   DEVOLUCION
+  CARGA_TEMPORAL // acta agrupada de una carga masiva de asignaciones temporales (idRegistro = id de CargaTemporal)
+  CAMBIO // acta de un cambio de unidad: sale una y entra otra en el mismo movimiento
+}
+
+// Afectación física declarada en el checklist de devolución. Es columna propia (y no parte del
+// JSON del checklist) porque es el dato que más se consulta: alimenta estadísticas, decide la
+// ruta de garantía (junto con LoteCompra.fechaFinGarantia) y aparece en el acta.
+enum TipoAfectacion {
+  CARCASA_ROTA // carcasa rota (agregado con el flujo de preguntas de devolución)
+  DIADEMA_ROTA // diadema estructuralmente dañada
+  CABLE_DETERIORADO
+  ALMOHADILLAS_DETERIORADAS
+  MICROFONO_DANADO
+  CONECTOR_DANADO
+  OTRO
+}
+
+// ==========================================================
+// CHECKLIST POR SEDE (verificación de inventario físico por sede)
+// ==========================================================
+
+enum EstadoChecklistSede {
+  ABIERTO // creado,items en PENDIENTE
+  EN_PROCESO // hay al menos un item resuelto
+  FINALIZADO // todos los items resueltos; se puede cerrar con observaciones
+  ANULADO
+}
+
+enum ResultadoItemChecklist {
+  PENDIENTE
+  CUMPLE
+  NO_CUMPLE
+  NO_APLICA
+}
+
+// Catálogo de las casillas del checklist. Es un enum y NO texto libre para poder consultar
+// "qué ítems se fallaron en la sede X" y para que el frontend dibuje las casillas sin que las
+// mande a mano (mismo criterio que TipoMovimiento).
+enum TipoItemChecklistSede {
+  INVENTARIO_FISICO_VERIFICADO
+  DIADEMAS_DISPONIBLES_VERIFICADAS
+  DIADEMAS_ASIGNADAS_VERIFICADAS
+  ACTIVOS_CON_BAJA_IDENTIFICADOS
+  ACTIVOS_SIN_PLACA_IDENTIFICADOS
+  ACTIVOS_CON_DANO_FISICO_IDENTIFICADOS
+  DIFERENCIAS_DE_INVENTARIO_REPORTADAS
+  DEVOLUCIONES_PENDIENTES_VERIFICADAS
 }
 
 enum EstadoActaDocumento {
   PROCESANDO // fila creada, generación (plantilla -> PDF -> storage) corriendo en segundo plano
-  LISTA      // archivo generado y disponible para descarga
-  ERROR      // falló la generación; ver mensajeError. No hay archivo asociado.
+  LISTA // archivo generado y disponible para descarga
+  ERROR // falló la generación; ver mensajeError. No hay archivo asociado.
 }
 
 // ==========================================================
@@ -110,9 +177,9 @@ enum EstadoLicencia {
 }
 
 enum TipoLicencia {
-  USO          // licencia por usuario (ej: Microsoft 365 por persona)
-  VOLUMEN      // licencia por volumen/cantidad (ej: 50 licencias de Adobe)
-  SERVICIO     // servicio suscrito (ej: Zoom, Teams)
+  USO // licencia por usuario (ej: Microsoft 365 por persona)
+  VOLUMEN // licencia por volumen/cantidad (ej: 50 licencias de Adobe)
+  SERVICIO // servicio suscrito (ej: Zoom, Teams)
   OTRO
 }
 
@@ -121,38 +188,53 @@ enum TipoLicencia {
 // ==========================================================
 
 model Rol {
-  id          Int      @id @default(autoincrement())
-  nombre      RolNombre @unique
+  id          Int              @id @default(autoincrement())
+  nombre      RolNombre        @unique
   descripcion String?
   usuarios    UsuarioSistema[]
-  createdAt   DateTime @default(now()) @map("create_up")
-  updatedAt   DateTime @updatedAt @map("update_up")
+  createdAt   DateTime         @default(now()) @map("create_up")
+  updatedAt   DateTime         @updatedAt @map("update_up")
 
   @@map("roles")
 }
 
 model UsuarioSistema {
-  id                    Int      @id @default(autoincrement())
-  email                 String   @unique
-  nombre                String?
-  passwordHash          String   @map("password_hash")
-  idRol                 Int      @map("id_rol")
-  rol                   Rol      @relation(fields: [idRol], references: [id])
-  estado                Boolean  @default(true)
-  refreshTokenHash      String?  @map("refresh_token_hash")
-  intentosFallidos      Int      @default(0) @map("intentos_fallidos")
-  bloqueadoHasta        DateTime? @map("bloqueado_hasta")
-  createdAt             DateTime @default(now()) @map("create_up")
-  updatedAt             DateTime @updatedAt @map("update_up")
+  id               Int       @id @default(autoincrement())
+  email            String    @unique
+  nombre           String?
+  // Cédula del usuario del sistema. Nullable por los usuarios ya existentes antes de este campo
+  // (seed, cuentas históricas); el DTO de creación de usuarios nuevos sí la exige. Se usa para
+  // que las actas (entrega/devolución) muestren el documento real de quien firma como técnico en
+  // vez de inventarlo o repetir el correo — ver ActasGeneradorService.resolverIdentidadUsuario().
+  documento        String?   @unique
+  // Firma del perfil (técnico / administradores): ruta RELATIVA a ACTAS_STORAGE_PATH
+  // ("firmas/usuarios/<id>.png"). Se estampa automáticamente en las actas que genera este usuario.
+  rutaFirma        String?   @map("ruta_firma")
+  passwordHash     String    @map("password_hash")
+  idRol            Int       @map("id_rol")
+  rol              Rol       @relation(fields: [idRol], references: [id])
+  estado           Boolean   @default(true)
+  refreshTokenHash String?   @map("refresh_token_hash")
+  intentosFallidos Int       @default(0) @map("intentos_fallidos")
+  bloqueadoHasta   DateTime? @map("bloqueado_hasta")
+  createdAt        DateTime  @default(now()) @map("create_up")
+  updatedAt        DateTime  @updatedAt @map("update_up")
 
-  solicitudesCreadas    Solicitud[] @relation("solicitante")
-  solicitudesResueltas  Solicitud[] @relation("aprobador")
-  actasGeneradas        Acta[]
-  historial             HistorialActivo[]
-  actasDocumentosGenerados ActaDocumento[]
-  asignacionesFormador  Asignacion[] @relation("AsignacionesFormador")
-  asignacionesAprobadas Asignacion[] @relation("AsignacionesAprobador")
-  renovacionesRegistradas RenovacionLicencia[]
+  solicitudesCreadas         Solicitud[]          @relation("solicitante")
+  solicitudesResueltas       Solicitud[]          @relation("aprobador")
+  solicitudesAprobadasNivel1 Solicitud[]          @relation("aprobadorNivel1")
+  actasGeneradas             Acta[]
+  historial                  HistorialActivo[]
+  actasDocumentosGenerados   ActaDocumento[]
+  asignacionesFormador       Asignacion[]         @relation("AsignacionesFormador")
+  cargasTemporales           CargaTemporal[]
+  asignacionesAprobadas      Asignacion[]         @relation("AsignacionesAprobador")
+  asignacionesPlacaCambiada  Asignacion[]         @relation("AsignacionesCambioPlaca")
+  renovacionesRegistradas    RenovacionLicencia[]
+  replaqueteosRealizados     ReplaqueteoActivo[]
+  notificaciones             Notificacion[]
+  checklistSedesCreados      ChecklistSede[]
+  checklistItemsResueltos    ChecklistSedeItem[]
 
   @@map("usuarios_sistema")
 }
@@ -162,35 +244,36 @@ model UsuarioSistema {
 // ==========================================================
 
 model Area {
-  id        Int    @id @default(autoincrement())
-  nombre    String @map("nombre_area")
-  empleados Empleado[]
-  licenciasResponsables Licencia[] @relation("AreaResponsableLicencia")
+  id                    Int             @id @default(autoincrement())
+  nombre                String          @map("nombre_area")
+  empleados             Empleado[]
+  cargasTemporales      CargaTemporal[]
+  licenciasResponsables Licencia[]      @relation("AreaResponsableLicencia")
 
   @@map("areas")
 }
 
 model Empleado {
-  id                    Int       @id @default(autoincrement())
-  identificacion        String    @unique
-  nombre                String
-  idArea                Int?      @map("id_area")
-  area                  Area?     @relation(fields: [idArea], references: [id])
-  cargo                 String?
-  estadoLaboral         EstadoLaboral @default(ACTIVO) @map("estado_laboral")
-  fechaDesactivacion    DateTime? @map("fecha_desactivacion")
-  ultimaSincronizacion  DateTime? @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
+  id                   Int               @id @default(autoincrement())
+  identificacion       String            @unique
+  nombre               String
+  idArea               Int?              @map("id_area")
+  area                 Area?             @relation(fields: [idArea], references: [id])
+  cargo                String?
+  estadoLaboral        EstadoLaboral     @default(ACTIVO) @map("estado_laboral")
+  fechaDesactivacion   DateTime?         @map("fecha_desactivacion")
+  ultimaSincronizacion DateTime?         @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
   // Datos de referencia del cubo de RRHH (no se usan para matchear identidad: identificacion
   // ya es la llave única confiable; IdEmployee_Request en la práctica es un id de requisición/
   // posición que se repite entre personas distintas, NO un id de empleado).
-  winuser               String?
-  idEmployeeRequest     String?   @map("id_employee_request")
-  sede                  String?
-  ciudad                String?
-  fechaContratacion     DateTime? @map("fecha_contratacion")
-  asignaciones          Asignacion[]
-  esTemporal            Boolean    @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
-  consumoLicencias      ConsumoLicencia[]
+  winuser              String?
+  idEmployeeRequest    String?           @map("id_employee_request")
+  sede                 String?
+  ciudad               String?
+  fechaContratacion    DateTime?         @map("fecha_contratacion")
+  asignaciones         Asignacion[]
+  esTemporal           Boolean           @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
+  consumoLicencias     ConsumoLicencia[]
 
   @@map("empleados")
 }
@@ -200,43 +283,48 @@ model Empleado {
 // ==========================================================
 
 model Proveedor {
-  id        Int    @id @default(autoincrement())
+  id        Int      @id @default(autoincrement())
   nombre    String
-  nit       String @unique
+  nit       String   @unique
   contacto  String?
   telefono  String?
-  estado    Boolean @default(true)
+  estado    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("create_up")
   updatedAt DateTime @updatedAt @map("update_up")
 
   lotes     LoteCompra[]
+  licencias Licencia[]
 
   @@map("proveedores")
 }
 
 model LoteCompra {
   id                  Int       @id @default(autoincrement())
+  // Nombre legible generado automáticamente al cargar por Excel (ej. "LOTE-DIADEMAS-2026-001").
+  // Nullable porque los lotes creados antes de la carga masiva (o vía POST /diademas/lote,
+  // /activos/lote manual) no lo tienen. @unique con NULLs no choca entre sí en Postgres.
+  nombre              String?   @unique @map("nombre_lote")
   idProveedor         Int       @map("id_provedor")
   proveedor           Proveedor @relation(fields: [idProveedor], references: [id])
   ordenCompra         String?   @map("orden_de_compra")
   numeroFactura       String?   @map("numero_factura")
-  fechaIngreso         DateTime  @map("fecha_ingreso")
+  fechaIngreso        DateTime  @map("fecha_ingreso")
   fechaInicioGarantia DateTime? @map("fecha_inicio_garantia")
   fechaFinGarantia    DateTime? @map("fecha_final_garantia")
   valorTotal          Decimal?  @map("valor_total") @db.Decimal(14, 2)
 
-  activos             Activo[]
+  activos Activo[]
 
   @@map("lotes_compras")
 }
 
 model CategoriaActivo {
-  id                Int    @id @default(autoincrement())
-  nombreCategoria   String @unique @map("nombre_categoria")
-  descripcion       String?
+  id              Int     @id @default(autoincrement())
+  nombreCategoria String  @unique @map("nombre_categoria")
+  descripcion     String?
 
-  activos           Activo[]
-  tiposActivo       TipoActivo[]
+  activos     Activo[]
+  tiposActivo TipoActivo[]
 
   @@map("categorias_activo")
 }
@@ -257,7 +345,7 @@ model TipoActivo {
   createdAt          DateTime        @default(now()) @map("create_up")
   updatedAt          DateTime        @updatedAt @map("update_up")
 
-  activos            Activo[]
+  activos Activo[]
 
   @@unique([idCategoriaActivo, identificadorPadre])
   @@index([marca, modelo])
@@ -265,10 +353,10 @@ model TipoActivo {
 }
 
 model Estado {
-  id            Int    @id @default(autoincrement())
-  nombreEstado  EstadoActivo @unique @map("nombre_estado")
+  id           Int          @id @default(autoincrement())
+  nombreEstado EstadoActivo @unique @map("nombre_estado")
 
-  activos       Activo[]
+  activos Activo[]
 
   @@map("estados")
 }
@@ -282,7 +370,7 @@ model LoteCarga {
   fechaCarga    DateTime @default(now()) @map("fecha_carga")
   archivoOrigen String?  @map("archivo_origen")
 
-  activos       Activo[]
+  activos Activo[]
 
   @@unique([numero, sede])
   @@map("lotes_carga")
@@ -293,29 +381,35 @@ model LoteCarga {
 // ==========================================================
 
 model Activo {
-  id                    Int       @id @default(autoincrement())
-  numeroActivo          String    @unique @map("numero_activo")
-  idCategoriaActivo     Int       @map("id_categoria_activo")
-  categoria             CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
-  idLoteCompra          Int?      @map("id_lote_compra")
-  loteCompra            LoteCompra? @relation(fields: [idLoteCompra], references: [id])
-  idLoteCarga           Int?      @map("id_lote_carga")
-  loteCarga             LoteCarga? @relation(fields: [idLoteCarga], references: [id])
-  idTipoActivo          Int       @map("id_tipo_activo")
-  tipoActivo            TipoActivo @relation(fields: [idTipoActivo], references: [id])
-  serial                String?   @unique
-  fechaIngreso          DateTime  @map("fecha_ingreso")
-  valorActivo           Decimal?  @map("valor_activo") @db.Decimal(14, 2)
-  valorDescuento        Decimal?  @map("valor_descuento") @db.Decimal(14, 2)
-  idEstado              Int       @map("id_estado")
-  estado                Estado    @relation(fields: [idEstado], references: [id])
-  especificacionesTecnicas Json?  @map("especificaciones_tecnicas") // libre, usado desde Etapa 2
-  createdAt             DateTime  @default(now()) @map("create_up")
-  updatedAt             DateTime  @updatedAt @map("update_up")
+  id                       Int             @id @default(autoincrement())
+  numeroActivo             String          @unique @map("numero_activo")
+  idCategoriaActivo        Int             @map("id_categoria_activo")
+  categoria                CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
+  idLoteCompra             Int?            @map("id_lote_compra")
+  loteCompra               LoteCompra?     @relation(fields: [idLoteCompra], references: [id])
+  idLoteCarga              Int?            @map("id_lote_carga")
+  loteCarga                LoteCarga?      @relation(fields: [idLoteCarga], references: [id])
+  idTipoActivo             Int             @map("id_tipo_activo")
+  tipoActivo               TipoActivo      @relation(fields: [idTipoActivo], references: [id])
+  serial                   String?         @unique
+  fechaIngreso             DateTime        @map("fecha_ingreso")
+  valorActivo              Decimal?        @map("valor_activo") @db.Decimal(14, 2)
+  valorDescuento           Decimal?        @map("valor_descuento") @db.Decimal(14, 2)
+  idEstado                 Int             @map("id_estado")
+  estado                   Estado          @relation(fields: [idEstado], references: [id])
+  especificacionesTecnicas Json?           @map("especificaciones_tecnicas") // libre, usado desde Etapa 2
+  createdAt                DateTime        @default(now()) @map("create_up")
+  updatedAt                DateTime        @updatedAt @map("update_up")
 
-  asignaciones          Asignacion[]
-  solicitudes           Solicitud[]
-  historial             HistorialActivo[]
+  asignaciones             Asignacion[]
+  // Devoluciones donde esta unidad fue la físicamente recibida (coincida o no con la asignada).
+  asignacionesRecibidas    Asignacion[]        @relation("AsignacionActivoRecibido")
+  solicitudes              Solicitud[]
+  historial                HistorialActivo[]
+  // Replaqueteos donde esta unidad es la anterior (dada de baja, permanece así para siempre)
+  // o la nueva (creada al reaparecer y evaluarse la anterior) — ver ReplaqueteoActivo.
+  replaqueteosComoAnterior ReplaqueteoActivo[] @relation("ReplaqueteoAnterior")
+  replaqueteosComoNuevo    ReplaqueteoActivo[] @relation("ReplaqueteoNuevo")
 
   @@index([idTipoActivo, idEstado])
   @@index([idLoteCarga, idTipoActivo])
@@ -328,19 +422,58 @@ model Activo {
 // ==========================================================
 
 model Asignacion {
-  id                    Int       @id @default(autoincrement())
-  idActivo              Int       @map("id_activo")
-  activo                Activo    @relation(fields: [idActivo], references: [id])
-  idEmpleado            Int       @map("id_empleado")
-  empleado              Empleado  @relation(fields: [idEmpleado], references: [id])
-  fechaAsignacion       DateTime  @map("fecha_asignacion")
-  fechaDevolucion       DateTime? @map("fecha_devolucion")
-  observacionesEntrega  String?   @map("observaciones_entrega")
-  observacionesDevolucion String? @map("observaciones_devolucion")
-  estadoDevolucion      EstadoDevolucion? @map("estado_devolucion") // SIN_NOVEDAD = ok, CON_NOVEDAD = dañada (no puede quedar DISPONIBLE)
-  clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion")
-  origenHistorico       Boolean   @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
-  tipoAsignacion        TipoAsignacion @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
+  id                       Int                      @id @default(autoincrement())
+  idActivo                 Int                      @map("id_activo")
+  activo                   Activo                   @relation(fields: [idActivo], references: [id])
+  idEmpleado               Int                      @map("id_empleado")
+  empleado                 Empleado                 @relation(fields: [idEmpleado], references: [id])
+  fechaAsignacion          DateTime                 @map("fecha_asignacion")
+  fechaDevolucion          DateTime?                @map("fecha_devolucion")
+  observacionesEntrega     String?                  @map("observaciones_entrega")
+  observacionesDevolucion  String?                  @map("observaciones_devolucion")
+  estadoDevolucion         EstadoDevolucion?        @map("estado_devolucion") // SIN_NOVEDAD = ok, CON_NOVEDAD = dañada (no puede quedar DISPONIBLE)
+  clasificacionObservacion ClasificacionMovimiento? @map("clasificacion_observacion") // resultado de la devolución (ver AsignacionesService.devolver())
+  origenHistorico          Boolean                  @default(false) @map("origen_historico") // true = viene de la carga inicial de Excel
+  tipoAsignacion           TipoAsignacion           @default(PERMANENTE) @map("tipo_asignacion") // TEMPORAL = asesor aún no contratado formalmente por RRHH
+  // Carga masiva (Excel) que originó esta asignación temporal; null = asignación individual.
+  idCargaTemporal          Int?                     @map("id_carga_temporal")
+  cargaTemporal            CargaTemporal?           @relation(fields: [idCargaTemporal], references: [id])
+
+  // --- Ciclo de vida de devoluciones: identidad de la unidad físicamente entregada ---
+  // idActivoRecibido queda siempre seteado al procesar la devolución: apunta al mismo activo
+  // (idActivo) cuando la unidad coincide/se confirma, o a un activo DISTINTO cuando se entregó
+  // una diadema diferente. NUNCA sustituye a idActivo: la trazabilidad de cuál era la
+  // originalmente asignada se conserva siempre en idActivo.
+  idActivoRecibido    Int?     @map("id_activo_recibido")
+  activoRecibido      Activo?  @relation("AsignacionActivoRecibido", fields: [idActivoRecibido], references: [id])
+  placaCoincide       Boolean? @map("placa_coincide") // null = todavía no procesada
+  diademaFuncional    Boolean? @map("diadema_funcional") // evaluación física al momento de la devolución
+  diademaIdentificada Boolean? @map("diadema_identificada") // solo aplica cuando se devolvió sin placa
+
+  // --- Checklist de inspección de la devolución (evidencia estructurada) ---
+  // Las respuestas del checklist que NO se consultan (problemas de audio/micrófono/conexión,
+  // observaciones de la afectación, descripción de la falla) viven en este JSON, validado por
+  // ChecklistDevolucionDto y escrito solo por el backend. Se replica el mismo criterio que ya usan
+  // HistorialActivo.detalles y Notificacion.datos: JSON para el detalle, columna propia para lo que
+  // se consulta o decide reglas de negocio.
+  checklistDevolucion Json?           @map("checklist_devolucion")
+  //-columnas próprias porque SÍ gobiernan reglas y se reportan:
+  tipoAfectacion      TipoAfectacion? @map("tipo_afectacion") // exige afectacionFisica=true
+  defectoFabricante   Boolean?        @map("defecto_fabricante") // el técnico declara defecto de fábrica; el backend lo cruza con la ventana de garantía del lote
+  placaLegible        Boolean?        @map("placa_legible") // false + funcional => requiere replaqueteado
+
+  // Identificador de operación MOV-AAAA-NNNNNN. Agrupa todos los movimientos, actas e historial
+  // que ocurren en una misma operación; en un CAMBIO, la devolución y la entrega comparten código.
+  codigoOperacion String? @map("codigo_operacion")
+
+  // --- Auditoría del replaquetado de la devolución ---
+  // Solo ADMIN_ACTIVOS_TI puede registrar una placa nueva (ver AsignacionesService.registrarNuevaPlaca
+  // y el replaqueteo inmediato de devolver()). Quedan null cuando la devolución no implicó cambio de placa.
+  placaAnterior    String?         @map("placa_anterior")
+  placaNueva       String?         @map("placa_nueva")
+  idUsuarioPlaca   Int?            @map("id_usuario_placa")
+  usuarioPlaca     UsuarioSistema? @relation("AsignacionesCambioPlaca", fields: [idUsuarioPlaca], references: [id])
+  fechaCambioPlaca DateTime?       @map("fecha_cambio_placa")
 
   // Asignaciones temporales: seguimiento del ciclo de vida
   estadoAsignacion              EstadoAsignacion @default(ASIGNADO) @map("estado_asignacion")
@@ -354,21 +487,25 @@ model Asignacion {
   fechaAprobacion               DateTime?        @map("fecha_aprobacion")
   observacionesAprobacion       String?          @map("observaciones_aprobacion")
 
-  actas                 Acta[]
+  actas                Acta[]
+  solicitudesGeneradas Solicitud[] // BAJA/DESCUENTO/REVISION creadas automáticamente por esta devolución
 
+  @@index([idCargaTemporal])
+  @@index([codigoOperacion])
   @@map("asignaciones")
 }
 
 model Acta {
-  id                  Int       @id @default(autoincrement())
-  idAsignacion        Int       @map("id_asignacion")
-  asignacion          Asignacion @relation(fields: [idAsignacion], references: [id])
-  tipoMovimiento      TipoMovimiento @map("tipo_movimiento")
-  fechaGeneracion     DateTime  @default(now()) @map("fecha_generacion")
-  generadoPorUsuario  Int       @map("generado_por_usuario")
-  usuario             UsuarioSistema @relation(fields: [generadoPorUsuario], references: [id])
-  contenidoActa       String?   @map("contenido_acta") // ruta/URL del PDF generado
-  observaciones       String?
+  id                 Int            @id @default(autoincrement())
+  idAsignacion       Int            @map("id_asignacion")
+  asignacion         Asignacion     @relation(fields: [idAsignacion], references: [id])
+  tipoMovimiento     TipoMovimiento @map("tipo_movimiento")
+  codigoOperacion    String?        @map("codigo_operacion")
+  fechaGeneracion    DateTime       @default(now()) @map("fecha_generacion")
+  generadoPorUsuario Int            @map("generado_por_usuario")
+  usuario            UsuarioSistema @relation(fields: [generadoPorUsuario], references: [id])
+  contenidoActa      String?        @map("contenido_acta") // ruta/URL del PDF generado
+  observaciones      String?
 
   @@map("actas")
 }
@@ -378,21 +515,57 @@ model Acta {
 // ==========================================================
 
 model Solicitud {
-  id                Int             @id @default(autoincrement())
-  idActivo          Int             @map("id_activo")
-  activo            Activo          @relation(fields: [idActivo], references: [id])
-  idUsuarioSolicita Int             @map("id_usuario_solicita")
-  usuarioSolicita   UsuarioSistema  @relation("solicitante", fields: [idUsuarioSolicita], references: [id])
-  idUsuarioAprueba  Int?            @map("id_usuario_aprueba")
-  usuarioAprueba    UsuarioSistema? @relation("aprobador", fields: [idUsuarioAprueba], references: [id])
-  tipoSolicitud     TipoSolicitud   @map("tipo_solicitud")
-  motivo            String
-  estadoSolicitud   EstadoSolicitud @default(PENDIENTE) @map("estado_solicitud")
-  fechaSolicitud    DateTime        @default(now()) @map("fecha_solicitud")
-  fechaRespuesta    DateTime?       @map("fecha_respuesta")
-  observacionesRespuesta String?    @map("observaciones_respuesta")
+  id                     Int             @id @default(autoincrement())
+  idActivo               Int             @map("id_activo")
+  activo                 Activo          @relation(fields: [idActivo], references: [id])
+  idUsuarioSolicita      Int             @map("id_usuario_solicita")
+  usuarioSolicita        UsuarioSistema  @relation("solicitante", fields: [idUsuarioSolicita], references: [id])
+  idUsuarioAprueba       Int?            @map("id_usuario_aprueba")
+  usuarioAprueba         UsuarioSistema? @relation("aprobador", fields: [idUsuarioAprueba], references: [id])
+  tipoSolicitud          TipoSolicitud   @map("tipo_solicitud")
+  motivo                 String
+  estadoSolicitud        EstadoSolicitud @default(PENDIENTE) @map("estado_solicitud")
+  fechaSolicitud         DateTime        @default(now()) @map("fecha_solicitud")
+  fechaRespuesta         DateTime?       @map("fecha_respuesta") // decisión FINAL (nivel único, o nivel 2 si hubo nivel 1)
+  observacionesRespuesta String?         @map("observaciones_respuesta")
 
+  // --- Aprobación en dos niveles (solo cuando idAsignacionOrigen != null) ---
+  // Si esta Solicitud fue generada automáticamente por una devolución irregular
+  // (ver AsignacionesService.devolver()), requiere aprobación de TECNICO_II (nivel 1) antes de
+  // llegar a ADMIN_ACTIVOS_TI/ADMIN_SISTEMA (nivel 2, campos idUsuarioAprueba/fechaRespuesta/
+  // observacionesRespuesta de arriba). Si es null, es una Solicitud manual (POST /solicitudes)
+  // y sigue el flujo de un solo nivel que ya existía, sin cambios.
+  idAsignacionOrigen     Int?            @map("id_asignacion_origen")
+  asignacionOrigen       Asignacion?     @relation(fields: [idAsignacionOrigen], references: [id])
+  idUsuarioApruebaNivel1 Int?            @map("id_usuario_aprueba_nivel1")
+  usuarioApruebaNivel1   UsuarioSistema? @relation("aprobadorNivel1", fields: [idUsuarioApruebaNivel1], references: [id])
+  fechaAprobacionNivel1  DateTime?       @map("fecha_aprobacion_nivel1")
+  observacionesNivel1    String?         @map("observaciones_nivel1")
+
+  @@index([idAsignacionOrigen])
   @@map("solicitudes")
+}
+
+// ==========================================================
+// REPLAQUETEO (reaparición de una unidad ya DADO_DE_BAJA)
+// ==========================================================
+
+// Cuando una diadema ya dada de baja reaparece físicamente y resulta funcional, NO se reactiva
+// su fila (la baja es irreversible, ver activos.service.ts: cambiarEstado()). Se crea un Activo
+// NUEVO con placa nueva y se enlaza aquí a la unidad anterior, preservando ambas: la placa vieja
+// queda para siempre en la fila dada de baja (el unique de numeroActivo evita que se reutilice).
+model ReplaqueteoActivo {
+  id               Int             @id @default(autoincrement())
+  idActivoAnterior Int             @map("id_activo_anterior")
+  activoAnterior   Activo          @relation("ReplaqueteoAnterior", fields: [idActivoAnterior], references: [id])
+  idActivoNuevo    Int             @unique @map("id_activo_nuevo")
+  activoNuevo      Activo          @relation("ReplaqueteoNuevo", fields: [idActivoNuevo], references: [id])
+  motivo           String?
+  idUsuario        Int?            @map("id_usuario")
+  usuario          UsuarioSistema? @relation(fields: [idUsuario], references: [id])
+  fecha            DateTime        @default(now())
+
+  @@map("replaqueteos_activo")
 }
 
 // ==========================================================
@@ -400,15 +573,25 @@ model Solicitud {
 // ==========================================================
 
 model HistorialActivo {
-  id          Int      @id @default(autoincrement())
-  idActivo    Int      @map("id_activo")
-  activo      Activo   @relation(fields: [idActivo], references: [id])
-  idUsuario   Int?     @map("id_usuario")
-  usuario     UsuarioSistema? @relation(fields: [idUsuario], references: [id])
-  accion      String   // "INGRESO", "ASIGNACION", "DEVOLUCION", "SOLICITUD_BAJA", "APROBACION", etc.
-  detalles    Json?
-  fechaAccion DateTime @default(now()) @map("fecha_accion")
+  id              Int             @id @default(autoincrement())
+  idActivo        Int             @map("id_activo")
+  activo          Activo          @relation(fields: [idActivo], references: [id])
+  idUsuario       Int?            @map("id_usuario")
+  usuario         UsuarioSistema? @relation(fields: [idUsuario], references: [id])
+  accion          String // "INGRESO", "ASIGNACION", "DEVOLUCION", "SOLICITUD_BAJA", "APROBACION", etc.
+  // Clasificación del movimiento. Es NULL en las entradas históricas anteriores a esta columna;
+  // es lo que permite filtrar/consultar el historial por tipo de movimiento en vez de inferirlo
+  // del prefijo del texto de `accion` (ver HistorialActivosService).
+  tipoMovimiento  TipoMovimiento? @map("tipo_movimiento")
+  // Agrupador de operación (MOV-AAAA-NNNNNN): el mismo en todas las entradas de una operación,
+  // para poder reconstruir un CAMBIO (salida + entrada) como una sola cosa.
+  codigoOperacion String?         @map("codigo_operacion")
+  detalles        Json?
+  fechaAccion     DateTime        @default(now()) @map("fecha_accion")
 
+  @@index([idActivo, fechaAccion])
+  @@index([tipoMovimiento])
+  @@index([codigoOperacion])
   @@map("historial_activos")
 }
 
@@ -420,99 +603,288 @@ model HistorialActivo {
 // actas-generador). Consecutivo propio (SEDE-DDMMAA-ID), independiente de Acta/HistorialActivo.
 // "version" permite regenerar explícitamente sin duplicar silenciosamente (ver punto 20 del
 // requerimiento: no crear duplicados sin una acción explícita de regeneración).
+// Carga masiva de asignaciones temporales: un formador recibe un grupo de diademas para una
+// campaña (Area). Agrupa/traza las asignaciones; cada asesor tiene su propia acta IT-F-44
+// (ActaDocumento con idRegistro = Asignacion.id). Código TMP-AAAA-NNNN.
+model CargaTemporal {
+  id                Int            @id @default(autoincrement())
+  codigo            String         @unique
+  anio              Int
+  secuencia         Int
+  idArea            Int            @map("id_area")
+  area              Area           @relation(fields: [idArea], references: [id])
+  cedulaFormador    String         @map("cedula_formador")
+  nombreFormador    String         @map("nombre_formador")
+  idUsuario         Int            @map("id_usuario")
+  usuario           UsuarioSistema @relation(fields: [idUsuario], references: [id])
+  totalRegistros    Int            @map("total_registros") // filas de datos del Excel
+  totalAsignaciones Int            @map("total_asignaciones")
+  totalRechazados   Int            @default(0) @map("total_rechazados")
+  // SHA-256 del contenido: impide registrar dos veces la misma carga para la misma campaña.
+  hashArchivo       String         @map("hash_archivo")
+  nombreArchivo     String?        @map("nombre_archivo")
+  createdAt         DateTime       @default(now()) @map("create_up")
+
+  asignaciones Asignacion[]
+
+  @@unique([anio, secuencia])
+  @@unique([hashArchivo, idArea])
+  @@map("cargas_temporales")
+}
+
 model ActaDocumento {
-  id                Int               @id @default(autoincrement())
-  tipoActivo        TipoActivoActa    @map("tipo_activo")
-  tipoOperacion     TipoOperacionActa @map("tipo_operacion")
-  sede              String
-  idRegistro        Int               @map("id_registro")
-  fecha             DateTime
-  consecutivo       String
-  version           Int               @default(1)
+  id                    Int                 @id @default(autoincrement())
+  tipoActivo            TipoActivoActa      @map("tipo_activo")
+  tipoOperacion         TipoOperacionActa   @map("tipo_operacion")
+  // Tipo de movimiento tal como lo define el dominio (ASIGNACION/CAMBIO/DEVOLUCION). Es la copia
+  // que el generador de actas lee para imprimir "TIPO DE MOVIMIENTO" en el PDF: hasta ahora el
+  // PDF no tenía forma de saberlo porque este módulo nunca tocó el enum del dominio.
+  tipoMovimiento        TipoMovimiento?     @map("tipo_movimiento")
+  // Agrupador de operación (MOV-AAAA-NNNNNN), para reencontrar el acta de una devolución dentro
+  // del CAMBIO del que forma parte.
+  codigoOperacion       String?             @map("codigo_operacion")
+  sede                  String
+  idRegistro            Int                 @map("id_registro")
+  fecha                 DateTime
+  consecutivo           String
+  version               Int                 @default(1)
   // La generación real (plantilla -> LibreOffice -> storage) corre en segundo plano y puede
   // tardar ~20s; el registro se crea en PROCESANDO antes de eso y el cliente hace polling a
   // GET /actas-generador/:id/estado. nombreArchivo/rutaArchivo quedan null hasta quedar LISTA.
-  estado            EstadoActaDocumento @default(PROCESANDO)
-  mensajeError      String?           @map("mensaje_error")
-  nombreArchivo     String?           @map("nombre_archivo")
+  estado                EstadoActaDocumento @default(PROCESANDO)
+  mensajeError          String?             @map("mensaje_error")
+  nombreArchivo         String?             @map("nombre_archivo")
   // Ruta RELATIVA a ACTAS_STORAGE_PATH (ej. "actas/2026/09/ACTA-....pdf"). Nunca absoluta: si
   // cambia la ubicación física del almacenamiento no hay que tocar ningún registro.
-  rutaArchivo       String?           @map("ruta_archivo")
-  archivoMimeType   String            @default("application/pdf") @map("archivo_mime_type")
-  archivoTamanoBytes Int?             @map("archivo_tamano_bytes")
-  generadoPorUsuario Int?             @map("generado_por_usuario")
-  usuario           UsuarioSistema?   @relation(fields: [generadoPorUsuario], references: [id])
+  rutaArchivo           String?             @map("ruta_archivo")
+  archivoMimeType       String              @default("application/pdf") @map("archivo_mime_type")
+  archivoTamanoBytes    Int?                @map("archivo_tamano_bytes")
+  generadoPorUsuario    Int?                @map("generado_por_usuario")
+  usuario               UsuarioSistema?     @relation(fields: [generadoPorUsuario], references: [id])
   // Firmas capturadas en el frontend (canvas), guardadas como archivo de imagen (no Base64 en la
   // fila) y referenciadas aquí por ruta RELATIVA a ACTAS_STORAGE_PATH (ej. "firmas/entrega/...").
   // Nullable: las actas históricas y las de tipos/operaciones que no piden firma (ej. devolución)
   // quedan sin estos valores sin romper nada.
-  rutaFirmaQuienEntrega String?        @map("ruta_firma_quien_entrega")
-  rutaFirmaQuienRecibe  String?        @map("ruta_firma_quien_recibe")
-  createdAt         DateTime          @default(now()) @map("create_up")
+  rutaFirmaQuienEntrega String?             @map("ruta_firma_quien_entrega")
+  rutaFirmaQuienRecibe  String?             @map("ruta_firma_quien_recibe")
+  createdAt             DateTime            @default(now()) @map("create_up")
 
   @@unique([tipoActivo, tipoOperacion, consecutivo, version])
   @@map("actas_documentos")
 }
 
 // ==========================================================
+// SEDES
+// ==========================================================
+
+// Catálogo canónico de sedes. Es ADITIVO a propósito: NO reemplaza las columnas de texto
+// existentes (Empleado.sede, LoteCarga.sede, ActaDocumento.sede), que hoy guardan valores sucios
+// y heterogéneos ("CALLE 77", "CALLE 77-2", "772", "BOGOTA", "Bogota", "CALLE 771", "TEMPORAL",
+// y ~9.7k empleados con NULL). Migrar esas columnas a FK obligaría a limpiar NULLs y a decidir
+// qué hacer con valores que no son sedes; con este catálogo se resuelve por SedeAlias al leer y
+// las columnas viejas quedan intactas (cero riesgo para lo que ya funciona).
+//
+// `codigo` es el valor canónico y es el que debe terminar imprimiéndose en el acta; el texto que
+// llega hoy desde el frontend o desde RRHH se resuelve a esta tabla por alias.
+model Sede {
+  id        Int      @id @default(autoincrement())
+  codigo    String   @unique @map("codigo") // "77-1" | "77-2" | "TOBERIN" (canónico, el que va al acta)
+  nombre    String   @map("nombre") // "Tobérín"
+  ciudad    String?  @map("ciudad") // "BARRANQUILLA" | "CALI"
+  estado    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("create_up")
+  updatedAt DateTime @updatedAt @map("update_up")
+
+  alias       SedeAlias[]
+  inventarios ChecklistSede[]
+
+  @@map("sedes")
+}
+
+// Une el texto libre histórico con la Sede canónica. Se puebla con los valores que YA existen en
+// las columnas de texto (ver migración seed_sedes) para que la lectura pueda normalizar sin
+// tener que limpiar los datos originales.
+model SedeAlias {
+  id     Int    @id @default(autoincrement())
+  alias  String @unique @map("alias") // "CALLE 77-2", "772", "BOGOTA", "CALLE 771"...
+  idSede Int    @map("id_sede")
+  sede   Sede   @relation(fields: [idSede], references: [id])
+
+  @@index([idSede])
+  @@map("sedes_alias")
+}
+
+// Consecutivo de operación (MOV-AAAA-NNNNNN), una fila por año. Existe como tabla propia y no
+// como un MAX sobre el texto de los códigos justamente para NO tener que parsear el código con
+// regex: un solo código mal escrito haría fallar el ::int y dejaría sin poder asignar
+// operaciones. `secuencia` es un Int y `anio` es el año, igual que en CargaTemporal.
+model ConsecutivoOperacion {
+  id        Int      @id @default(autoincrement())
+  anio      Int      @unique
+  secuencia Int      @default(0)
+  updatedAt DateTime @updatedAt @map("update_up")
+
+  @@map("consecutivos_operaciones")
+}
+
+// ==========================================================
+// CHECKLIST POR SEDE
+// ==========================================================
+
+// Cabecera de una verificación de inventario físico en una sede. Cada ejecución es una fila
+// nueva (nunca se sobrescribe una anterior): el historial de verificaciones de la sede queda
+// completo y consultable por fecha.
+model ChecklistSede {
+  id              Int                 @id @default(autoincrement())
+  idSede          Int                 @map("id_sede")
+  sede            Sede                @relation(fields: [idSede], references: [id])
+  fecha           DateTime            @default(now())
+  idUsuario       Int                 @map("id_usuario")
+  usuario         UsuarioSistema      @relation(fields: [idUsuario], references: [id])
+  estado          EstadoChecklistSede @default(ABIERTO)
+  observaciones   String?             @map("observaciones")
+  // Agrupador de la operación (MOV-AAAA-NNNNNN) para poder enlazar este checklist con la
+  // devolución/asignación que lo originó, si lo hubo.
+  codigoOperacion String?             @unique @map("codigo_operacion")
+  createdAt       DateTime            @default(now()) @map("create_up")
+  updatedAt       DateTime            @updatedAt @map("update_up")
+
+  items ChecklistSedeItem[]
+
+  @@index([idSede, fecha])
+  @@index([estado])
+  @@map("checklist_sedes")
+}
+
+// Un ítem del checklist. `tipoItem` es un enum (nunca texto libre) y `resultado` es un enum:
+// así se puede consultar "qué ítems se fallaron en la sede X entre dos fechas" sin recorrer
+// texto. La estructura es una tabla hija real, no una columna de texto (requisito explícito).
+model ChecklistSedeItem {
+  id                Int                    @id @default(autoincrement())
+  idChecklistSede   Int                    @map("id_checklist_sede")
+  checklistSede     ChecklistSede          @relation(fields: [idChecklistSede], references: [id])
+  tipoItem          TipoItemChecklistSede  @map("tipo_item")
+  resultado         ResultadoItemChecklist @default(PENDIENTE)
+  observacion       String?
+  // Cuántas unidades se detectaron en este ítem (p.ej. 3 activos con daño físico). Permite que el
+  // dashboard de la sede muestre totales sin abrir cada checklist.
+  cantidadDetectada Int?                   @map("cantidad_detectada")
+  idUsuario         Int?                   @map("id_usuario")
+  usuario           UsuarioSistema?        @relation(fields: [idUsuario], references: [id])
+  fecha             DateTime               @default(now()) @map("fecha")
+
+  @@unique([idChecklistSede, tipoItem])
+  @@index([tipoItem, resultado])
+  @@map("checklist_sede_items")
+}
+
+// ==========================================================
 // LICENCIAS — Control de licenciamiento (dominio independiente de activos físicos)
 // ==========================================================
 
-model Licencia {
-  id                        Int         @id @default(autoincrement())
-  producto                  String      // nombre del software/producto (ej: "Microsoft 365 Business Standard")
-  fabricante                String      // empresa que distribuye la licencia
-  tipoLicencia              TipoLicencia @default(VOLUMEN) @map("tipo_licencia")
-  cantidadAdquirida         Int         @map("cantidad_adquirida")
-  cantidadUtilizada         Int         @default(0) @map("cantidad_utilizada")
-  estado                    EstadoLicencia @default(ACTIVA)
-  fechaAdquisicion          DateTime    @map("fecha_adquisicion")
-  fechaVencimiento          DateTime?   @map("fecha_vencimiento")
-  costo                     Decimal?    @db.Decimal(14, 2)
-  costoRenovacion           Decimal?    @map("costo_renovacion") @db.Decimal(14, 2)
-  idAreaResponsable         Int?        @map("id_area_responsable")
-  areaResponsable           Area?       @relation("AreaResponsableLicencia", fields: [idAreaResponsable], references: [id])
-  campanaResponsable        String?     @map("campana_responsable") // campaña/proceso responsable del costo
-  renovable                 Boolean     @default(true)
-  observaciones             String?
-  createdAt                 DateTime    @default(now()) @map("create_up")
-  updatedAt                 DateTime    @updatedAt @map("update_up")
+model Campana {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique @map("nombre_campana")
+  estado    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("create_up")
+  updatedAt DateTime @updatedAt @map("update_up")
 
-  consumos                  ConsumoLicencia[]
-  renovaciones              RenovacionLicencia[]
+  licencias Licencia[]
+
+  @@map("campanas")
+}
+
+model Licencia {
+  id                    Int            @id @default(autoincrement())
+  producto              String // nombre del software/producto (ej: "Microsoft 365 Business Standard")
+  fabricante            String // empresa que distribuye la licencia
+  tipoLicencia          TipoLicencia   @default(VOLUMEN) @map("tipo_licencia")
+  cantidadAdquirida     Int            @map("cantidad_adquirida")
+  cantidadUtilizada     Int            @default(0) @map("cantidad_utilizada")
+  estado                EstadoLicencia @default(ACTIVA)
+  fechaAdquisicion      DateTime       @map("fecha_adquisicion")
+  fechaVencimiento      DateTime?      @map("fecha_vencimiento")
+  costo                 Decimal?       @db.Decimal(14, 2)
+  costoRenovacion       Decimal?       @map("costo_renovacion") @db.Decimal(14, 2)
+  idAreaResponsable     Int?           @map("id_area_responsable")
+  areaResponsable       Area?          @relation("AreaResponsableLicencia", fields: [idAreaResponsable], references: [id])
+  idCampanaResponsable  Int?           @map("id_campana_responsable")
+  campanaResponsableRel Campana?       @relation(fields: [idCampanaResponsable], references: [id])
+  /// @deprecated usar idCampanaResponsable. Se conserva por compatibilidad con el frontend actual.
+  campanaResponsable    String?        @map("campana_responsable") // campaña/proceso responsable del costo
+  idProveedor           Int?           @map("id_proveedor")
+  proveedor             Proveedor?     @relation(fields: [idProveedor], references: [id])
+  renovable             Boolean        @default(true)
+  observaciones         String?
+  createdAt             DateTime       @default(now()) @map("create_up")
+  updatedAt             DateTime       @updatedAt @map("update_up")
+
+  consumos     ConsumoLicencia[]
+  renovaciones RenovacionLicencia[]
 
   @@index([estado, fechaVencimiento])
   @@index([idAreaResponsable])
+  @@index([idCampanaResponsable])
+  @@index([idProveedor])
+  @@index([producto])
   @@map("licencias")
 }
 
 model ConsumoLicencia {
-  id                Int       @id @default(autoincrement())
-  idLicencia        Int       @map("id_licencia")
-  licencia          Licencia  @relation(fields: [idLicencia], references: [id])
-  idEmpleado        Int       @map("id_empleado")
-  empleado          Empleado  @relation(fields: [idEmpleado], references: [id])
-  fechaAsignacion   DateTime  @default(now()) @map("fecha_asignacion")
-  fechaLiberacion   DateTime? @map("fecha_liberacion")
-  activo            Boolean   @default(true) // true = đang sử dụng, false = đã giải phóng
-  observaciones     String?
+  id              Int       @id @default(autoincrement())
+  idLicencia      Int       @map("id_licencia")
+  licencia        Licencia  @relation(fields: [idLicencia], references: [id])
+  idEmpleado      Int       @map("id_empleado")
+  empleado        Empleado  @relation(fields: [idEmpleado], references: [id])
+  fechaAsignacion DateTime  @default(now()) @map("fecha_asignacion")
+  fechaLiberacion DateTime? @map("fecha_liberacion")
+  activo          Boolean   @default(true) // true = en uso, false = liberado
+  observaciones   String?
 
-  @@unique([idLicencia, idEmpleado])
+  // La unicidad (id_licencia, id_empleado) se aplica solo sobre consumos activos mediante
+  // un indice parcial creado en la migracion: consumo_licencias_activo_unico.
+  // Prisma no modela indices parciales, por eso no aparece aqui como @@unique.
   @@index([idLicencia, activo])
   @@map("consumo_licencias")
 }
 
 model RenovacionLicencia {
-  id                      Int       @id @default(autoincrement())
-  idLicencia              Int       @map("id_licencia")
-  licencia                Licencia  @relation(fields: [idLicencia], references: [id])
-  fechaRenovacion         DateTime  @default(now()) @map("fecha_renovacion")
-  costoRenovacion         Decimal   @map("costo_renovacion") @db.Decimal(14, 2)
-  fechaVencimientoNueva   DateTime  @map("fecha_vencimiento_nueva")
-  idUsuarioRegistrador    Int?      @map("id_usuario_registrador")
-  usuarioRegistrador      UsuarioSistema? @relation(fields: [idUsuarioRegistrador], references: [id])
-  observaciones           String?
+  id                    Int             @id @default(autoincrement())
+  idLicencia            Int             @map("id_licencia")
+  licencia              Licencia        @relation(fields: [idLicencia], references: [id])
+  fechaRenovacion       DateTime        @default(now()) @map("fecha_renovacion")
+  costoRenovacion       Decimal         @map("costo_renovacion") @db.Decimal(14, 2)
+  fechaVencimientoNueva DateTime        @map("fecha_vencimiento_nueva")
+  idUsuarioRegistrador  Int?            @map("id_usuario_registrador")
+  usuarioRegistrador    UsuarioSistema? @relation(fields: [idUsuarioRegistrador], references: [id])
+  observaciones         String?
 
   @@index([idLicencia, fechaRenovacion])
   @@map("renovaciones_licencias")
+}
+
+// ==========================================================
+// NOTIFICACIONES (tiempo real vía WebSocket + persistidas para historial/badge)
+// ==========================================================
+
+// Notificación dirigida a UN usuario puntual (no a un rol/pool): se crea una fila por cada
+// destinatario real, tanto si se originó como aviso a un usuario concreto (ej. "tu solicitud fue
+// aprobada") como si vino de un abanico a todos los usuarios de un rol (ej. "nueva solicitud
+// pendiente" a cada TECNICO_II activo) — así cada quien tiene su propio estado de leída/no leída
+// y el badge no depende de que el usuario esté conectado por WebSocket en ese momento.
+model Notificacion {
+  id            Int            @id @default(autoincrement())
+  idUsuario     Int            @map("id_usuario")
+  usuario       UsuarioSistema @relation(fields: [idUsuario], references: [id])
+  tipo          String // ej. "SOLICITUD_PENDIENTE_NIVEL1", "SOLICITUD_PENDIENTE_FINAL", "SOLICITUD_RESUELTA"
+  titulo        String
+  mensaje       String
+  // Datos libres para que el frontend arme el link/acción (ej. { idSolicitud, idActivo }), sin
+  // que el modelo tenga que anticipar cada forma posible de notificación.
+  datos         Json?
+  leida         Boolean        @default(false)
+  fechaCreacion DateTime       @default(now()) @map("fecha_creacion")
+
+  @@index([idUsuario, leida])
+  @@map("notificaciones")
 }

@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class UpdateUsuarioDto {
   @IsOptional()
@@ -8,4 +8,9 @@ export class UpdateUsuarioDto {
   @IsOptional()
   @IsEmail()
   email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(5, { message: 'El documento debe tener al menos 5 caracteres' })
+  documento?: string;
 }

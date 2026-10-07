@@ -17,7 +17,7 @@ export class ActasGeneradorController {
   // Responde de inmediato (no espera la conversión a PDF, que puede tardar ~20s): el registro
   // queda en estado "PROCESANDO" y el cliente hace polling a GET :id/estado hasta que quede
   // "LISTA" (o "ERROR").
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   @Post('generar')
   generar(@Body() dto: GenerarActaDto, @CurrentUser() user: AuthenticatedUser) {
     return this.actasGeneradorService.generarActa(dto, user.id);
@@ -26,7 +26,7 @@ export class ActasGeneradorController {
   // Mismo nivel de acceso que la generación, porque el acta es el mismo documento sensible.
   // El rol INVITADO queda fuera a propósito: solo tiene acceso de consulta a los endpoints sin
   // restricción de rol.
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   @Get(':id/estado')
   estado(@Param('id', ParseIntPipe) id: number) {
     return this.actasGeneradorService.obtenerEstado(id);
@@ -34,7 +34,7 @@ export class ActasGeneradorController {
 
   // Lectura de solo el archivo ya generado (no vuelve a generar nada). Falla con 409 si el acta
   // todavía está en PROCESANDO o terminó en ERROR (ver :id/estado).
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   @Get(':id/archivo')
   async descargarArchivo(@Param('id', ParseIntPipe) id: number, @Res({ passthrough: true }) res: Response) {
     // El cliente solo manda el id del acta; la ruta sale de la BD y se resuelve contra

@@ -68,6 +68,20 @@ export class EmpleadosService {
           }
         : {}),
       ...(dto.estadoLaboral ? { estadoLaboral: dto.estadoLaboral } : {}),
+      // Uso "asignación": excluye empleados que ya tengan un activo sin devolver de esta
+      // categoría (misma regla que AsignacionesService.validarExclusividadPorCategoria()).
+      ...(dto.idCategoriaActivoDisponible
+        ? {
+            NOT: {
+              asignaciones: {
+                some: {
+                  fechaDevolucion: null,
+                  activo: { idCategoriaActivo: dto.idCategoriaActivoDisponible },
+                },
+              },
+            },
+          }
+        : {}),
     };
 
     const [items, total] = await Promise.all([

@@ -16,7 +16,7 @@ export class UsuariosController {
   }
 
   @Get('formadores')
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   findFormadores() {
     return this.usuariosService.findFormadores();
   }
@@ -29,6 +29,11 @@ export class UsuariosController {
   @Patch(':id/desactivar')
   desactivar(@Param('id', ParseIntPipe) id: number) {
     return this.usuariosService.desactivar(id);
+  }
+
+  @Patch(':id/activar')
+  activar(@Param('id', ParseIntPipe) id: number) {
+    return this.usuariosService.activar(id);
   }
 
   @Patch(':id')

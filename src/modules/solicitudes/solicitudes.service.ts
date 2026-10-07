@@ -1,7 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoActivo, EstadoSolicitud, TipoSolicitud } from '@prisma/client';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { EstadoActivo, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../shared/mail/mail.service';
+import { RolNombre } from '../../common/enums/rol.enum';
+import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 
@@ -9,12 +11,110 @@ import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 // Se resuelve dinámicamente en vez de hardcodear un id de usuario.
 const CORREO_ADMIN_ACTIVOS_TI = 'admin.activos.ti@tuempresa.com'; // TODO: mover a configuración/BD
 
+// "Administrador de Activos" para efectos de aprobación final: ambos roles pueden resolver de
+// forma definitiva (ver @Roles(...) en solicitudes.controller.ts).
+const ROLES_ADMIN_ACTIVO = [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA] as const;
+
+/** Solo TECNICO (nivel 1) exige el visto bueno de TECNICO_II antes de llegar al Administrador de
+ * Activos. Cualquier otro rol autorizado a registrar una devolución (TECNICO_II, ADMIN_ACTIVOS_TI)
+ * ya tiene autoridad suficiente para saltarse ese paso — no tiene sentido pedirle a alguien que
+ * se apruebe la solicitud a sí mismo. */
+function requiereAprobacionNivel1(rol: RolNombre): boolean {
+  return rol === RolNombre.TECNICO;
+}
+
+function esAdminActivo(rol: RolNombre): boolean {
+  return (ROLES_ADMIN_ACTIVO as readonly RolNombre[]).includes(rol);
+}
+
 @Injectable()
 export class SolicitudesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
+    private readonly notificaciones: NotificacionesService,
   ) {}
+
+  /**
+   * Crea una Solicitud dentro de la transacción del llamador (usada por
+   * AsignacionesService.devolver() para BAJA/DESCUENTO/REVISION automáticas). A diferencia de
+   * create(), no valida "solicitud pendiente duplicada" (la asignación de origen ya solo puede
+   * procesar su devolución una vez, ver fechaDevolucion).
+   *
+   * El nivel de aprobación con el que nace depende de quién registró la devolución
+   * (`rolSolicitante`): un TECNICO (nivel 1) exige el visto bueno de TECNICO_II; un TECNICO_II
+   * que registra su propia devolución salta directo a la cola del Administrador de Activos; y un
+   * Administrador de Activos que la registra queda resuelta (y aplicada) de inmediato.
+   */
+  async crearParaTx(
+    tx: Prisma.TransactionClient,
+    data: {
+      idActivo: number;
+      idUsuarioSolicita: number;
+      tipoSolicitud: TipoSolicitud;
+      motivo: string;
+      idAsignacionOrigen: number;
+    },
+    rolSolicitante: RolNombre,
+  ) {
+    const ahora = new Date();
+    const datosCreacion: Prisma.SolicitudUncheckedCreateInput = { ...data };
+
+    if (esAdminActivo(rolSolicitante)) {
+      datosCreacion.estadoSolicitud = EstadoSolicitud.APROBADA;
+      datosCreacion.idUsuarioApruebaNivel1 = data.idUsuarioSolicita;
+      datosCreacion.fechaAprobacionNivel1 = ahora;
+      datosCreacion.observacionesNivel1 = 'Aprobación automática: la devolución la registró el propio Administrador de Activos.';
+      datosCreacion.idUsuarioAprueba = data.idUsuarioSolicita;
+      datosCreacion.fechaRespuesta = ahora;
+      datosCreacion.observacionesRespuesta = 'Aprobación automática: la devolución la registró el propio Administrador de Activos.';
+    } else if (!requiereAprobacionNivel1(rolSolicitante)) {
+      datosCreacion.estadoSolicitud = EstadoSolicitud.APROBADA_NIVEL_1;
+      datosCreacion.idUsuarioApruebaNivel1 = data.idUsuarioSolicita;
+      datosCreacion.fechaAprobacionNivel1 = ahora;
+      datosCreacion.observacionesNivel1 = 'Aprobación de primer nivel automática: la devolución la registró un técnico nivel 2.';
+    }
+    // Si requiere nivel 1 (TECNICO), no se toca nada: nace PENDIENTE (default del schema).
+
+    const solicitud = await tx.solicitud.create({ data: datosCreacion });
+
+    if (esAdminActivo(rolSolicitante)) {
+      await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, data.idActivo);
+    }
+
+    if (requiereAprobacionNivel1(rolSolicitante)) {
+      await this.notificaciones.notificarRol(RolNombre.TECNICO_II, {
+        tipo: 'SOLICITUD_PENDIENTE_NIVEL1',
+        titulo: `Nueva solicitud de ${data.tipoSolicitud.toLowerCase()} pendiente de aprobación`,
+        mensaje: data.motivo,
+        datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: data.tipoSolicitud },
+      });
+    } else if (!esAdminActivo(rolSolicitante)) {
+      for (const rolAdmin of ROLES_ADMIN_ACTIVO) {
+        await this.notificaciones.notificarRol(rolAdmin, {
+          tipo: 'SOLICITUD_PENDIENTE_FINAL',
+          titulo: `Solicitud de ${data.tipoSolicitud.toLowerCase()} lista para tu decisión final`,
+          mensaje: `Ya cuenta con la aprobación de primer nivel. ${data.motivo}`,
+          datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: data.tipoSolicitud },
+        });
+      }
+    }
+
+    return solicitud;
+  }
+
+  /** Efecto físico de una BAJA/REVISION aprobada sobre el activo — compartido entre la
+   * resolución manual (resolver(), más abajo) y la auto-aprobación de crearParaTx() de arriba. */
+  private async aplicarEfectoAprobacion(tx: Prisma.TransactionClient, tipo: TipoSolicitud, idActivo: number): Promise<void> {
+    if (tipo === TipoSolicitud.BAJA) {
+      const estadoBaja = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DADO_DE_BAJA } });
+      await tx.activo.update({ where: { id: idActivo }, data: { idEstado: estadoBaja.id } });
+    }
+    if (tipo === TipoSolicitud.REVISION) {
+      const estadoDisponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
+      await tx.activo.update({ where: { id: idActivo }, data: { idEstado: estadoDisponible.id } });
+    }
+  }
 
   async create(dto: CreateSolicitudDto, usuarioId: number) {
     const activo = await this.prisma.activo.findUnique({
@@ -63,6 +163,15 @@ export class SolicitudesService {
        <p>Motivo: ${dto.motivo}</p>`,
     );
 
+    for (const rolAdmin of ROLES_ADMIN_ACTIVO) {
+      await this.notificaciones.notificarRol(rolAdmin, {
+        tipo: 'SOLICITUD_PENDIENTE_FINAL',
+        titulo: `Nueva solicitud de ${dto.tipoSolicitud.toLowerCase()}`,
+        mensaje: `Activo ${activo.numeroActivo} — ${dto.motivo}`,
+        datos: { idSolicitud: solicitud.id, idActivo: dto.idActivo, tipoSolicitud: dto.tipoSolicitud },
+      });
+    }
+
     return solicitud;
   }
 
@@ -72,6 +181,106 @@ export class SolicitudesService {
 
   async rechazar(solicitudId: number, usuarioAprobadorId: number, dto: ResolverSolicitudDto) {
     return this.resolver(solicitudId, usuarioAprobadorId, EstadoSolicitud.RECHAZADA, dto);
+  }
+
+  /**
+   * Aprobación de primer nivel (TECNICO_II), solo para Solicitudes generadas automáticamente
+   * por una devolución irregular (idAsignacionOrigen != null). No cambia el estado del activo
+   * todavía: solo habilita que ADMIN_ACTIVOS_TI/ADMIN_SISTEMA la resuelva de forma final
+   * (aprobar()/rechazar() de arriba). Rechazar en este nivel SÍ termina el proceso (no llega al
+   * administrador) — usa resolver() con RECHAZADA para eso, no este método.
+   */
+  async aprobarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto) {
+    const solicitud = await this.prisma.solicitud.findUnique({ where: { id: solicitudId } });
+    if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+    if (!solicitud.idAsignacionOrigen) {
+      throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
+    }
+    if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
+      throw new BadRequestException('Esta solicitud ya no está pendiente de aprobación de primer nivel');
+    }
+
+    const actualizada = await this.prisma.solicitud.update({
+      where: { id: solicitudId },
+      data: {
+        estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1,
+        idUsuarioApruebaNivel1: usuarioId,
+        fechaAprobacionNivel1: new Date(),
+        observacionesNivel1: dto.observacionesRespuesta,
+      },
+    });
+
+    // Gap detectado: hasta ahora nadie se enteraba de que una solicitud quedó lista para la
+    // decisión final — el Administrador de Activos solo la encontraba haciendo polling manual.
+    for (const rolAdmin of ROLES_ADMIN_ACTIVO) {
+      await this.notificaciones.notificarRol(rolAdmin, {
+        tipo: 'SOLICITUD_PENDIENTE_FINAL',
+        titulo: `Solicitud de ${actualizada.tipoSolicitud.toLowerCase()} lista para tu decisión final`,
+        mensaje: `Aprobada en primer nivel. ${actualizada.motivo}`,
+        datos: { idSolicitud: actualizada.id, idActivo: actualizada.idActivo, tipoSolicitud: actualizada.tipoSolicitud },
+      });
+    }
+
+    return actualizada;
+  }
+
+  /** Rechazo de primer nivel: termina el proceso aquí mismo, no llega al Administrador de Activos. */
+  async rechazarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto) {
+    const solicitud = await this.prisma.solicitud.findUnique({
+      where: { id: solicitudId },
+      include: { activo: true, usuarioSolicita: true },
+    });
+    if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+    if (!solicitud.idAsignacionOrigen) {
+      throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
+    }
+    if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
+      throw new BadRequestException('Esta solicitud ya no está pendiente de aprobación de primer nivel');
+    }
+
+    const actualizada = await this.prisma.$transaction(async (tx) => {
+      const solicitudActualizada = await tx.solicitud.update({
+        where: { id: solicitudId },
+        data: {
+          estadoSolicitud: EstadoSolicitud.RECHAZADA,
+          idUsuarioApruebaNivel1: usuarioId,
+          fechaAprobacionNivel1: new Date(),
+          observacionesNivel1: dto.observacionesRespuesta,
+          // Se dejan también los campos de decisión final para que quede claro, consultando
+          // solo esos campos, que el proceso terminó (sin necesidad de mirar el nivel 1 aparte).
+          idUsuarioAprueba: usuarioId,
+          fechaRespuesta: new Date(),
+          observacionesRespuesta: dto.observacionesRespuesta,
+        },
+      });
+
+      await tx.historialActivo.create({
+        data: {
+          idActivo: solicitud.idActivo,
+          idUsuario: usuarioId,
+          accion: 'SOLICITUD_RECHAZADA_NIVEL_1',
+          detalles: { idSolicitud: solicitudId, observaciones: dto.observacionesRespuesta },
+        },
+      });
+
+      return solicitudActualizada;
+    });
+
+    await this.mail.enviar(
+      solicitud.usuarioSolicita.email,
+      `Tu solicitud de ${solicitud.tipoSolicitud.toLowerCase()} fue rechazada`,
+      `<p>La solicitud para el activo <b>${solicitud.activo.numeroActivo}</b> fue rechazada en la revisión de primer nivel.</p>
+       <p>Observaciones: ${dto.observacionesRespuesta ?? '-'}</p>`,
+    );
+
+    await this.notificaciones.notificarUsuario(solicitud.idUsuarioSolicita, {
+      tipo: 'SOLICITUD_RECHAZADA',
+      titulo: `Tu solicitud de ${solicitud.tipoSolicitud.toLowerCase()} fue rechazada`,
+      mensaje: `Activo ${solicitud.activo.numeroActivo} — rechazada en la revisión de primer nivel. ${dto.observacionesRespuesta ?? ''}`.trim(),
+      datos: { idSolicitud: solicitudId, idActivo: solicitud.idActivo, tipoSolicitud: solicitud.tipoSolicitud },
+    });
+
+    return actualizada;
   }
 
   private async resolver(
@@ -85,7 +294,17 @@ export class SolicitudesService {
       include: { activo: true, usuarioSolicita: true },
     });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
-    if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
+
+    // Las solicitudes generadas por una devolución (idAsignacionOrigen != null) exigen que
+    // TECNICO_II ya haya dado el visto bueno de primer nivel antes de que el Administrador de
+    // Activos pueda resolverlas de forma final.
+    if (solicitud.idAsignacionOrigen && solicitud.estadoSolicitud === EstadoSolicitud.PENDIENTE) {
+      throw new ForbiddenException(
+        'Esta solicitud requiere primero la aprobación de primer nivel (TECNICO_II) — ver PATCH /solicitudes/:id/aprobar-nivel1',
+      );
+    }
+    const estadoResoluble = solicitud.idAsignacionOrigen ? EstadoSolicitud.APROBADA_NIVEL_1 : EstadoSolicitud.PENDIENTE;
+    if (solicitud.estadoSolicitud !== estadoResoluble) {
       throw new BadRequestException('Esta solicitud ya fue resuelta anteriormente');
     }
 
@@ -100,15 +319,10 @@ export class SolicitudesService {
         },
       });
 
-      // Si se aprueba una BAJA -> el activo pasa a DADO_DE_BAJA (irreversible desde aquí en adelante)
-      if (decision === EstadoSolicitud.APROBADA && solicitud.tipoSolicitud === TipoSolicitud.BAJA) {
-        const estadoBaja = await tx.estado.findUniqueOrThrow({
-          where: { nombreEstado: EstadoActivo.DADO_DE_BAJA },
-        });
-        await tx.activo.update({
-          where: { id: solicitud.idActivo },
-          data: { idEstado: estadoBaja.id },
-        });
+      // Si se aprueba BAJA -> DADO_DE_BAJA; si se aprueba REVISION -> vuelve a DISPONIBLE
+      // (ver aplicarEfectoAprobacion, compartido con la auto-aprobación de crearParaTx()).
+      if (decision === EstadoSolicitud.APROBADA) {
+        await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, solicitud.idActivo);
       }
 
       await tx.historialActivo.create({
@@ -130,13 +344,43 @@ export class SolicitudesService {
        <p>Observaciones: ${dto.observacionesRespuesta ?? '-'}</p>`,
     );
 
+    await this.notificaciones.notificarUsuario(solicitud.idUsuarioSolicita, {
+      tipo: 'SOLICITUD_RESUELTA',
+      titulo: `Tu solicitud de ${solicitud.tipoSolicitud.toLowerCase()} fue ${decision.toLowerCase()}`,
+      mensaje: `Activo ${solicitud.activo.numeroActivo}. ${dto.observacionesRespuesta ?? ''}`.trim(),
+      datos: { idSolicitud: solicitudId, idActivo: solicitud.idActivo, tipoSolicitud: solicitud.tipoSolicitud, decision },
+    });
+
     return resultado;
   }
 
+  /**
+   * Cola accionable por ADMIN_ACTIVOS_TI: solicitudes manuales pendientes (idAsignacionOrigen
+   * null, un solo nivel) + solicitudes de devolución que ya pasaron el nivel 1 y esperan la
+   * aprobación final. Las que todavía esperan nivel 1 NO aparecen aquí — ver findPendientesNivel1().
+   */
   async findPendientes() {
     return this.prisma.solicitud.findMany({
-      where: { estadoSolicitud: EstadoSolicitud.PENDIENTE },
+      where: {
+        OR: [
+          { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
+          { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
+        ],
+      },
       include: { activo: true, usuarioSolicita: { select: { id: true, email: true } } },
+      orderBy: { fechaSolicitud: 'asc' },
+    });
+  }
+
+  /** Cola accionable por TECNICO_II: solicitudes generadas por una devolución, sin resolver aún. */
+  async findPendientesNivel1() {
+    return this.prisma.solicitud.findMany({
+      where: { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } },
+      include: {
+        activo: true,
+        usuarioSolicita: { select: { id: true, email: true } },
+        asignacionOrigen: { include: { empleado: true } },
+      },
       orderBy: { fechaSolicitud: 'asc' },
     });
   }

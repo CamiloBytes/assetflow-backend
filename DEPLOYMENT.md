@@ -31,10 +31,9 @@ Servidor
 | Componente | Versión / detalle |
 |---|---|
 | Sistema operativo | Linux (Ubuntu 22.04+/Debian 12+ recomendado) o Windows Server 2019+ |
-| Node.js | 20.x LTS o superior (probado en desarrollo con 24.x) |
-| Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`) |
+| Node.js | 24.x (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24-bookworm-slim`) |
+| Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`). Los ajustes de pnpm (`allowBuilds`, `overrides`) viven en `pnpm-workspace.yaml`, no en `package.json` |
 | PostgreSQL | 14 o superior |
-| LibreOffice | 7.x o superior, en **modo headless** (ver sección 6) |
 | Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
 | Usuario del sistema | Un usuario dedicado sin privilegios de administrador/root (ver sección 4) |
 | Acceso a internet | Solo necesario en el servidor de build/CI para `pnpm install`; el servidor de producción puede no tenerlo si se despliega un `dist/` + `node_modules/` ya construidos |
@@ -129,8 +128,12 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
-| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH (funcionalidad aparte, solo lectura) |
-| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo |
+| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH. Es una ruta del **servidor** leída al arrancar; si no se define, la sincronización falla (configuración confiable, no la expone ningún cliente) |
+| `IMPORTES_XLSX_PATH` | No | Carpeta del servidor desde la que se resuelven las rutas de los Excel de carga. Por defecto `uploads/importaciones`. **Las rutas que manda el cliente solo pueden caer dentro de esta carpeta**: el backend rechaza absolutas, `..` y extensiones distintas de `.xlsx` |
+| `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
+| `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
+| `SEED_ADMIN_PASSWORD` | Solo al ejecutar el seed | Mínimo 12 caracteres. Sin ella el seed aborta: no existe contraseña por defecto para el admin |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo. El transporte **exige TLS**: `MAIL_PORT=587` hace STARTTLS y `465` usa TLS implícito. Si el servidor SMTP no anuncia STARTTLS el envío falla en vez de mandar las credenciales en claro |
 
 Ejemplo Linux:
 
@@ -170,67 +173,59 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 ---
 
-## 6. LibreOffice (conversión de actas a PDF)
+## 6. Generación de actas (PDF) — ya NO requiere LibreOffice
 
-El generador de actas rellena la plantilla `.xlsx` oficial y usa **LibreOffice en modo headless**
-para convertirla a PDF, preservando el diseño exacto de la plantilla (márgenes, escala, logo).
+El generador de actas antes rellenaba la plantilla `.xlsx` oficial y usaba LibreOffice en modo
+headless para convertirla a PDF (~20s por acta, porque arrancar LibreOffice desde cero domina el
+tiempo). Esto cambió: el PDF se dibuja directamente en código (pdfmake,
+`src/modules/actas-generador/pdf/`), toma milisegundos, y **el servidor ya no necesita tener
+LibreOffice instalado** — si lo instalaste para una versión anterior del backend, puede
+desinstalarse sin problema.
 
-### Instalación
-
-**Linux (Debian/Ubuntu):**
-```bash
-sudo apt update
-sudo apt install libreoffice --no-install-recommends
-```
-
-**Windows Server:** descargar el instalador desde https://www.libreoffice.org/download/ e
-instalarlo con las opciones por defecto. Anotar la ruta del ejecutable
-(típicamente `C:\Program Files\LibreOffice\program\soffice.exe`).
-
-### Verificación
-
-```bash
-libreoffice --version
-# LibreOffice 7.x.x.x ...
-```
-
-Verificar que funciona en modo headless (esto es lo que realmente usa el backend):
-
-```bash
-echo "prueba" > /tmp/prueba.txt
-libreoffice --headless --convert-to pdf --outdir /tmp /tmp/prueba.txt
-ls /tmp/prueba.pdf   # debe existir
-```
-
-Si esto falla, el backend fallará igual al generar cualquier acta — resolver esto ANTES de
-considerar el despliegue terminado.
-
-### Cómo lo invoca el backend
-
-`PdfService` (`src/modules/actas-generador/services/pdf.service.ts`) ejecuta:
-
-```
-libreoffice --headless --norestore -env:UserInstallation=file://<perfil-temporal-único>
-            --convert-to pdf --outdir <directorio-temporal> <archivo.xlsx>
-```
-
-- **Usuario:** el mismo usuario del sistema que ejecuta el proceso Node (sección 4) — no requiere
-  privilegios adicionales.
-- **Perfil de usuario:** se crea uno temporal y único por cada conversión
-  (`-env:UserInstallation=...`), dentro del directorio temporal de esa generación, para que
-  conversiones concurrentes no se bloqueen entre sí compartiendo perfil. Se borra automáticamente
-  al terminar.
-- **Directorio temporal usado:** `ACTAS_TEMP_PATH` (o `<ACTAS_STORAGE_PATH>/.tmp` si no se define) —
-  ver sección 8.
-- **Nota sobre entornos con LibreOffice instalado como snap (algunas distros Linux):** el
-  confinamiento del snap puede impedir leer/escribir fuera del árbol `$HOME` del usuario. Si el
-  servidor usa el paquete snap, verificar que `ACTAS_STORAGE_PATH`/`ACTAS_TEMP_PATH` estén dentro
-  de un directorio accesible para ese confinamiento, o instalar LibreOffice desde el paquete nativo
-  de la distribución (`apt`/`dnf`) en vez del snap para evitar esta restricción.
+Las fuentes (`pdf/fonts/*.ttf`) y el logo (`pdf/assets/logo-atlantic.png`) que usa el generador
+van empaquetados dentro del propio backend (`nest-cli.json` los copia a `dist/` en el build) —
+no hay nada adicional que instalar en el servidor para esto. Los `.xlsx` oficiales en
+`src/modules/actas-generador/templates/` se conservan solo como referencia de diseño; el código
+no los lee.
 
 ---
 
 ## 7. Instalación y ejecución del backend
+
+### Opción recomendada: Docker Compose en servidor Linux
+
+El archivo `docker-compose.yml` publica el backend únicamente en la interfaz local del
+servidor (`127.0.0.1:3001` por defecto). PostgreSQL no tiene ningún puerto publicado: solo
+puede recibir conexiones del contenedor del backend en la red interna de Docker. El frontend
+debe consumir la API mediante un proxy inverso del servidor, por ejemplo
+`https://intranet.miempresa.com/api` hacia `http://127.0.0.1:3001/api`.
+
+```bash
+cd /opt/aqi-assesflow/backend
+cp .env.docker.example .env
+# Editar .env: secretos, CORS_ORIGIN y rutas persistentes.
+sudo mkdir -p /var/lib/aqi-assesflow/postgres /var/lib/aqi-assesflow/storage
+sudo chown -R 999:999 /var/lib/aqi-assesflow/postgres
+
+docker compose up -d --build
+docker compose ps
+docker compose logs -f backend
+```
+
+El contenedor ejecuta `prisma migrate deploy` antes de iniciar NestJS. No usar `prisma migrate
+dev` en este entorno. Respaldar conjuntamente `/var/lib/aqi-assesflow/postgres` (o usar
+`pg_dump`) y `/var/lib/aqi-assesflow/storage`; no borrar esas rutas al actualizar la imagen.
+
+El proceso corre como el usuario sin privilegios `aqi` (uid 1001), no como root: un RCE en la
+API da control del proceso y no del contenedor. Solo `/var/lib/aqi-assesflow/storage` es
+escribible; el resto de la imagen es de lectura.
+
+El healthcheck consulta `GET /api/v1/health` (público y sin datos de negocio). No usar
+`/api/docs` para esto: Swagger no se sirve en producción salvo con `ENABLE_SWAGGER=true`.
+
+Si se necesita que otro contenedor del mismo servidor consuma el backend directamente, se puede
+usar la red `aqi-internal` y el nombre `backend:3000`; los navegadores, sin embargo, deben llegar
+a través del proxy inverso porque no pueden resolver esa red Docker.
 
 ```bash
 # 1. Copiar el código al directorio de aplicación (git clone, o copiar el artefacto de build)
@@ -252,6 +247,8 @@ pnpm exec prisma generate
 pnpm exec prisma migrate deploy      # NO usar "migrate dev" en producción
 
 # 6. (primera vez) sembrar catálogos base (roles, categoría Diademas, estados...)
+#    REQUIERE SEED_ADMIN_PASSWORD en el .env (mínimo 12 caracteres): el seed aborta si falta,
+#    porque no existe contraseña por defecto para el usuario administrador.
 pnpm exec prisma db seed
 
 # 7. Compilar
@@ -437,8 +434,8 @@ curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \
 file /tmp/prueba-descarga.pdf   # debe decir "PDF document"
 ```
 
-Si el paso 3 falla con un error de LibreOffice, revisar la sección 6. Si falla con un error de
-permisos de almacenamiento, revisar la sección 4.
+Si el paso 3 falla, revisar el `mensajeError` del acta (`GET /actas-generador/:id/estado`) y la
+sección 6. Si falla con un error de permisos de almacenamiento, revisar la sección 4.
 
 ---
 

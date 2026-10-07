@@ -173,6 +173,30 @@ export class StorageService implements OnModuleInit {
     }
   }
 
+  /** Lee un archivo ya guardado (ej. la firma del perfil de un usuario). */
+  async leer(rutaRelativa: string): Promise<Buffer> {
+    return fs.readFile(this.resolverRutaAbsoluta(rutaRelativa));
+  }
+
+  /**
+   * Guarda la firma del PERFIL de un usuario en firmas/usuarios/<id>.<ext>, reemplazando la
+   * anterior. Es la firma "vigente"; cada acta además conserva su propia copia (ver
+   * ActasGeneradorService), así que cambiarla no altera actas ya emitidas.
+   */
+  async guardarFirmaUsuario(buffer: Buffer, usuarioId: number, extension: 'png' | 'jpg'): Promise<string> {
+    const rutaRelativa = path.posix.join('firmas', 'usuarios', `${usuarioId}.${extension}`);
+    await this.asegurarDirectorio(path.dirname(this.resolverRutaAbsoluta(rutaRelativa)));
+    for (const ext of ['png', 'jpg']) {
+      if (ext !== extension) await this.eliminar(path.posix.join('firmas', 'usuarios', `${usuarioId}.${ext}`));
+    }
+    try {
+      await fs.writeFile(this.resolverRutaAbsoluta(rutaRelativa), buffer);
+    } catch (err) {
+      throw new InternalServerErrorException(`No se pudo guardar la firma del perfil: ${(err as Error).message}`);
+    }
+    return rutaRelativa;
+  }
+
   private async asegurarDirectorio(directorio: string): Promise<void> {
     try {
       await fs.mkdir(directorio, { recursive: true });

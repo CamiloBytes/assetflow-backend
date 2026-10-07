@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validate } from './config/env.validation';
 import { PrismaModule } from './prisma/prisma.module';
+import { CommonDomainModule } from './modules/common/common-domain.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 
@@ -19,6 +21,7 @@ import { EstadosModule } from './modules/estados/estados.module';
 import { TiposActivoModule } from './modules/tipos-activo/tipos-activo.module';
 import { ActivosModule } from './modules/activos/activos.module';
 import { AsignacionesModule } from './modules/asignaciones/asignaciones.module';
+import { AsignacionesTemporalesModule } from './modules/asignaciones-temporales/asignaciones-temporales.module';
 import { ActasModule } from './modules/actas/actas.module';
 import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
@@ -26,6 +29,9 @@ import { HistorialActivosModule } from './modules/historial-activos/historial-ac
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
 import { DiademasModule } from './modules/diademas/diademas.module';
 import { LicenciasModule } from './modules/licencias/licencias.module';
+import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
+import { HealthModule } from './modules/health/health.module';
+import { SedesModule } from './modules/sedes/sedes.module';
 import { MailModule } from './shared/mail/mail.module';
 
 @Module({
@@ -36,8 +42,12 @@ import { MailModule } from './shared/mail/mail.module';
     // Endpoints sensibles (login) usan @Throttle propio y más restrictivo.
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
 
+    // Habilita @Cron/@Interval en toda la app. Primer uso: LicenciasVencimientosTask.
+    ScheduleModule.forRoot(),
+
     PrismaModule,
     MailModule,
+    CommonDomainModule,
 
     AuthModule,
     UsuariosModule,
@@ -51,6 +61,7 @@ import { MailModule } from './shared/mail/mail.module';
     TiposActivoModule,
     ActivosModule,
     AsignacionesModule,
+    AsignacionesTemporalesModule,
     ActasModule,
     ActasGeneradorModule,
     SolicitudesModule,
@@ -58,6 +69,9 @@ import { MailModule } from './shared/mail/mail.module';
     EstadisticasModule,
     DiademasModule,
     LicenciasModule,
+    NotificacionesModule,
+    HealthModule,
+    SedesModule,
   ],
   providers: [
     // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).

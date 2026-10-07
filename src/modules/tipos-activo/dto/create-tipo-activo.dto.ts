@@ -1,9 +1,11 @@
+import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 
 // Alta manual del "identificador padre" (punto 14 del requerimiento: no se genera
 // automáticamente uno por cada diadema; es una operación separada y explícita).
 export class CreateTipoActivoDto {
   @IsInt()
+  @Type(() => Number)
   idCategoriaActivo: number;
 
   @IsString()

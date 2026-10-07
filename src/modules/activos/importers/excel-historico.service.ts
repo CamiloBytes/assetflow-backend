@@ -1,7 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import * as path from 'node:path';
 import * as XLSX from 'xlsx';
 import { EstadoActivo } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { resolverRutaExcelConfinada } from '../../../common/utils/ruta-excel.util';
 
 interface FilaAsignacionExcel {
   numero_activo: string;
@@ -32,10 +35,23 @@ interface FilaDevolucionExcel {
 export class ExcelHistoricoActivosService {
   private readonly logger = new Logger(ExcelHistoricoActivosService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  /** Raíz contra la que se confina el filePath que envía el cliente. */
+  private raizImportaciones(): string {
+    return (
+      this.config.get<string>('IMPORTES_XLSX_PATH') ?? path.join(process.cwd(), 'uploads', 'importaciones')
+    );
+  }
 
   async importar(filePath: string, categoriaActivoId: number) {
-    const workbook = XLSX.readFile(filePath);
+    // El filePath viene del cuerpo de la petición: se confina a la raíz de importaciones antes
+    // de tocar el disco, para que un administrador no pueda elegir el archivo que se lee.
+    const rutaConfinada = resolverRutaExcelConfinada(filePath, this.raizImportaciones());
+    const workbook = XLSX.readFile(rutaConfinada);
 
     const hojaAsignaciones = workbook.Sheets['Asignaciones'];
     const hojaDevoluciones = workbook.Sheets['Devoluciones'];

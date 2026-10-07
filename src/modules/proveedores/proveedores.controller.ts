@@ -1,9 +1,11 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateProveedorDto } from './dto/create-proveedor.dto';
+import { UpdateProveedorDto } from './dto/update-proveedor.dto';
 import { ProveedoresService } from './proveedores.service';
 
+// No hay DELETE: un proveedor solo se desactiva.
 @Controller({ path: 'proveedores', version: '1' })
 export class ProveedoresController {
   constructor(private readonly proveedoresService: ProveedoresService) {}
@@ -13,9 +15,40 @@ export class ProveedoresController {
     return this.proveedoresService.findAll();
   }
 
+  // Estática: debe ir antes de ':id'.
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Get('admin/todos')
+  findAllAdmin() {
+    return this.proveedoresService.findAllAdmin();
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Get(':id')
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.proveedoresService.findOne(id);
+  }
+
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Post()
   create(@Body() dto: CreateProveedorDto) {
     return this.proveedoresService.create(dto);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Patch(':id')
+  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateProveedorDto) {
+    return this.proveedoresService.update(id, dto);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Patch(':id/desactivar')
+  desactivar(@Param('id', ParseIntPipe) id: number) {
+    return this.proveedoresService.cambiarEstado(id, false);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Patch(':id/activar')
+  activar(@Param('id', ParseIntPipe) id: number) {
+    return this.proveedoresService.cambiarEstado(id, true);
   }
 }

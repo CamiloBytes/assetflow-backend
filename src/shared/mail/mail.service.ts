@@ -8,10 +8,17 @@ export class MailService {
   private readonly transporter;
 
   constructor(private readonly config: ConfigService) {
+    // MAIL_* no está declarado en env.validation.ts, así que llega como string desde process.env.
+    const port = Number(this.config.get<string | number>('MAIL_PORT'));
     this.transporter = nodemailer.createTransport({
       host: this.config.get<string>('MAIL_HOST'),
-      port: this.config.get<number>('MAIL_PORT'),
-      secure: false,
+      port,
+      // secure = TLS implícito, propio del puerto 465 (SMTPS). En el 587 se hace STARTTLS.
+      secure: port === 465,
+      // Sin esto, si el servidor SMTP no anuncia STARTTLS, nodemailer continúa en claro y manda
+      // MAIL_USER y MAIL_PASSWORD sin cifrar. Con requireTLS la conexión falla en vez de degradarse,
+      // que es justo lo que debe ocurrir con credenciales de correo.
+      requireTLS: port !== 465,
       auth: {
         user: this.config.get<string>('MAIL_USER'),
         pass: this.config.get<string>('MAIL_PASSWORD'),

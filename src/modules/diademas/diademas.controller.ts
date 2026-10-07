@@ -1,7 +1,32 @@
-import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+  Res,
+  StreamableFile,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiQuery, ApiConsumes } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
+import type { Response } from 'express';
+import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RolNombre } from '../../common/enums/rol.enum';
 import { DiademasService } from './diademas.service';
+import { CreateDiademaDto } from './dto/create-diadema.dto';
+import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
+import { ImportarHistoricoDiademasDto } from './dto/importar-historico-diademas.dto';
+import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
+import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
+
+const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @ApiTags('Diademas')
 @Controller({ path: 'diademas', version: '1' })
@@ -12,17 +37,20 @@ export class DiademasController {
   @ApiOperation({ summary: 'Listar diademas (inventario)' })
   @ApiQuery({ name: 'estado', required: false, enum: EstadoActivo })
   @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiQuery({ name: 'custodio', required: false, type: String, description: 'Busca por nombre o identificación del custodio ACTUAL (asignación abierta), no por historial' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findAll(
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
+    @Query('custodio') custodio?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
     return this.diademasService.findAll({
       estado,
       q,
+      custodio,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
@@ -51,9 +79,88 @@ export class DiademasController {
     return this.diademasService.estadisticas();
   }
 
+  // Debe ir ANTES de ":id" para evitar conflicto de ruta.
+  @Get('plantilla')
+  @ApiOperation({ summary: 'Descargar la plantilla oficial de Excel para carga masiva de diademas' })
+  descargarPlantilla(@Res({ passthrough: true }) res: Response): StreamableFile {
+    res.set({
+      'Content-Type': MIME_XLSX,
+      'Content-Disposition': 'attachment; filename="plantilla-carga-diademas.xlsx"',
+    });
+    return new StreamableFile(this.diademasService.generarPlantillaExcel());
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Obtener diadema por ID' })
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.diademasService.findOne(id);
+  }
+
+  // --- Alta de diademas (antes vivía en /activos; ver diademas.service.ts) ---
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Post()
+  @ApiOperation({ summary: 'Dar de alta una diadema individual' })
+  create(@Body() dto: CreateDiademaDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.create(dto, user.id);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Post('lote')
+  @ApiOperation({ summary: 'Dar de alta un lote de diademas (compra formal)' })
+  createLote(@Body() dto: CreateLoteDiademasDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.createLote(dto, user.id);
+  }
+
+  // NOTA DE SEGURIDAD: igual que en activos.controller.ts — filePath debe apuntar a un archivo
+  // ya subido a una carpeta controlada por el backend, nunca a una ruta arbitraria del cliente.
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Post('carga-historica')
+  @ApiOperation({ summary: 'Carga histórica de diademas desde Excel (uso puntual)' })
+  importarHistorico(@Body() dto: ImportarHistoricoDiademasDto) {
+    return this.diademasService.importarHistorico(dto.filePath);
+  }
+
+  // --- Carga masiva de inventario NUEVO (multipart, el archivo lo sube el propio frontend) ---
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Post('importar')
+  @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+      fileFilter: (_req, file, callback) => {
+        const extensionValida = /\.xlsx$/i.test(file.originalname);
+        if (!extensionValida || file.mimetype !== MIME_XLSX) {
+          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx).'), false);
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  importarLoteExcel(
+    @UploadedFile() archivo: Express.Multer.File | undefined,
+    @Body() dto: ImportarLoteExcelDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (!archivo) {
+      throw new BadRequestException('Debes adjuntar el archivo Excel en el campo "archivo".');
+    }
+    return this.diademasService.importarLoteExcel(archivo.buffer, dto, user.id);
+  }
+
+  // --- Ciclo de vida de devoluciones: reaparición de una unidad ya dada de baja ---
+
+  @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Post(':id/reaparicion')
+  @ApiOperation({ summary: 'Registrar la reaparición física de una diadema ya dada de baja' })
+  reaparicion(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ReaparicionDiademaDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.diademasService.reaparicion(id, dto, user.id);
   }
 }

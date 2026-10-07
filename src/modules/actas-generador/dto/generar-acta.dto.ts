@@ -12,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
+import { StrictBoolean } from '../../../common/transforms/strict-boolean.transform';
 
 // data:image/png;base64,.... o data:image/jpeg;base64,.... Solo valida la FORMA (prefijo +
 // alfabeto base64); el contenido real (tamaño, magic bytes) lo valida FirmaService antes de
@@ -31,6 +32,7 @@ export class ActivoActaDto {
 
   @IsOptional()
   @IsNumber()
+  @Type(() => Number)
   valor?: number;
 
   @IsOptional()
@@ -82,6 +84,15 @@ export class GenerarActaDto {
   @IsString()
   fecha!: string; // ISO (YYYY-MM-DD)
 
+  /**
+   * Código de operación (MOV-AAAA-NNNNNN) que se imprime en el acta. Opcional de entrada: el
+   * servicio lo resuelve desde la asignación (`Asignacion.codigoOperacion`) y lo persiste en
+   * ActaDocumento, así que el frontend no tiene que mandarlo ni puede inventar uno.
+   */
+  @IsOptional()
+  @IsString()
+  codigoOperacion?: string;
+
   @ValidateNested()
   @Type(() => ActivoActaDto)
   activo!: ActivoActaDto;
@@ -125,5 +136,6 @@ export class GenerarActaDto {
   // reutiliza (no se duplica silenciosamente). regenerar=true crea una nueva versión explícita.
   @IsOptional()
   @IsBoolean()
+  @StrictBoolean()
   regenerar?: boolean;
 }

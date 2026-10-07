@@ -10,16 +10,19 @@ import {
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
+import { saneaMensajeErrorInterno } from '../../../common/utils/sanea-mensaje-error.util';
 import { ActaDocumento, EstadoActaDocumento, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { CARGO_POR_ROL, RolNombre } from '../../../common/enums/rol.enum';
 import { GenerarActaDto } from '../dto/generar-acta.dto';
-import { ACTA_GENERATORS, FirmasParaActa } from '../interfaces/acta-generator.interface';
+import { ACTA_GENERATORS, ContextoActa, FirmasParaActa } from '../interfaces/acta-generator.interface';
+import { AsignacionParaInforme, informeDesdeAsignacion } from '../../asignaciones/devolucion/informe-devolucion';
 import type { ActaGenerator } from '../interfaces/acta-generator.interface';
 import { ConsecutivoService } from './consecutivo.service';
-import { TemplateService } from './template.service';
-import { PdfService } from './pdf.service';
+import { PdfBuilderService } from '../pdf/pdf-builder.service';
 import { StorageService } from './storage.service';
 import { FirmaService } from './firma.service';
+import type { FirmaDecodificada } from './firma.service';
 import { construirNombreActa, construirNombreFirma } from './nombre-archivo.util';
 
 export interface ResultadoGeneracionActa {
@@ -60,8 +63,7 @@ export class ActasGeneradorService {
     @Inject(ACTA_GENERATORS) generadores: ActaGenerator[],
     private readonly prisma: PrismaService,
     private readonly consecutivoService: ConsecutivoService,
-    private readonly templateService: TemplateService,
-    private readonly pdfService: PdfService,
+    private readonly pdfBuilderService: PdfBuilderService,
     private readonly storageService: StorageService,
     private readonly firmaService: FirmaService,
   ) {
@@ -98,29 +100,93 @@ export class ActasGeneradorService {
       return this.mapearResultado(existente, consecutivo, true);
     }
 
-    // Identidad de quien entrega, en una ASIGNACIÓN: el backend NO confía en el nombre que
-    // mande el frontend en "empleadoEntrega" — lo reemplaza por el del usuario autenticado
-    // (JWT), que es a quien también queda asociada la firma y el registro (generadoPorUsuario).
+    // Identidad de quien entrega (ASIGNACIÓN) o quien recibe la devolución y certifica el
+    // concepto técnico (DEVOLUCIÓN): el backend NO confía en nombre/documento/cargo que mande el
+    // frontend — los reemplaza por los del usuario autenticado (JWT), que es a quien también
+    // queda asociada la firma y el registro (generadoPorUsuario). El cargo nunca es texto libre:
+    // sale del rol real del usuario (ver CARGO_POR_ROL) — esto fue lo que antes dejaba el acta
+    // con el correo repetido como "documento" y "No identificado" como cargo.
     if (dto.tipoOperacion === TipoOperacionActa.ASIGNACION) {
       if (!usuarioId) {
         throw new BadRequestException('No se pudo identificar al usuario autenticado que realiza la entrega.');
       }
-      const usuarioAutenticado = await this.prisma.usuarioSistema.findUnique({ where: { id: usuarioId } });
-      if (!usuarioAutenticado) {
-        throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir la entrega.');
+      dto.empleadoEntrega = { ...dto.empleadoEntrega, ...(await this.resolverIdentidadUsuario(usuarioId)) };
+
+      // El valor del activo tampoco se confía al frontend: siempre se toma el valorActivo real
+      // guardado en BD para esta asignación (mismo criterio que ya usa AsignacionesService.aprobar()
+      // al regenerar el acta de TEMPORAL a PERMANENTE). Evita que el acta quede con "$0"/en blanco
+      // por un payload desactualizado o incompleto del cliente.
+      const asignacion = await this.prisma.asignacion.findUnique({
+        where: { id: dto.idRegistro },
+        include: { activo: true },
+      });
+      if (!asignacion) {
+        throw new BadRequestException(`No existe la asignación #${dto.idRegistro} referenciada en "idRegistro".`);
       }
-      dto.empleadoEntrega = {
-        ...dto.empleadoEntrega,
-        nombre: usuarioAutenticado.nombre || usuarioAutenticado.email,
+      dto.activo = {
+        ...dto.activo,
+        valor: asignacion.activo.valorActivo != null ? Number(asignacion.activo.valorActivo) : undefined,
       };
+      dto.codigoOperacion = asignacion.codigoOperacion ?? undefined;
+    }
+
+    const contexto: ContextoActa = {};
+    if (dto.tipoOperacion === TipoOperacionActa.DEVOLUCION) {
+      if (!usuarioId) {
+        throw new BadRequestException('No se pudo identificar al usuario autenticado que recibe la devolución.');
+      }
+      dto.empleadoRecibe = { ...dto.empleadoRecibe, ...(await this.resolverIdentidadUsuario(usuarioId)) };
+
+      // El código de operación sale de la asignación, no del cliente: es lo que une esta
+      // devolución con la entrega de la unidad nueva cuando ambas nacen de un CAMBIO.
+      const asignacion = await this.prisma.asignacion.findUnique({
+        where: { id: dto.idRegistro },
+        include: {
+          activo: { include: { estado: true } },
+          activoRecibido: true,
+          usuarioPlaca: { select: { id: true, nombre: true } },
+          actas: { include: { usuario: { select: { id: true, nombre: true } } }, orderBy: { id: 'asc' } },
+        },
+      });
+      if (!asignacion) {
+        throw new BadRequestException(`No existe la asignación #${dto.idRegistro} referenciada en "idRegistro".`);
+      }
+      dto.codigoOperacion = asignacion.codigoOperacion ?? undefined;
+
+      // Si la devolución se hizo con el cuestionario de inspección, el acta se alimenta del informe
+      // consolidado del backend: las observaciones y el estado de la unidad ya NO salen de lo que
+      // mande el frontend. Una devolución anterior al cuestionario (LEGADO) conserva el
+      // comportamiento de siempre, porque no tiene respuestas que mostrar.
+      const informe = informeDesdeAsignacion(asignacion as AsignacionParaInforme);
+      if (informe.origen === 'CUESTIONARIO') {
+        contexto.informeDevolucion = informe;
+        dto.observaciones = informe.observacionesGeneradas;
+        dto.activo = { ...dto.activo, estadoDiadema: informe.estadoUnidad === 'FUNCIONAL' ? 'FUNCIONAL' : 'NO FUNCIONAL' };
+      }
     }
 
     // Firmas: se decodifican/validan (tamaño, magic bytes) antes de responder o tocar la
     // plantilla/el disco, para seguir devolviendo 400 de inmediato si vienen mal formadas.
     // Cada Generator ya validó en generador.validar() si son obligatorias para este tipo.
+    //
+    // La firma del técnico NO la manda el frontend: sale del perfil del usuario autenticado
+    // (ver UsuariosService.guardarFirma), igual que su nombre/documento/cargo. En una ASIGNACION el
+    // técnico es quien entrega; en una DEVOLUCIÓN es quien recibe. Si no la ha cargado, no se
+    // genera el acta (un acta sin la firma del técnico no es válida).
+    const firmaTecnico = usuarioId ? await this.cargarFirmaDelPerfil(usuarioId) : undefined;
     const firmas: FirmasParaActa = {
-      quienEntrega: dto.firmaQuienEntrega ? this.firmaService.decodificar(dto.firmaQuienEntrega, 'firmaQuienEntrega') : undefined,
-      quienRecibe: dto.firmaQuienRecibe ? this.firmaService.decodificar(dto.firmaQuienRecibe, 'firmaQuienRecibe') : undefined,
+      quienEntrega:
+        dto.tipoOperacion === TipoOperacionActa.ASIGNACION
+          ? firmaTecnico
+          : dto.firmaQuienEntrega
+            ? this.firmaService.decodificar(dto.firmaQuienEntrega, 'firmaQuienEntrega')
+            : undefined,
+      quienRecibe:
+        dto.tipoOperacion === TipoOperacionActa.DEVOLUCION
+          ? firmaTecnico
+          : dto.firmaQuienRecibe
+            ? this.firmaService.decodificar(dto.firmaQuienRecibe, 'firmaQuienRecibe')
+            : undefined,
     };
 
     // A partir de aquí ya no hay más validación síncrona: se reserva el registro en PROCESANDO
@@ -137,6 +203,9 @@ export class ActasGeneradorService {
           sede: dto.sede,
           idRegistro: dto.idRegistro,
           fecha,
+          // Se (re)escribe también en el reintento: el código de operación se acaba de resolver
+          // desde BD, y un acta sin él no se puede cruzar con el movimiento que documenta.
+          codigoOperacion: dto.codigoOperacion ?? null,
           generadoPorUsuario: usuarioId,
         },
       });
@@ -152,12 +221,13 @@ export class ActasGeneradorService {
           consecutivo,
           version,
           estado: EstadoActaDocumento.PROCESANDO,
+          codigoOperacion: dto.codigoOperacion ?? null,
           generadoPorUsuario: usuarioId,
         },
       });
     }
 
-    this.procesarEnSegundoPlano(registro.id, dto, generador, consecutivo, fecha, registro.version, firmas).catch((err) => {
+    this.procesarEnSegundoPlano(registro.id, dto, generador, consecutivo, fecha, registro.version, firmas, contexto).catch((err) => {
       this.logger.error(`Fallo no controlado generando el acta id=${registro.id}: ${(err as Error).message}`);
     });
 
@@ -165,9 +235,14 @@ export class ActasGeneradorService {
   }
 
   /**
-   * Trabajo pesado (plantilla -> PDF vía LibreOffice -> storage), corrido sin bloquear la
-   * respuesta HTTP de generarActa(). Deja el registro en LISTA (con el archivo) o en ERROR
-   * (con el detalle), nunca lo deja en PROCESANDO para siempre salvo caída del proceso.
+   * Antes esto era "plantilla Excel -> PDF vía LibreOffice -> storage" (~20s, porque arrancar
+   * LibreOffice desde cero en cada acta domina el tiempo); ahora el PDF se dibuja directamente
+   * en código (ver generador.construirDocumento() y pdf/), así que esto corre en milisegundos.
+   * Sigue en segundo plano (no bloquea la respuesta HTTP de generarActa()) para no acoplar el
+   * tiempo de respuesta de la API al de armar el PDF, y porque el registro PROCESANDO/LISTA/ERROR
+   * ya es el contrato que usa el frontend (polling a GET /:id/estado) — cambiarlo no aporta nada
+   * ahora que es rápido, y si el acta llegara a crecer (ej. imágenes adicionales) seguiría siendo
+   * la forma correcta de no bloquear.
    */
   private async procesarEnSegundoPlano(
     id: number,
@@ -177,6 +252,7 @@ export class ActasGeneradorService {
     fecha: Date,
     version: number,
     firmas: FirmasParaActa,
+    contexto: ContextoActa,
   ): Promise<void> {
     const directorioTemporal = path.join(this.storageService.raizTemporal(), randomUUID());
     await fs.mkdir(directorioTemporal, { recursive: true });
@@ -186,13 +262,11 @@ export class ActasGeneradorService {
     const archivosEscritos: string[] = [];
 
     try {
-      const { workbook, worksheet } = await this.templateService.cargar(generador.plantillaArchivo, generador.plantillaHoja);
-      generador.rellenar(worksheet, dto, consecutivo, firmas);
+      const docDefinition = generador.construirDocumento(dto, consecutivo, firmas, contexto);
+      const bufferPdf = await this.pdfBuilderService.renderizarABuffer(docDefinition);
 
-      const rutaXlsxTemporal = path.join(directorioTemporal, 'acta.xlsx');
-      await this.templateService.guardarTemporal(workbook, rutaXlsxTemporal);
-
-      const rutaPdfTemporal = await this.pdfService.convertirAPdf(rutaXlsxTemporal, directorioTemporal);
+      const rutaPdfTemporal = path.join(directorioTemporal, 'acta.pdf');
+      await fs.writeFile(rutaPdfTemporal, bufferPdf);
 
       const nombreArchivo = construirNombreActa({
         tipoActivo: dto.tipoActivo,
@@ -250,14 +324,56 @@ export class ActasGeneradorService {
       }
     } catch (err) {
       for (const ruta of archivosEscritos) await this.storageService.eliminar(ruta);
-      const mensaje = err instanceof Error ? err.message : 'Error desconocido generando el acta.';
-      this.logger.error(`Error generando acta id=${id}: ${mensaje}`);
+      // El detalle crudo va al log; a `mensajeError` solo se persiste una versión saneada, porque
+      // ese campo se devuelve al cliente desde GET /actas-generador/:id/archivo y desde el detalle
+      // de la carga masiva. Un `err.message` de fs o de Prisma traería rutas absolutas y SQL.
+      const detalle = err instanceof Error ? err.message : 'Error desconocido generando el acta.';
+      this.logger.error(`Error generando acta id=${id}: ${detalle}`);
+      const mensajePublico = saneaMensajeErrorInterno(detalle);
       await this.prisma.actaDocumento
-        .update({ where: { id }, data: { estado: EstadoActaDocumento.ERROR, mensajeError: mensaje } })
+        .update({ where: { id }, data: { estado: EstadoActaDocumento.ERROR, mensajeError: mensajePublico } })
         .catch((e) => this.logger.error(`No se pudo marcar el acta id=${id} como ERROR: ${(e as Error).message}`));
     } finally {
       await fs.rm(directorioTemporal, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Identidad real (nombre, documento, cargo) del usuario autenticado que firma un acta como
+   * técnico — nunca se arma a partir de lo que mande el frontend. El cargo sale del rol real
+   * (ver CARGO_POR_ROL); documento cae a "No identificado" solo para cuentas creadas antes de
+   * que este campo existiera (no se inventa un número).
+   */
+  private async resolverIdentidadUsuario(usuarioId: number): Promise<{ nombre: string; documento: string; cargo: string }> {
+    const usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { id: usuarioId },
+      include: { rol: true },
+    });
+    if (!usuario) {
+      throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir su identidad en el acta.');
+    }
+    return {
+      nombre: usuario.nombre || usuario.email,
+      documento: usuario.documento || 'No identificado',
+      cargo: CARGO_POR_ROL[usuario.rol.nombre as RolNombre] ?? usuario.rol.nombre,
+    };
+  }
+
+  /** Firma que el técnico/administrador cargó en su perfil, lista para estampar en el acta. */
+  private async cargarFirmaDelPerfil(usuarioId: number): Promise<FirmaDecodificada> {
+    const usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { id: usuarioId },
+      select: { rutaFirma: true },
+    });
+    if (!usuario?.rutaFirma || !(await this.storageService.existe(usuario.rutaFirma))) {
+      throw new BadRequestException(
+        'No tienes una firma cargada en tu perfil. Cárgala en "Mi perfil" (PUT /profile/firma) antes de generar actas.',
+      );
+    }
+    return {
+      buffer: await this.storageService.leer(usuario.rutaFirma),
+      extension: usuario.rutaFirma.endsWith('.png') ? 'png' : 'jpg',
+    };
   }
 
   private mapearResultado(doc: ActaDocumento, consecutivo: string, yaExistia: boolean): ResultadoGeneracionActa {

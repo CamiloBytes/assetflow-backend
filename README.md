@@ -7,7 +7,7 @@ Backend en NestJS + TypeScript + Prisma para la gestión de activos empresariale
 > **¿Desplegando en un servidor?** Ver [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 
 ## Requisitos
-- Node.js 20+
+- Node.js 24 (declarado en `engines`; la imagen de Docker usa `node:24-bookworm-slim`)
 - PostgreSQL 14+
 
 ## Puesta en marcha
@@ -22,7 +22,8 @@ cp .env.example .env
 pnpm prisma generate
 pnpm prisma migrate dev --name init
 
-# crea roles, estados y un usuario admin inicial
+# crea roles, estados y un usuario admin inicial.
+# Requiere SEED_ADMIN_PASSWORD en el .env (mínimo 12 caracteres); no hay contraseña por defecto.
 pnpm prisma db seed
 
 pnpm run start:dev

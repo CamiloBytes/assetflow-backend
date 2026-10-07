@@ -27,6 +27,9 @@ const CLASIFICACIONES_A_REVISAR = new Set<ClasificacionMovimiento>([
   ClasificacionMovimiento.SIN_DEVOLUCION,
   ClasificacionMovimiento.DANO_FISICO,
   ClasificacionMovimiento.PERDIDA,
+  ClasificacionMovimiento.DIADEMA_DIFERENTE,
+  ClasificacionMovimiento.SIN_PLACA_NO_IDENTIFICADA,
+  ClasificacionMovimiento.DEFECTO,
 ]);
 
 @Injectable()
@@ -79,8 +82,16 @@ export class RevisarDescuentosService {
         } else if (!asign.fechaDevolucion) {
           clasificacion = ClasificacionMovimiento.SIN_DEVOLUCION;
         } else {
-          const huboNovedad = asign.estadoDevolucion === null ? null : asign.estadoDevolucion === 'CON_NOVEDAD';
-          clasificacion = this.clasificarObservacion.clasificarTexto(asign.observacionesDevolucion, huboNovedad);
+          // Protección: nunca sobrescribir una clasificación explícita fijada por el ciclo de vida
+          // (DIADEMA_DIFERENTE, SIN_PLACA_NO_IDENTIFICADA, DEVOLUCION_OK, EN_GARANTIA, etc.). Esas
+          // clasificaciones vienen de AsignacionesService.devolver() y ya tienen el efecto de
+          // negocio correcto: no se derivan de texto libre.
+          if (asign.clasificacionObservacion) {
+            clasificacion = asign.clasificacionObservacion;
+          } else {
+            const huboNovedad = asign.estadoDevolucion === null ? null : asign.estadoDevolucion === 'CON_NOVEDAD';
+            clasificacion = this.clasificarObservacion.clasificarTexto(asign.observacionesDevolucion, huboNovedad);
+          }
         }
 
         if (asign.clasificacionObservacion !== clasificacion) {
