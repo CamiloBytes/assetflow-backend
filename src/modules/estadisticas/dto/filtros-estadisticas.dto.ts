@@ -33,4 +33,16 @@ export class FiltrosEstadisticasDto {
   @Type(() => Number)
   @Min(1)
   idArea?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Filtrar por sede (id del catálogo /sedes). Aplica a asignaciones, empleados inactivos, actas y diademas; ' +
+      'inventario, garantías y solicitudes no tienen sede y lo ignoran.',
+    example: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  @Min(1)
+  idSede?: number;
 }

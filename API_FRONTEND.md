@@ -1495,6 +1495,30 @@ disponibles para **cualquier usuario autenticado**.
 | `idTipoActivo` | number | — | Filtrar por tipo de activo |
 | `idArea` | number | — | Filtrar por área (solo asignaciones) |
 
+### Filtro por sede (`idSede`) y estadísticas de diademas
+
+Todos los endpoints de `/estadisticas` aceptan `idSede` (id de `GET /sedes`). Aplica a **asignaciones, empleados
+inactivos, actas, dashboard y diademas**; inventario, garantías y solicitudes no tienen sede y lo ignoran. La sede del
+colaborador es texto libre (viene de RRHH), así que el backend la cruza por código, nombre y **alias** de la sede:
+si una sede muestra 0 colaboradores, falta registrar el alias en `/sedes` (ej. `CALLE 77`, `CRA 22`). `404` si `idSede` no existe.
+
+Los tres endpoints de diademas aceptan además `mesesHistorico` (3-24, default 6; meses **completos**), `idArea` (campaña) y
+`idSede`. Excluyen la carga histórica inicial para no distorsionar promedios.
+
+| Endpoint | Para qué | Respuesta clave |
+|---|---|---|
+| `GET /estadisticas/diademas/asignaciones-por-mes` | mes con más diademas asignadas y promedio mensual | `{ sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
+| `GET /estadisticas/diademas/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
+| `GET /estadisticas/diademas/retirados-por-campana` | campañas con más retirados que tuvieron diademas | `{ periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConDiademaPendiente, diademasPendientesDevolucion, porcentaje }] }` |
+
+- **Compras**: `comprar = máx(0, ceil(demanda × meses × (1 + margen) − (disponibles + reutilizables × meses)))`, con `margenPct`
+  (0-100, default 10). Demanda = promedio mensual de asignaciones nuevas; reutilizables = devoluciones sin novedad que vuelven al
+  stock. `montoRecomendado` = unidades × `supuestos.costoUnitario` (promedio de las diademas ingresadas en 12 meses; `null` si no hay
+  valores). **Con `idSede` no se descuenta el stock** (no tiene sede): `supuestos.stockDescontado=false` y la cifra puede sobrestimar. Mostrar
+  siempre `supuestos` y `nota` junto al número: es una estimación, no considera pedidos en tránsito.
+- **Retirados**: colaborador `INACTIVO` (no temporal) con fecha de desactivación en `desde`..`hasta` (default: últimos 180 días) que tuvo
+  al menos una diadema. `diademasPendientesDevolucion` = diademas suyas aún sin devolver. Sin área → campaña `SIN CAMPAÑA`.
+
 ### `GET /estadisticas/dashboard` — Resumen principal
 
 Una sola llamada que devuelve un resumen de **todas** las métricas clave. Ideal para la página

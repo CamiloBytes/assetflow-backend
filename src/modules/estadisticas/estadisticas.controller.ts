@@ -8,13 +8,20 @@ import { SolicitudesStatsResponseDto } from './dto/solicitudes-stats-response.dt
 import { AsignacionesStatsResponseDto } from './dto/asignaciones-stats-response.dto';
 import { GarantiasStatsResponseDto } from './dto/garantias-stats-response.dto';
 import { EmpleadosInactivosStatsResponseDto } from './dto/empleados-inactivos-stats-response.dto';
+import { FiltrosDiademasDto } from './dto/filtros-diademas.dto';
+import { EstadisticasDiademasService } from './estadisticas-diademas.service';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RolNombre } from '../../common/enums/rol.enum';
 import { ActasStatsResponseDto } from './dto/actas-stats-response.dto';
 
 @ApiTags('Estadísticas')
 @ApiCookieAuth('aqi_access_token')
 @Controller({ path: 'estadisticas', version: '1' })
 export class EstadisticasController {
-  constructor(private readonly estadisticasService: EstadisticasService) {}
+  constructor(
+    private readonly estadisticasService: EstadisticasService,
+    private readonly diademas: EstadisticasDiademasService,
+  ) {}
 
   @Get('dashboard')
   @ApiOperation({ summary: 'Dashboard principal — resumen de todas las métricas clave en una sola llamada' })
@@ -63,5 +70,24 @@ export class EstadisticasController {
   @ApiResponse({ status: 200, description: 'Estadísticas de actas generadas', type: ActasStatsResponseDto })
   async actas(@Query() filtros: FiltrosEstadisticasDto) {
     return this.estadisticasService.actas(filtros);
+  }
+
+  @Get('diademas/asignaciones-por-mes')
+  @ApiOperation({ summary: 'Diademas asignadas por mes: promedio mensual y mes con más asignaciones. Filtro por sede (idSede)' })
+  async diademasPorMes(@Query() filtros: FiltrosDiademasDto) {
+    return this.diademas.asignacionesPorMes(filtros);
+  }
+
+  @Get('diademas/compras-recomendadas')
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @ApiOperation({ summary: 'Unidades y monto recomendado a pedir a compras el próximo mes y el próximo semestre' })
+  async diademasCompras(@Query() filtros: FiltrosDiademasDto) {
+    return this.diademas.comprasRecomendadas(filtros);
+  }
+
+  @Get('diademas/retirados-por-campana')
+  @ApiOperation({ summary: 'Campañas con más colaboradores retirados que tuvieron diademas (y cuántas siguen sin devolver)' })
+  async diademasRetirados(@Query() filtros: FiltrosDiademasDto) {
+    return this.diademas.retiradosPorCampana(filtros);
   }
 }
