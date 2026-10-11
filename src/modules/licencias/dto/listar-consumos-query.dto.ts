@@ -17,7 +17,7 @@ export class ListarConsumosQueryDto {
   @Min(1)
   page?: number;
 
-  @ApiPropertyOptional({ default: 20, maximum: 100 })
+  @ApiPropertyOptional({ default: 10, maximum: 100 })
   @IsOptional()
   @IsInt()
   @Type(() => Number)

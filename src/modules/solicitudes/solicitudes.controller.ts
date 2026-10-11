@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
@@ -25,8 +26,8 @@ export class SolicitudesController {
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('SOLICITUDES_VER_COLAS')
   @Get('pendientes')
-  findPendientes() {
-    return this.solicitudesService.findPendientes();
+  findPendientes(@Query() q: PaginacionQueryDto) {
+    return this.solicitudesService.findPendientes(q);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
@@ -56,8 +57,8 @@ export class SolicitudesController {
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('SOLICITUDES_VER_COLAS')
   @Get('pendientes-nivel1')
-  findPendientesNivel1() {
-    return this.solicitudesService.findPendientesNivel1();
+  findPendientesNivel1(@Query() q: PaginacionQueryDto) {
+    return this.solicitudesService.findPendientesNivel1(q);
   }
 
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)

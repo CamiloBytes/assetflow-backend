@@ -67,20 +67,51 @@ los 5xx**, que siempre se reducen a los cuatro campos de siempre.
 Los endpoints de listado que soportan filtros los reciben como **query params opcionales**; se
 pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 
-**Algunos endpoints ya soportan paginación:**
+### 1.3. Paginación (todo listado de más de 10 elementos)
 
-| Endpoint | Paginado | Params |
+Los listados paginan de **10 en 10** por defecto (en estadísticas, de **5 en 5**); máximo 100 por página (50 en estadísticas).
+
+**Estándar (`pagina`, `limite`)** — es el que usan todos los listados nuevos:
+
+```
+GET /empleados?pagina=2&limite=10
+→ { "items": [...], "total": 73, "pagina": 2, "limite": 10, "totalPaginas": 8 }
+```
+
+`pagina` desde 1; una página fuera de rango devuelve `items: []` con el `total` correcto. **Ya no devuelven un arreglo plano.**
+
+| Endpoint | Modo | Notas |
 |---|---|---|
-| `GET /activos/disponibles` | Sí | `q`, `page`, `limit` — **hoy siempre vacío**, ver nota en sección 11 |
-| `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral`, `idCategoriaActivoDisponible` — ver "Dos casos de uso" en sección 15 |
-| `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
-| `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
-| `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
-| `GET /activos` | No | Filtros combinables, devuelve el set completo — **hoy siempre vacío** |
-| `GET /empleados` | No | Devuelve todos los empleados |
+| `GET /empleados`, `/empleados/inactivos-con-activos`, `/empleados/temporales-pendientes` | Siempre paginado | |
+| `GET /empleados/casos-descuento` | Paginado | La lista `casosParaRevision` viene paginada y su meta en `paginacion.casosParaRevision` |
+| `GET /usuarios`, `/lotes-compras`, `/actas`, `/notificaciones` | Siempre paginado | `/notificaciones` antes devolvía las últimas 50 |
+| `GET /solicitudes/pendientes`, `/solicitudes/pendientes-nivel1` | Siempre paginado | |
+| `GET /asignaciones/pendientes-aprobacion` | Siempre paginado | |
+| `GET /actas-generador`, `/actas-generador/colaborador/:documento` | Siempre paginado | Antes `actas`/50 por defecto; ahora `items`/10 |
+| `GET /sedes/:id/checklists` | Siempre paginado | Filtro `estado` se mantiene |
+| `GET /licencias/proximas-vencer`, `/licencias/campanas`, `/licencias/areas` | Siempre paginado | |
+| `GET /licencias/costos` | Listas `porCampana`, `porArea`, `porProducto`, `porProveedor` de 5 en 5 | Meta en `paginacion.<lista>`; `porPeriodo` (serie) no se pagina |
+| **Catálogos para selects**: `/areas`, `/categorias-activo`, `/estados`, `/roles`, `/proveedores`, `/proveedores/admin/todos`, `/tipos-activo`, `/sedes`, `/usuarios/formadores`, `/asignaciones/empleado/:id/activas` | **Opcional** | Sin `pagina`/`limite` devuelven el arreglo completo de siempre (para llenar un `<select>`); con ellos devuelven el envelope. Para tablas administrativas, pide siempre `pagina` |
+| `GET /historial-activos/activo/:id` | Opcional (`pagina`, `limite`) | La línea de tiempo se pide completa; para tablas usa paginación |
 
-La paginación se indica mediante `page` y `limit` en el query string. La respuesta incluye un
-objeto `pagination` con `page`, `limit`, `total` y `totalPages`.
+**Estadísticas (5 en 5)**: `GET /estadisticas/*` aceptan `pagina` y `limite`. Cada lista tabular **sigue siendo un arreglo**
+(con los elementos de la página) y su meta va en el objeto `paginacion`, así que el resto de campos no cambia:
+
+```json
+{ "total": 3627, "porTipoActivo": [ /* 5 filas */ ], "porCategoria": [ /* 5 filas */ ],
+  "paginacion": { "porTipoActivo": { "total": 12, "pagina": 1, "limite": 5, "totalPaginas": 3 },
+                  "porCategoria":  { "total": 1,  "pagina": 1, "limite": 5, "totalPaginas": 1 } } }
+```
+
+Listas paginadas por endpoint: `inventario` (`porTipoActivo`, `porCategoria`), `solicitudes` (`detallePendientes`), `asignaciones` (`porArea`),
+`garantias` (`porTipoActivo`, `proximasAVencer`), `empleados-inactivos` (`porArea`, `casosCriticos`; antes solo el top 10, ahora todos paginados),
+`actas` (`porSede`), `activos/:categoria/retirados-por-campana` (`campanas`). Se mantienen completas las series para gráficos
+(`tendenciaMensual`, `porMes`), los mapas por clave (`porEstado`, `porTipo`) y el `dashboard`. `pagina` y `limite` aplican a **todas** las listas
+del mismo endpoint a la vez.
+
+**Listados que ya paginaban con `page`/`limit`** (se mantienen sus nombres y su objeto `pagination: { page, limit, total, totalPages }`;
+solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas/disponibles`, `/activos`, `/activos/disponibles`, `/licencias`,
+`/licencias/:id/consumo`, `/asignaciones-temporales`; `GET /empleados/buscar` ya usaba 10.
 
 ---
 
@@ -1389,15 +1420,15 @@ Solo `ADMIN_ACTIVOS_TI` por defecto y requiere la capacidad `ACTAS_LISTAR`: el `
 (`GET /v1/permisos/mias`).
 
 Query opcional: `q` (documento, nombre, consecutivo o nombre de archivo), `documento` (exacto), `tipoOperacion`,
-`estado`, `desde`, `hasta` (ISO), `pagina` (1..), `limite` (1..200, por defecto 50).
+`estado`, `desde`, `hasta` (ISO), `pagina` (1..), `limite` (1..100, por defecto 10).
 
-Respuesta: `{ total, pagina, limite, actas: [{ id, nombreArchivo, estado, tipoActivo, tipoOperacion, consecutivo, version, sede, fecha, codigoOperacion, documentoColaborador, nombreColaborador, generadoPor, urlDescarga }] }`.
+Respuesta: `{ items: [{ id, nombreArchivo, estado, tipoActivo, tipoOperacion, consecutivo, version, sede, fecha, codigoOperacion, documentoColaborador, nombreColaborador, generadoPor, urlDescarga }], total, pagina, limite, totalPaginas }`.
 `urlDescarga` es `null` mientras el acta no esté `LISTA`.
 
 #### `GET /actas-generador/colaborador/:documento` — nombres de las actas de un colaborador
 
 Mismo permiso (`ACTAS_LISTAR`). Úsalo al seleccionar un colaborador en el listado. Respuesta:
-`{ documento, total, actas: [{ id, nombreArchivo, tipoOperacion, fecha, urlDescarga }] }` (solo actas `LISTA`).
+`{ documento, items: [{ id, nombreArchivo, tipoOperacion, fecha, urlDescarga }], total, pagina, limite, totalPaginas }` (solo actas `LISTA`).
 
 #### Nombre de los PDF
 
@@ -1497,6 +1528,7 @@ disponibles para **cualquier usuario autenticado**.
 | `idSede` | number | — | Filtrar por sede del catálogo (ver «Filtro por sede» abajo) |
 | `mesesHistorico` | number | 6 | Solo `/activos/:categoria/*`: meses completos a analizar (3-24) |
 | `margenPct` | number | 10 | Solo `compras-recomendadas`: colchón de seguridad en % (0-100) |
+| `pagina`, `limite` | number | 1 / 5 | Paginan las listas tabulares de la respuesta (ver sección 1.3); `limite` máx. 50 |
 
 ### Filtro por sede (`idSede`) y estadísticas por categoría de activos
 
@@ -1549,6 +1581,8 @@ Ejemplos (datos reales de diademas):
   "periodo": { "desde": "2026-01-01", "hasta": "2026-10-11" }, "totalRetirados": 2303,
   "campanas": [ { "posicion": 1, "idArea": 27, "campana": "CLARO COLOMBIA", "retirados": 619, "retiradosConActivoPendiente": 193, "activosPendientesDevolucion": 202, "porcentaje": 26.9 } ] }
 ```
+
+`campanas` (y las demás listas tabulares) llegan paginadas de 5 en 5 con su meta en `paginacion` (sección 1.3); `posicion` es global, no de la página.
 
 Notas para la UI: `parcial: true` = mes en curso (no entra en promedios; píntalo distinto). `montoRecomendado` es `null` si no hay costos
 cargados. Si `unidadesRecomendadas` es 0, muestra "Stock suficiente" y no 0 pesos a secas. Los montos están en la moneda del

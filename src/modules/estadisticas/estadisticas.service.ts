@@ -324,7 +324,7 @@ export class EstadisticasService {
       valorTotalPendiente: valores.length ? valores.reduce((s, v) => s + v, 0) : null,
       porArea: [...porArea.entries()].map(([area, data]) => ({ area, ...data })).sort((a, b) => b.activosPendientes - a.activosPendientes),
       diasPromedioDesdeDesactivacion: redondear(promedio(empleados.map(diasDesactivado))),
-      casosCriticos: casosCriticos.sort((a, b) => b.diasDesdeDesactivacion - a.diasDesdeDesactivacion).slice(0, 10),
+      casosCriticos: casosCriticos.sort((a, b) => b.diasDesdeDesactivacion - a.diasDesdeDesactivacion),
     };
   }
 
@@ -349,7 +349,6 @@ export class EstadisticasService {
       this.prisma.activo.findMany({
         where: conGarantiaHasta(enDias(90)),
         include: { tipoActivo: { select: { marca: true } }, loteCompra: { include: { proveedor: { select: { nombre: true } } } } },
-        take: 10,
       }),
       this.prisma.activo.groupBy({ by: ['idTipoActivo'], where: conGarantiaHasta(), _count: true }),
     ]);

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { paginarConsulta } from '../../common/pagination/paginacion.util';
 import { EstadoLicencia, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProximasVencerQueryDto } from './dto/proximas-vencer-query.dto';
@@ -59,21 +60,28 @@ export class LicenciasCostosService {
     };
   }
 
-  async findProximasAVencer(query: ProximasVencerQueryDto) {
+  findProximasAVencer(query: ProximasVencerQueryDto) {
     const dias = query.dias ?? 30;
     const ahora = new Date();
     const fechaLimite = new Date(ahora.getTime() + dias * 24 * 60 * 60 * 1000);
 
-    return this.prisma.licencia.findMany({
-      where: {
+    const where: Prisma.LicenciaWhereInput = {
         estado: { not: EstadoLicencia.CANCELADA },
         // Ventana cerrada: [ahora, ahora + dias]. La versión anterior solo tenía `lte`, así
         // que también devolvía licencias ya vencidas mientras su `estado` siguiera en ACTIVA.
         fechaVencimiento: { not: null, gte: ahora, lte: fechaLimite },
-      },
-      include: { areaResponsable: true, campanaResponsableRel: true, proveedor: true },
-      orderBy: { fechaVencimiento: 'asc' },
-    });
+    };
+    return paginarConsulta(
+      query,
+      () => this.prisma.licencia.count({ where }),
+      (rango) =>
+        this.prisma.licencia.findMany({
+          where,
+          include: { areaResponsable: true, campanaResponsableRel: true, proveedor: true },
+          orderBy: { fechaVencimiento: 'asc' },
+          ...rango,
+        }),
+    );
   }
 
   async findCostos(query: CostosQueryDto) {

@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
@@ -10,8 +12,8 @@ export class CategoriasActivoController {
   constructor(private readonly service: CategoriasActivoService) {}
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  async findAll(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.service.findAll(), q);
   }
 
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)

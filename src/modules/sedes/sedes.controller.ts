@@ -1,4 +1,7 @@
 import { Body, Controller, Get, Param, ParseEnumPipe, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
+import { ListarSedesQueryDto } from './dto/listar-sedes.query.dto';
+import { ListarChecklistsQueryDto } from './dto/listar-checklists.query.dto';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { EstadoChecklistSede, TipoItemChecklistSede } from '@prisma/client';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -26,8 +29,8 @@ export class SedesController {
     summary: 'Listar sedes (catálogo canónico + aliases conocidos)',
     description: 'Filtro opcional `ciudades` (separadas por coma): /sedes?ciudades=BOGOTA,BARRANQUILLA',
   })
-  findAll(@Query('ciudades') ciudades?: string) {
-    return this.sedesService.findAll(false, ciudades?.split(','));
+  async findAll(@Query() q: ListarSedesQueryDto) {
+    return paginarOpcional(await this.sedesService.findAll(false, q.ciudades?.split(',')), q);
   }
 
   // Estática: debe ir antes de ':id'.
@@ -77,11 +80,8 @@ export class SedesController {
 
   @Get(':id/checklists')
   @ApiOperation({ summary: 'Verificaciones de inventario de una sede (histórico completo)' })
-  findChecklists(
-    @Param('id', ParseIntPipe) id: number,
-    @Query('estado') estado?: EstadoChecklistSede,
-  ) {
-    return this.sedesService.findChecklists(id, estado);
+  findChecklists(@Param('id', ParseIntPipe) id: number, @Query() q: ListarChecklistsQueryDto) {
+    return this.sedesService.findChecklists(id, q.estado, q);
   }
 
   @Post('checklists')

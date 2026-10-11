@@ -1,8 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsDateString, IsInt, IsOptional, Min } from 'class-validator';
 import { Type } from 'class-transformer';
+import { PaginacionQueryDto } from '../../../common/pagination/paginacion.dto';
 
-export class FiltrosEstadisticasDto {
+/** Filtros de estadísticas; `pagina`/`limite` aplican a las listas tabulares (5 por página por defecto). */
+export class FiltrosEstadisticasDto extends PaginacionQueryDto {
   @ApiPropertyOptional({ description: 'Fecha inicio del periodo (ISO 8601). Default: hace 30 días.', example: '2026-08-22' })
   @IsOptional()
   @IsDateString()

@@ -1,4 +1,6 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { EstadosService } from './estados.service';
 
@@ -9,7 +11,7 @@ export class EstadosController {
 
   @Get()
   @ApiOperation({ summary: 'Listar catálogo de estados de activo' })
-  findAll() {
-    return this.estadosService.findAll();
+  async findAll(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.estadosService.findAll(), q);
   }
 }

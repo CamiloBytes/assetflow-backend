@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
@@ -65,12 +66,19 @@ export class UsuariosService {
     return { success: true, tieneFirma: false };
   }
 
-  async findAll() {
-    const usuarios = await this.prisma.usuarioSistema.findMany({
-      select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
-    });
+  async findAll(q?: PaginacionQuery) {
+    const { items, ...meta } = await paginarConsulta(
+      q,
+      () => this.prisma.usuarioSistema.count(),
+      (rango) =>
+        this.prisma.usuarioSistema.findMany({
+          select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
+          orderBy: { id: 'asc' },
+          ...rango,
+        }),
+    );
     // `permisosPersonalizados`: el admin le quitó al usuario alguna capacidad de su rol.
-    return usuarios.map((u) => ({ ...u, permisosPersonalizados: this.permisos.esPersonalizado(u.rol.nombre, u.id) }));
+    return { items: items.map((u) => ({ ...u, permisosPersonalizados: this.permisos.esPersonalizado(u.rol.nombre, u.id) })), ...meta };
   }
 
   findFormadores() {

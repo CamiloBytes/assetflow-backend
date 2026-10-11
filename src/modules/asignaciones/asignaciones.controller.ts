@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -115,8 +117,8 @@ export class AsignacionesController {
 
   @Get('empleado/:idEmpleado/activas')
   @ApiOperation({ summary: 'Obtener asignaciones activas de un empleado' })
-  findActivasPorEmpleado(@Param('idEmpleado', ParseIntPipe) idEmpleado: number) {
-    return this.asignacionesService.findActivasPorEmpleado(idEmpleado);
+  async findActivasPorEmpleado(@Param('idEmpleado', ParseIntPipe) idEmpleado: number, @Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.asignacionesService.findActivasPorEmpleado(idEmpleado), q);
   }
 
   // --- Aprobaciones de asignaciones temporales ---
@@ -126,8 +128,8 @@ export class AsignacionesController {
   @Get('pendientes-aprobacion')
   @ApiOperation({ summary: 'Listar asignaciones temporales pendientes de aprobación' })
   @ApiResponse({ status: 200, description: 'Lista de asignaciones pendientes' })
-  findPendientesAprobacion() {
-    return this.asignacionesService.findPendientesAprobacion();
+  findPendientesAprobacion(@Query() q: PaginacionQueryDto) {
+    return this.asignacionesService.findPendientesAprobacion(q);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)

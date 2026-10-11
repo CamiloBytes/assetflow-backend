@@ -1,4 +1,6 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { RolesService } from './roles.service';
@@ -9,7 +11,7 @@ export class RolesController {
 
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Get()
-  findAll() {
-    return this.rolesService.findAll();
+  async findAll(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.rolesService.findAll(), q);
   }
 }

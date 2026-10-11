@@ -37,6 +37,7 @@ Para exponerlas aquí:
 
 ## Reglas para no romper el contrato con el frontend
 
+- Las listas tabulares se paginan en el controlador con `paginarListas` (5 por página); los servicios devuelven todo, porque el dashboard necesita las listas completas. Las series para gráficos no se paginan.
 - Los campos de respuesta son neutros ("activos", no "diademas"); la categoría va en `categoria`.
 - Añadir campos es seguro; renombrar/quitar no. Si hay que cambiar uno, mantén el viejo hasta que el frontend migre.
 - Los alias `/estadisticas/diademas/*` son retrocompatibles (equivalen a `/activos/diademas/*`).

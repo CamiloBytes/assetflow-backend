@@ -8,6 +8,7 @@ import { SolicitudesStatsResponseDto } from './dto/solicitudes-stats-response.dt
 import { AsignacionesStatsResponseDto } from './dto/asignaciones-stats-response.dto';
 import { GarantiasStatsResponseDto } from './dto/garantias-stats-response.dto';
 import { EmpleadosInactivosStatsResponseDto } from './dto/empleados-inactivos-stats-response.dto';
+import { paginarListas } from '../../common/pagination/paginar-listas.util';
 import { FiltrosCategoriaDto } from './dto/filtros-categoria.dto';
 import { EstadisticasActivosService } from './estadisticas-activos.service';
 import { CategoriaEstadisticaService } from './categoria-estadistica.service';
@@ -37,42 +38,42 @@ export class EstadisticasController {
   @ApiOperation({ summary: 'Estadísticas de inventario por estado, tipo, categoría y valor total' })
   @ApiResponse({ status: 200, description: 'Desglose del inventario', type: InventarioStatsResponseDto })
   async inventario(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.inventario(filtros);
+    return paginarListas(await this.estadisticasService.inventario(filtros), ['porTipoActivo', 'porCategoria'], filtros);
   }
 
   @Get('solicitudes')
   @ApiOperation({ summary: 'Estadísticas de solicitudes de baja/descuento: conteos, tendencia, tiempo de resolución, detalle pendientes' })
   @ApiResponse({ status: 200, description: 'Estadísticas de solicitudes', type: SolicitudesStatsResponseDto })
   async solicitudes(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.solicitudes(filtros);
+    return paginarListas(await this.estadisticasService.solicitudes(filtros), ['detallePendientes'], filtros);
   }
 
   @Get('asignaciones')
   @ApiOperation({ summary: 'Estadísticas de asignaciones: abiertas/cerradas, por área, duración promedio, tendencia' })
   @ApiResponse({ status: 200, description: 'Estadísticas de asignaciones', type: AsignacionesStatsResponseDto })
   async asignaciones(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.asignaciones(filtros);
+    return paginarListas(await this.estadisticasService.asignaciones(filtros), ['porArea'], filtros);
   }
 
   @Get('garantias')
   @ApiOperation({ summary: 'Garantías activas, próximas a vencer (30/60/90 días), por tipo de activo' })
   @ApiResponse({ status: 200, description: 'Estadísticas de garantías', type: GarantiasStatsResponseDto })
   async garantias(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.garantias(filtros);
+    return paginarListas(await this.estadisticasService.garantias(filtros), ['porTipoActivo', 'proximasAVencer'], filtros);
   }
 
   @Get('empleados-inactivos')
   @ApiOperation({ summary: 'Resumen de empleados inactivos con activos asignados pendientes' })
   @ApiResponse({ status: 200, description: 'Estadísticas de empleados inactivos', type: EmpleadosInactivosStatsResponseDto })
   async empleadosInactivos(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.empleadosInactivos(filtros);
+    return paginarListas(await this.estadisticasService.empleadosInactivos(filtros), ['porArea', 'casosCriticos'], filtros);
   }
 
   @Get('actas')
   @ApiOperation({ summary: 'Documentos (actas PDF) generados: por tipo/operación/periodo, tasa de éxito/error' })
   @ApiResponse({ status: 200, description: 'Estadísticas de actas generadas', type: ActasStatsResponseDto })
   async actas(@Query() filtros: FiltrosEstadisticasDto) {
-    return this.estadisticasService.actas(filtros);
+    return paginarListas(await this.estadisticasService.actas(filtros), ['porSede'], filtros);
   }
 
   // `:categoria` = id o nombre ("1", "diademas", "pc"...), resuelto contra `categorias_activo`.
@@ -99,7 +100,7 @@ export class EstadisticasController {
   @Get('activos/:categoria/retirados-por-campana')
   @ApiOperation({ summary: 'Campañas con más colaboradores retirados que tuvieron activos de la categoría' })
   async activosRetirados(@Param('categoria') categoria: string, @Query() filtros: FiltrosCategoriaDto) {
-    return this.activos.retiradosPorCampana(await this.categorias.resolver(categoria), filtros);
+    return paginarListas(await this.activos.retiradosPorCampana(await this.categorias.resolver(categoria), filtros), ['campanas'], filtros);
   }
 
   // Alias de /activos/diademas/*.

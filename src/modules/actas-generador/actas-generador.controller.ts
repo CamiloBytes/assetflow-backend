@@ -6,6 +6,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { GenerarActaDto } from './dto/generar-acta.dto';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
 import { ListarActasQueryDto } from './dto/listar-actas.query.dto';
 import { ActasGeneradorService } from './services/actas-generador.service';
 
@@ -32,9 +33,9 @@ export class ActasGeneradorController {
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTAS_LISTAR')
   @Get('colaborador/:documento')
-  nombresPorColaborador(@Param('documento') documento: string) {
+  nombresPorColaborador(@Param('documento') documento: string, @Query() q: PaginacionQueryDto) {
     if (!/^[A-Za-z0-9._-]{1,40}$/.test(documento)) throw new BadRequestException('Documento inválido.');
-    return this.actasGeneradorService.nombresPorDocumento(documento);
+    return this.actasGeneradorService.nombresPorDocumento(documento, q);
   }
 
   // Responde de inmediato (no espera la conversión a PDF, que puede tardar ~20s): el registro

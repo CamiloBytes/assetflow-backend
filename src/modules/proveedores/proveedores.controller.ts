@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
@@ -12,16 +14,16 @@ export class ProveedoresController {
   constructor(private readonly proveedoresService: ProveedoresService) {}
 
   @Get()
-  findAll() {
-    return this.proveedoresService.findAll();
+  async findAll(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.proveedoresService.findAll(), q);
   }
 
   // Estática: debe ir antes de ':id'.
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('PROVEEDORES_GESTIONAR')
   @Get('admin/todos')
-  findAllAdmin() {
-    return this.proveedoresService.findAllAdmin();
+  async findAllAdmin(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.proveedoresService.findAllAdmin(), q);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)

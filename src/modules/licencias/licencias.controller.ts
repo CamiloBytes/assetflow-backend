@@ -4,6 +4,9 @@ import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarArreglo } from '../../common/pagination/paginacion.util';
+import { paginarListas } from '../../common/pagination/paginar-listas.util';
 import { LicenciasService } from './licencias.service';
 import { ConsumoLicenciasService } from './consumo-licencias.service';
 import { LicenciasCostosService } from './licencias-costos.service';
@@ -72,22 +75,22 @@ export class LicenciasController {
   @Roles(...ROLES_LECTURA)
   @Get('costos')
   @ApiOperation({ summary: 'Costos de licencias por campaña, área, producto, proveedor y periodo' })
-  findCostos(@Query() query: CostosQueryDto) {
-    return this.licenciasCostosService.findCostos(query);
+  async findCostos(@Query() query: CostosQueryDto) {
+    return paginarListas(await this.licenciasCostosService.findCostos(query), ['porCampana', 'porArea', 'porProducto', 'porProveedor'], query);
   }
 
   @Roles(...ROLES_LECTURA)
   @Get('campanas')
   @ApiOperation({ summary: 'Campañas con licencias asociadas, con su costo total' })
-  findCampanas() {
-    return this.licenciasService.findCampanas();
+  async findCampanas(@Query() q: PaginacionQueryDto) {
+    return paginarArreglo(await this.licenciasService.findCampanas(), q);
   }
 
   @Roles(...ROLES_LECTURA)
   @Get('areas')
   @ApiOperation({ summary: 'Áreas con licencias asociadas, con su costo total' })
-  findAreas() {
-    return this.licenciasService.findAreas();
+  async findAreas(@Query() q: PaginacionQueryDto) {
+    return paginarArreglo(await this.licenciasService.findAreas(), q);
   }
 
   @Roles(...ROLES_LECTURA)

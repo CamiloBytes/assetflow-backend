@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../../common/pagination/paginacion.util';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
@@ -25,15 +26,13 @@ import { FirmaService } from './firma.service';
 import type { FirmaDecodificada } from './firma.service';
 import { construirNombreActa, construirNombreFirma } from './nombre-archivo.util';
 
-export interface ListarActasFiltros {
+export interface ListarActasFiltros extends PaginacionQuery {
   q?: string;
   documento?: string;
   tipoOperacion?: TipoOperacionActa;
   estado?: EstadoActaDocumento;
   desde?: Date;
   hasta?: Date;
-  pagina?: number;
-  limite?: number;
 }
 
 export interface ResultadoGeneracionActa {
@@ -467,77 +466,67 @@ export class ActasGeneradorService {
   }
 
   /** Listado de todas las actas. `documento` es exacto; `q` busca en documento, nombre, consecutivo y archivo. */
-  async listar(filtros: ListarActasFiltros) {
+  listar(filtros: ListarActasFiltros) {
     const where: Prisma.ActaDocumentoWhereInput = {};
     if (filtros.documento) where.documentoColaborador = filtros.documento;
     if (filtros.tipoOperacion) where.tipoOperacion = filtros.tipoOperacion;
     if (filtros.estado) where.estado = filtros.estado;
     if (filtros.desde || filtros.hasta) {
-      where.fecha = {
-        ...(filtros.desde ? { gte: filtros.desde } : {}),
-        ...(filtros.hasta ? { lte: filtros.hasta } : {}),
-      };
+      where.fecha = { ...(filtros.desde ? { gte: filtros.desde } : {}), ...(filtros.hasta ? { lte: filtros.hasta } : {}) };
     }
     if (filtros.q) {
-      where.OR = [
-        { documentoColaborador: { contains: filtros.q, mode: 'insensitive' } },
-        { nombreColaborador: { contains: filtros.q, mode: 'insensitive' } },
-        { consecutivo: { contains: filtros.q, mode: 'insensitive' } },
-        { nombreArchivo: { contains: filtros.q, mode: 'insensitive' } },
-      ];
+      where.OR = ['documentoColaborador', 'nombreColaborador', 'consecutivo', 'nombreArchivo'].map((campo) => ({
+        [campo]: { contains: filtros.q, mode: 'insensitive' },
+      }));
     }
-    const pagina = Math.max(1, filtros.pagina ?? 1);
-    const limite = Math.min(200, Math.max(1, filtros.limite ?? 50));
-    const [total, filas] = await this.prisma.$transaction([
-      this.prisma.actaDocumento.count({ where }),
-      this.prisma.actaDocumento.findMany({
-        where,
-        orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
-        skip: (pagina - 1) * limite,
-        take: limite,
-        include: { usuario: { select: { id: true, nombre: true, email: true } } },
-      }),
-    ]);
-    return {
-      total,
-      pagina,
-      limite,
-      actas: filas.map((d) => ({
-        id: d.id,
-        nombreArchivo: d.nombreArchivo,
-        estado: d.estado,
-        tipoActivo: d.tipoActivo,
-        tipoOperacion: d.tipoOperacion,
-        consecutivo: d.consecutivo,
-        version: d.version,
-        sede: d.sede,
-        fecha: d.fecha,
-        codigoOperacion: d.codigoOperacion,
-        documentoColaborador: d.documentoColaborador,
-        nombreColaborador: d.nombreColaborador,
-        generadoPor: d.usuario,
-        urlDescarga: d.estado === EstadoActaDocumento.LISTA ? `/api/v1/actas-generador/${d.id}/archivo` : null,
-      })),
-    };
+    return paginarConsulta(
+      filtros,
+      () => this.prisma.actaDocumento.count({ where }),
+      async (rango) =>
+        (
+          await this.prisma.actaDocumento.findMany({
+            where,
+            orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+            include: { usuario: { select: { id: true, nombre: true, email: true } } },
+            ...rango,
+          })
+        ).map((d) => ({
+          id: d.id,
+          nombreArchivo: d.nombreArchivo,
+          estado: d.estado,
+          tipoActivo: d.tipoActivo,
+          tipoOperacion: d.tipoOperacion,
+          consecutivo: d.consecutivo,
+          version: d.version,
+          sede: d.sede,
+          fecha: d.fecha,
+          codigoOperacion: d.codigoOperacion,
+          documentoColaborador: d.documentoColaborador,
+          nombreColaborador: d.nombreColaborador,
+          generadoPor: d.usuario,
+          urlDescarga: d.estado === EstadoActaDocumento.LISTA ? `/api/v1/actas-generador/${d.id}/archivo` : null,
+        })),
+    );
   }
 
   /** Actas listas de un colaborador. */
-  async nombresPorDocumento(documento: string) {
-    const filas = await this.prisma.actaDocumento.findMany({
-      where: { documentoColaborador: documento, estado: EstadoActaDocumento.LISTA },
-      orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
-      select: { id: true, nombreArchivo: true, tipoOperacion: true, fecha: true },
-    });
+  async nombresPorDocumento(documento: string, q?: PaginacionQuery) {
+    const where: Prisma.ActaDocumentoWhereInput = { documentoColaborador: documento, estado: EstadoActaDocumento.LISTA };
+    const pagina = await paginarConsulta(
+      q,
+      () => this.prisma.actaDocumento.count({ where }),
+      (rango) =>
+        this.prisma.actaDocumento.findMany({
+          where,
+          orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+          select: { id: true, nombreArchivo: true, tipoOperacion: true, fecha: true },
+          ...rango,
+        }),
+    );
     return {
       documento,
-      total: filas.length,
-      actas: filas.map((f) => ({
-        id: f.id,
-        nombreArchivo: f.nombreArchivo,
-        tipoOperacion: f.tipoOperacion,
-        fecha: f.fecha,
-        urlDescarga: `/api/v1/actas-generador/${f.id}/archivo`,
-      })),
+      ...pagina,
+      items: pagina.items.map((f) => ({ ...f, urlDescarga: `/api/v1/actas-generador/${f.id}/archivo` })),
     };
   }
 }

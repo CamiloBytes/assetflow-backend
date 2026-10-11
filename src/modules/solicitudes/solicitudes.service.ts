@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { EstadoActivo, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../shared/mail/mail.service';
@@ -359,29 +360,43 @@ export class SolicitudesService {
    * null, un solo nivel) + solicitudes de devolución que ya pasaron el nivel 1 y esperan la
    * aprobación final. Las que todavía esperan nivel 1 NO aparecen aquí — ver findPendientesNivel1().
    */
-  async findPendientes() {
-    return this.prisma.solicitud.findMany({
-      where: {
-        OR: [
-          { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
-          { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
-        ],
-      },
-      include: { activo: true, usuarioSolicita: { select: { id: true, email: true } } },
-      orderBy: { fechaSolicitud: 'asc' },
-    });
+  findPendientes(q?: PaginacionQuery) {
+    const where: Prisma.SolicitudWhereInput = {
+      OR: [
+        { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
+        { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
+      ],
+    };
+    return paginarConsulta(
+      q,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) =>
+        this.prisma.solicitud.findMany({
+          where,
+          include: { activo: true, usuarioSolicita: { select: { id: true, email: true } } },
+          orderBy: { fechaSolicitud: 'asc' },
+          ...rango,
+        }),
+    );
   }
 
   /** Cola accionable por TECNICO_II: solicitudes generadas por una devolución, sin resolver aún. */
-  async findPendientesNivel1() {
-    return this.prisma.solicitud.findMany({
-      where: { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } },
-      include: {
-        activo: true,
-        usuarioSolicita: { select: { id: true, email: true } },
-        asignacionOrigen: { include: { empleado: true } },
-      },
-      orderBy: { fechaSolicitud: 'asc' },
-    });
+  findPendientesNivel1(q?: PaginacionQuery) {
+    const where: Prisma.SolicitudWhereInput = { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } };
+    return paginarConsulta(
+      q,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) =>
+        this.prisma.solicitud.findMany({
+          where,
+          include: {
+            activo: true,
+            usuarioSolicita: { select: { id: true, email: true } },
+            asignacionOrigen: { include: { empleado: true } },
+          },
+          orderBy: { fechaSolicitud: 'asc' },
+          ...rango,
+        }),
+    );
   }
 }
