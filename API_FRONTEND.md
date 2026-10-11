@@ -1493,9 +1493,12 @@ disponibles para **cualquier usuario autenticado**.
 | `hasta` | string (ISO) | hoy | Fecha fin del periodo |
 | `idCategoriaActivo` | number | — | Filtrar por categoría |
 | `idTipoActivo` | number | — | Filtrar por tipo de activo |
-| `idArea` | number | — | Filtrar por área (solo asignaciones) |
+| `idArea` | number | — | Filtrar por área / campaña (asignaciones, empleados inactivos y estadísticas de activos) |
+| `idSede` | number | — | Filtrar por sede del catálogo (ver «Filtro por sede» abajo) |
+| `mesesHistorico` | number | 6 | Solo `/activos/:categoria/*`: meses completos a analizar (3-24) |
+| `margenPct` | number | 10 | Solo `compras-recomendadas`: colchón de seguridad en % (0-100) |
 
-### Filtro por sede (`idSede`) y estadísticas de diademas
+### Filtro por sede (`idSede`) y estadísticas por categoría de activos
 
 Todos los endpoints de `/estadisticas` aceptan `idSede` (id de `GET /sedes`). Aplica a **asignaciones, empleados
 inactivos, actas, dashboard y diademas**; inventario, garantías y solicitudes no tienen sede y lo ignoran. La sede del
@@ -1519,9 +1522,38 @@ Alias retrocompatibles (deprecados): `/estadisticas/diademas/{asignaciones-por-m
 
 - **Compras**: `comprar = máx(0, ceil(demanda × meses × (1 + margen) − (disponibles + reutilizables × meses)))`, con `margenPct`
   (0-100, default 10). Demanda = promedio mensual de asignaciones nuevas; reutilizables = devoluciones sin novedad que vuelven al
-  stock. `montoRecomendado` = unidades × `supuestos.costoUnitario` (promedio de las diademas ingresadas en 12 meses; `null` si no hay
+  stock. `montoRecomendado` = unidades × `supuestos.costoUnitario` (promedio de los activos de la categoría ingresados en 12 meses; `null` si no hay
   valores). **Con `idSede` no se descuenta el stock** (no tiene sede): `supuestos.stockDescontado=false` y la cifra puede sobrestimar. Mostrar
   siempre `supuestos` y `nota` junto al número: es una estimación, no considera pedidos en tránsito.
+Ejemplos (datos reales de diademas):
+
+```json
+// GET /estadisticas/activos/diademas/asignaciones-por-mes?idSede=2&mesesHistorico=6
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" },
+  "sede": { "id": 2, "codigo": "77-2", "nombre": "Calle 77 - 2" },
+  "mesesAnalizados": 6, "promedioMensualAsignaciones": 4.8,
+  "mesPico": { "mes": "2026-09", "asignadas": 26, "promedioDiario": 0.9 },
+  "porMes": [ { "mes": "2026-09", "asignadas": 26, "devueltasReutilizables": 11, "devueltasConNovedad": 2, "parcial": false },
+              { "mes": "2026-10", "asignadas": 5, "devueltasReutilizables": 1, "devueltasConNovedad": 0, "parcial": true } ] }
+
+// GET /estadisticas/activos/diademas/compras-recomendadas?margenPct=15
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" }, "sede": null,
+  "supuestos": { "mesesAnalizados": 6, "margenSeguridadPct": 15, "demandaMensualPromedio": 4.8, "reutilizablesMensualPromedio": 2.7,
+                 "disponiblesActuales": 282, "stockDescontado": true, "costoUnitario": 103277.58, "origenCosto": "PROMEDIO_ULTIMOS_12_MESES" },
+  "proximoMes": { "periodo": "2026-11", "demandaProyectada": 4.8, "necesidadConMargen": 5.5, "ofertaEstimada": 284.7, "unidadesRecomendadas": 0, "montoRecomendado": 0 },
+  "proximoSemestre": { "periodo": "2026-11 a 2027-04", "demandaProyectada": 29, "necesidadConMargen": 33.4, "ofertaEstimada": 298, "unidadesRecomendadas": 0, "montoRecomendado": 0 },
+  "formula": "...", "nota": "..." }
+
+// GET /estadisticas/activos/diademas/retirados-por-campana?desde=2026-01-01
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" }, "sede": null,
+  "periodo": { "desde": "2026-01-01", "hasta": "2026-10-11" }, "totalRetirados": 2303,
+  "campanas": [ { "posicion": 1, "idArea": 27, "campana": "CLARO COLOMBIA", "retirados": 619, "retiradosConActivoPendiente": 193, "activosPendientesDevolucion": 202, "porcentaje": 26.9 } ] }
+```
+
+Notas para la UI: `parcial: true` = mes en curso (no entra en promedios; píntalo distinto). `montoRecomendado` es `null` si no hay costos
+cargados. Si `unidadesRecomendadas` es 0, muestra "Stock suficiente" y no 0 pesos a secas. Los montos están en la moneda del
+`valorActivo` (hoy COP, sin formato: formatea en el cliente).
+
 - **Retirados**: colaborador `INACTIVO` (no temporal) con fecha de desactivación en `desde`..`hasta` (default: últimos 180 días) que tuvo
   al menos un activo de la categoría. `activosPendientesDevolucion` = activos suyos aún sin devolver. Sin área → campaña `SIN CAMPAÑA`.
 
