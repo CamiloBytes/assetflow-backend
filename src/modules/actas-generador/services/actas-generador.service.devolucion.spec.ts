@@ -27,7 +27,12 @@ describe('ActasGeneradorService — acta de DEVOLUCIÓN alimentada por el inform
       }),
     };
     const prisma: any = {
-      asignacion: { findUnique: jest.fn(async () => asignacion) },
+      asignacion: {
+        findUnique: jest.fn(async () => ({
+          ...asignacion,
+          empleado: asignacion.empleado ?? { identificacion: '1043136986', nombre: 'Colaborador de prueba' },
+        })),
+      },
       usuarioSistema: {
         findUnique: jest.fn(async ({ select }: any) =>
           select

@@ -91,6 +91,15 @@ todas las llamadas de auth (y de cualquier endpoint protegido) deben ir con
 `credentials: 'include'` (fetch) o `withCredentials: true` (axios) para que el navegador adjunte
 las cookies automáticamente.
 
+### SAML (SSO corporativo) — opcional
+
+El backend admite cuenta local **y** SAML a la vez. `GET /auth/config` (público) devuelve `{ local, saml }` para
+mostrar u ocultar los botones del login. Flujo SAML: el frontend navega (no `fetch`) a `GET /api/v1/auth/saml/login`;
+el IdP vuelve a `POST /auth/saml/callback`, el backend pone las **mismas cookies de sesión** y redirige a
+`<SAML_FRONTEND_URL>/dashboard` (o a `/login?error=saml` si falló). El usuario debe existir con el mismo correo (se vincula
+en el primer ingreso) salvo que se active `SAML_AUTO_PROVISION`, que lo crea como `INVITADO`. Las cuentas solo-SAML no
+tienen contraseña y no pueden usar `POST /auth/login`. Metadata del SP: `GET /auth/saml/metadata`. Variables en `.env.example`.
+
 ### `POST /auth/login` — público
 
 ```json
@@ -1372,6 +1381,29 @@ Errores propios de este endpoint (`400`, síncronos, antes de que empiece a gene
   (el string decodifica a algo que no es realmente una imagen)
 - `No hay un generador de actas registrado para tipoActivo="PC" + tipoOperacion="ASIGNACION"`
   (combinación aún no implementada — hoy solo existe DIADEMA×ASIGNACION y DIADEMA×DEVOLUCION)
+
+#### `GET /actas-generador` — listado de TODAS las actas
+
+Solo `ADMIN_ACTIVOS_TI` por defecto y requiere la capacidad `ACTAS_LISTAR`: el `ADMIN_SISTEMA` puede quitarla
+(o darla) por rol o por usuario desde `/v1/permisos`. Sin ella responde `403`. Si no la tienes, no pintes la vista
+(`GET /v1/permisos/mias`).
+
+Query opcional: `q` (documento, nombre, consecutivo o nombre de archivo), `documento` (exacto), `tipoOperacion`,
+`estado`, `desde`, `hasta` (ISO), `pagina` (1..), `limite` (1..200, por defecto 50).
+
+Respuesta: `{ total, pagina, limite, actas: [{ id, nombreArchivo, estado, tipoActivo, tipoOperacion, consecutivo, version, sede, fecha, codigoOperacion, documentoColaborador, nombreColaborador, generadoPor, urlDescarga }] }`.
+`urlDescarga` es `null` mientras el acta no esté `LISTA`.
+
+#### `GET /actas-generador/colaborador/:documento` — nombres de las actas de un colaborador
+
+Mismo permiso (`ACTAS_LISTAR`). Úsalo al seleccionar un colaborador en el listado. Respuesta:
+`{ documento, total, actas: [{ id, nombreArchivo, tipoOperacion, fecha, urlDescarga }] }` (solo actas `LISTA`).
+
+#### Nombre de los PDF
+
+Cada PDF se guarda como `<documento>-<consecutivo>.pdf` (ej. `1043136986-711.pdf`; `-V2`, `-V3`… si se regenera),
+dentro de `actas/AAAA/MM/<asignacion|devolucion|cambio>/`. El documento sale de la BD (colaborador de la asignación), no
+del cliente. `nombreArchivo` en las respuestas ya trae este valor.
 
 #### `GET /actas-generador/:id/estado`
 
