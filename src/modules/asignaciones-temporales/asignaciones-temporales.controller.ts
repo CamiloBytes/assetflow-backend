@@ -17,6 +17,7 @@ import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CargaMasivaTemporalesService } from './carga-masiva-temporales.service';
 import { generarExcelErrores, generarPlantillaCargaMasiva } from './carga-masiva-excel.util';
@@ -31,6 +32,7 @@ export class AsignacionesTemporalesController {
   constructor(private readonly cargaMasivaService: CargaMasivaTemporalesService) {}
 
   @Roles(...ROLES_OPERATIVOS)
+  @Permiso('ASIGNACIONES_TEMPORALES_GESTIONAR')
   @Get('plantilla')
   @ApiOperation({ summary: 'Descarga la plantilla Excel (Documento, Nombre, Placa activo)' })
   plantilla(@Res({ passthrough: true }) res: Response) {
@@ -42,6 +44,7 @@ export class AsignacionesTemporalesController {
   }
 
   @Roles(...ROLES_OPERATIVOS)
+  @Permiso('ASIGNACIONES_TEMPORALES_GESTIONAR')
   @Post('validar')
   @ApiOperation({ summary: 'Valida el Excel completo y devuelve la previsualización (no guarda nada)' })
   @ApiConsumes('multipart/form-data')
@@ -63,6 +66,7 @@ export class AsignacionesTemporalesController {
   }
 
   @Roles(...ROLES_OPERATIVOS)
+  @Permiso('ASIGNACIONES_TEMPORALES_GESTIONAR')
   @Post('errores')
   @ApiOperation({ summary: 'Descarga un Excel con las filas rechazadas y el motivo' })
   errores(@Body() dto: DescargarErroresDto, @Res({ passthrough: true }) res: Response) {
@@ -74,6 +78,7 @@ export class AsignacionesTemporalesController {
   }
 
   @Roles(...ROLES_OPERATIVOS)
+  @Permiso('ASIGNACIONES_TEMPORALES_GESTIONAR')
   @Post('confirmar')
   @ApiOperation({ summary: 'Crea la carga (asignaciones temporales + historial, en una transacción) y genera un acta IT-F-44 por asesor' })
   confirmar(@Body() dto: ConfirmarCargaMasivaDto, @CurrentUser() user: AuthenticatedUser) {
@@ -81,6 +86,7 @@ export class AsignacionesTemporalesController {
   }
 
   @Roles(...ROLES_OPERATIVOS, RolNombre.ADMIN_SISTEMA)
+  @Permiso('ASIGNACIONES_TEMPORALES_VER')
   @Get()
   @ApiOperation({ summary: 'Lista las cargas (agrupadas por campaña y formador)' })
   listar(@Query() dto: ListarCargasDto) {
@@ -88,6 +94,7 @@ export class AsignacionesTemporalesController {
   }
 
   @Roles(...ROLES_OPERATIVOS, RolNombre.ADMIN_SISTEMA)
+  @Permiso('ASIGNACIONES_TEMPORALES_VER')
   @Get(':id')
   @ApiOperation({ summary: 'Detalle de una carga con todas sus asignaciones' })
   obtener(@Param('id', ParseIntPipe) id: number) {

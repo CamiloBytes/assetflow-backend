@@ -159,6 +159,11 @@ enum TipoItemChecklistSede {
   DEVOLUCIONES_PENDIENTES_VERIFICADAS
 }
 
+enum ProveedorAuth {
+  LOCAL
+  SAML
+}
+
 enum EstadoActaDocumento {
   PROCESANDO // fila creada, generación (plantilla -> PDF -> storage) corriendo en segundo plano
   LISTA // archivo generado y disponible para descarga
@@ -192,10 +197,37 @@ model Rol {
   nombre      RolNombre        @unique
   descripcion String?
   usuarios    UsuarioSistema[]
+  permisos    RolPermiso[]
   createdAt   DateTime         @default(now()) @map("create_up")
   updatedAt   DateTime         @updatedAt @map("update_up")
 
   @@map("roles")
+}
+
+// Capacidades concedidas a cada rol (editables por ADMIN_SISTEMA). Catálogo en
+// src/modules/permisos/permisos.catalog.ts; una fila = el rol TIENE esa capacidad.
+model RolPermiso {
+  id        Int      @id @default(autoincrement())
+  idRol     Int      @map("id_rol")
+  rol       Rol      @relation(fields: [idRol], references: [id], onDelete: Cascade)
+  capacidad String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([idRol, capacidad])
+  @@map("rol_permisos")
+}
+
+// Capacidades del rol que el ADMIN_SISTEMA le QUITÓ a un usuario concreto. Permiso efectivo =
+// capacidades del rol − filas de esta tabla; sin filas el usuario hereda todo su rol.
+model UsuarioPermisoDenegado {
+  id        Int            @id @default(autoincrement())
+  idUsuario Int            @map("id_usuario")
+  usuario   UsuarioSistema @relation(fields: [idUsuario], references: [id], onDelete: Cascade)
+  capacidad String
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  @@unique([idUsuario, capacidad])
+  @@map("usuario_permisos_denegados")
 }
 
 model UsuarioSistema {
@@ -210,7 +242,13 @@ model UsuarioSistema {
   // Firma del perfil (técnico / administradores): ruta RELATIVA a ACTAS_STORAGE_PATH
   // ("firmas/usuarios/<id>.png"). Se estampa automáticamente en las actas que genera este usuario.
   rutaFirma        String?   @map("ruta_firma")
-  passwordHash     String    @map("password_hash")
+  // null = cuenta que solo entra por SAML (no tiene contraseña local).
+  passwordHash     String?   @map("password_hash")
+  // Cómo se autentica: LOCAL (correo + contraseña) o SAML (SSO corporativo). Una cuenta LOCAL
+  // puede vincularse a SAML la primera vez que entra por SSO con el mismo correo.
+  proveedorAuth    ProveedorAuth @default(LOCAL) @map("proveedor_auth")
+  // NameID que el IdP SAML asignó a este usuario (estable; el correo puede cambiar).
+  samlNameId       String?   @unique @map("saml_name_id")
   idRol            Int       @map("id_rol")
   rol              Rol       @relation(fields: [idRol], references: [id])
   estado           Boolean   @default(true)
@@ -219,6 +257,8 @@ model UsuarioSistema {
   bloqueadoHasta   DateTime? @map("bloqueado_hasta")
   createdAt        DateTime  @default(now()) @map("create_up")
   updatedAt        DateTime  @updatedAt @map("update_up")
+
+  permisosDenegados          UsuarioPermisoDenegado[]
 
   solicitudesCreadas         Solicitud[]          @relation("solicitante")
   solicitudesResueltas       Solicitud[]          @relation("aprobador")
@@ -439,11 +479,7 @@ model Asignacion {
   idCargaTemporal          Int?                     @map("id_carga_temporal")
   cargaTemporal            CargaTemporal?           @relation(fields: [idCargaTemporal], references: [id])
 
-  // --- Ciclo de vida de devoluciones: identidad de la unidad físicamente entregada ---
-  // idActivoRecibido queda siempre seteado al procesar la devolución: apunta al mismo activo
-  // (idActivo) cuando la unidad coincide/se confirma, o a un activo DISTINTO cuando se entregó
-  // una diadema diferente. NUNCA sustituye a idActivo: la trazabilidad de cuál era la
-  // originalmente asignada se conserva siempre en idActivo.
+
   idActivoRecibido    Int?     @map("id_activo_recibido")
   activoRecibido      Activo?  @relation("AsignacionActivoRecibido", fields: [idActivoRecibido], references: [id])
   placaCoincide       Boolean? @map("placa_coincide") // null = todavía no procesada
@@ -667,9 +703,15 @@ model ActaDocumento {
   // quedan sin estos valores sin romper nada.
   rutaFirmaQuienEntrega String?             @map("ruta_firma_quien_entrega")
   rutaFirmaQuienRecibe  String?             @map("ruta_firma_quien_recibe")
+  // Colaborador al que pertenece el acta (quien recibe en una ASIGNACION, quien devuelve en una
+  // DEVOLUCION). Sale de la BD (Empleado), nunca del cliente. Es la base del nombre del PDF
+  // ("<documento>-<consecutivo>.pdf") y del listado de actas por colaborador.
+  documentoColaborador  String?             @map("documento_colaborador")
+  nombreColaborador     String?             @map("nombre_colaborador")
   createdAt             DateTime            @default(now()) @map("create_up")
 
   @@unique([tipoActivo, tipoOperacion, consecutivo, version])
+  @@index([documentoColaborador])
   @@map("actas_documentos")
 }
 

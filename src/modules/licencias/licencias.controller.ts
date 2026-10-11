@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query 
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { LicenciasService } from './licencias.service';
 import { ConsumoLicenciasService } from './consumo-licencias.service';
@@ -38,6 +39,7 @@ export class LicenciasController {
   // --- CRUD ---
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post()
   @ApiOperation({ summary: 'Crear una nueva licencia' })
   create(@Body() dto: CreateLicenciaDto, @CurrentUser() user: AuthenticatedUser) {
@@ -96,6 +98,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id')
   @ApiOperation({ summary: 'Actualizar licencia' })
   update(
@@ -107,6 +110,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id/estado')
   @ApiOperation({ summary: 'Cambiar estado manualmente (ACTIVA / SUSPENDIDA / CANCELADA)' })
   cambiarEstado(
@@ -127,6 +131,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post(':id/consumo')
   @ApiOperation({ summary: 'Registrar consumo de licencia (asignar a empleado)' })
   registrarConsumo(
@@ -138,6 +143,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id/consumo/:consumoId')
   @ApiOperation({ summary: 'Editar observaciones de un consumo' })
   actualizarConsumo(
@@ -150,6 +156,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Delete(':id/consumo/:consumoId')
   @ApiOperation({ summary: 'Liberar consumo de licencia (desasignar de empleado)' })
   liberarConsumo(
@@ -163,6 +170,7 @@ export class LicenciasController {
   // --- Renovación ---
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post(':id/renovar')
   @ApiOperation({ summary: 'Renovar licencia' })
   renovar(

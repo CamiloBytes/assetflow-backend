@@ -2437,3 +2437,58 @@ Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada ases
 Errores: `400` con `errores[]` si la carga dejó de ser válida entre validar y confirmar; `409` si el mismo contenido ya se registró para esa campaña (devuelve el código existente).
 
 Notas: las personas que no existen se crean como empleados temporales (`esTemporal=true`, `INACTIVO`, con la campaña como área), por lo que el flujo normal de detección de contratación → aprobación sigue funcionando; la asignación temporal se conserva en el historial (`ASIGNACION_TEMPORAL` con `codigoCarga`, campaña y formador).
+
+## Permisos configurables por rol
+
+Hay **dos niveles**: (1) el rol define el *tope* de capacidades (matriz rol × capacidad) y (2) el
+`ADMIN_SISTEMA` puede, **usuario por usuario**, elegir cuáles de las opciones de su rol conserva (p. ej.
+un `TECNICO` concreto sin `ACTIVOS_CREAR`). Permiso efectivo = capacidades del rol − las quitadas al usuario.
+Un usuario sin ajustes hereda todo su rol. Un usuario nunca puede tener algo que su rol no tiene. `INVITADO` es el rol de **solo lectura**:
+por defecto no tiene ninguna capacidad de escritura. Roles: `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`,
+`TECNICO`, `TECNICO_II`, `INVITADO`.
+
+### Endpoints
+
+| Método y ruta | Quién | Respuesta |
+|---|---|---|
+| `GET /v1/permisos/mias` | cualquier sesión | `{ "permisos": [...] }` capacidades **efectivas** del usuario (rol − quitadas) |
+| `GET /v1/permisos` | `ADMIN_SISTEMA` | `{ "capacidades": [{ "clave", "grupo", "etiqueta" }], "roles": [{ "nombre", "descripcion", "permisos": [clave] }] }` |
+| `GET /v1/permisos/usuarios/:id` | `ADMIN_SISTEMA` | `{ idUsuario, email, nombre, rol, capacidades: [{ clave, grupo, etiqueta, habilitado }] }` solo con las capacidades **del rol** del usuario; `habilitado` = lo que tiene hoy |
+| `PUT /v1/permisos/usuarios/:id` | `ADMIN_SISTEMA` | body `{ "permisos": [clave] }` = las que el usuario **sí** tendrá (subconjunto de las de su rol; `400` si incluye alguna que el rol no tiene). Responde igual que el GET |
+| `PUT /v1/permisos/roles/:nombre` | `ADMIN_SISTEMA` | body `{ "permisos": [clave] }` **reemplaza** todas las capacidades del rol; responde `{ "nombre", "permisos" }`. `400` si alguna clave no existe |
+
+`GET /v1/usuarios` incluye `permisosPersonalizados: boolean` (el usuario tiene menos capacidades que su rol).
+
+El cambio aplica de inmediato en el backend; el usuario afectado ve el efecto al refrescar
+`GET /v1/permisos/mias` (recomendado: llamarlo al iniciar sesión y al volver a enfocar la app).
+Un `403` con "No tienes permisos para realizar esta acción" significa que el rol perdió la capacidad.
+
+### Catálogo de capacidades (`clave` → qué habilita)
+
+**Asignaciones y actas**: `ASIGNACIONES_CREAR` crear asignaciones · `ASIGNACIONES_DEVOLVER` devoluciones y
+cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
+temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
+
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `DIADEMAS_CREAR` crear diademas y lotes ·
+`DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
+`TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.
+
+**Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·
+`SOLICITUDES_APROBAR_FINAL` · `DESCUENTOS_VER_ANALISIS` · `EMPLEADOS_INACTIVOS_VER_DETALLE`.
+
+**Colaboradores**: `EMPLEADOS_CREAR` · `EMPLEADOS_TEMPORALES_VER`.
+**Licencias**: `LICENCIAS_GESTIONAR` crear, editar, asignar y renovar.
+**Catálogos**: `PROVEEDORES_CREAR` · `PROVEEDORES_GESTIONAR` · `AREAS_CREAR` · `SEDES_ADMINISTRAR`.
+**Perfil**: `PERFIL_FIRMA` firma propia en el perfil.
+
+La fuente de verdad es `GET /v1/permisos` (no hardcodear la lista en el frontend: pintar la matriz desde `capacidades`).
+
+### Reglas de UI
+
+- Mostrar/ocultar/deshabilitar botones y rutas según `permisos/mias`; el backend igual valida (`403`).
+- Los endpoints de lectura (listados, detalle) no requieren capacidad: `INVITADO` los ve, pero no debe ver acciones de escritura.
+- Gestión de usuarios, pantalla de permisos y sincronización RRHH son siempre solo `ADMIN_SISTEMA` (por rol, no por capacidad).
+- Defaults sembrados al primer arranque reproducen el comportamiento previo por rol. Capacidades nuevas
+  del catálogo en el futuro aparecen sin asignar a nadie hasta que el admin las conceda.
+- Quitar una capacidad al **rol** (matriz) la quita a todos sus usuarios; quitarla a un **usuario** solo le afecta a él.
+  En la pantalla de un usuario muestra únicamente las opciones de su rol (las que el rol no tiene no se pueden activar).

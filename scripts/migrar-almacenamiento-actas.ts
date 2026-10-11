@@ -72,13 +72,11 @@ async function main() {
     }
 
     const nombreActa = construirNombreActa({
-      tipoActivo: doc.tipoActivo,
-      tipoOperacion: doc.tipoOperacion,
+      documento: doc.documentoColaborador ?? 'SIN-DOCUMENTO',
       consecutivo: doc.consecutivo,
-      fecha: doc.fecha,
       version: doc.version,
     });
-    const rutaRelativaActa = path.posix.join('actas', subcarpetaPorFecha(doc.fecha), nombreActa);
+    const rutaRelativaActa = path.posix.join('actas', subcarpetaPorFecha(doc.fecha), doc.tipoOperacion.toLowerCase(), nombreActa);
     const tamano = await moverArchivo(doc.rutaArchivo, rutaRelativaActa, raiz);
 
     const datos: Record<string, unknown> = {

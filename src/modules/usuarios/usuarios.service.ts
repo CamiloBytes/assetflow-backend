@@ -5,6 +5,7 @@ import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FirmaService } from '../actas-generador/services/firma.service';
+import { PermisosService } from '../permisos/permisos.service';
 import { StorageService } from '../actas-generador/services/storage.service';
 
 const SALT_ROUNDS = 12;
@@ -15,6 +16,7 @@ export class UsuariosService {
     private readonly prisma: PrismaService,
     private readonly firmaService: FirmaService,
     private readonly storageService: StorageService,
+    private readonly permisos: PermisosService,
   ) {}
 
   // --- Perfil del usuario autenticado ---
@@ -63,10 +65,12 @@ export class UsuariosService {
     return { success: true, tieneFirma: false };
   }
 
-  findAll() {
-    return this.prisma.usuarioSistema.findMany({
+  async findAll() {
+    const usuarios = await this.prisma.usuarioSistema.findMany({
       select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
     });
+    // `permisosPersonalizados`: el admin le quitó al usuario alguna capacidad de su rol.
+    return usuarios.map((u) => ({ ...u, permisosPersonalizados: this.permisos.esPersonalizado(u.rol.nombre, u.id) }));
   }
 
   findFormadores() {

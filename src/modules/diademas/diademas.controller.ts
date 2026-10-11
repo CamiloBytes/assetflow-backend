@@ -18,6 +18,7 @@ import { EstadoActivo } from '@prisma/client';
 import type { Response } from 'express';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { DiademasService } from './diademas.service';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
@@ -99,6 +100,7 @@ export class DiademasController {
   // --- Alta de diademas (antes vivía en /activos; ver diademas.service.ts) ---
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DIADEMAS_CREAR')
   @Post()
   @ApiOperation({ summary: 'Dar de alta una diadema individual' })
   create(@Body() dto: CreateDiademaDto, @CurrentUser() user: AuthenticatedUser) {
@@ -106,6 +108,7 @@ export class DiademasController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DIADEMAS_CREAR')
   @Post('lote')
   @ApiOperation({ summary: 'Dar de alta un lote de diademas (compra formal)' })
   createLote(@Body() dto: CreateLoteDiademasDto, @CurrentUser() user: AuthenticatedUser) {
@@ -124,6 +127,7 @@ export class DiademasController {
   // --- Carga masiva de inventario NUEVO (multipart, el archivo lo sube el propio frontend) ---
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DIADEMAS_IMPORTAR')
   @Post('importar')
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
   @ApiConsumes('multipart/form-data')
@@ -154,6 +158,7 @@ export class DiademasController {
   // --- Ciclo de vida de devoluciones: reaparición de una unidad ya dada de baja ---
 
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DIADEMAS_REPORTAR_REAPARICION')
   @Post(':id/reaparicion')
   @ApiOperation({ summary: 'Registrar la reaparición física de una diadema ya dada de baja' })
   reaparicion(

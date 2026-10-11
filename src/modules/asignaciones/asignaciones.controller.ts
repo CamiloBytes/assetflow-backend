@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { AsignacionesService } from './asignaciones.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
@@ -16,6 +17,7 @@ export class AsignacionesController {
   constructor(private readonly asignacionesService: AsignacionesService) {}
 
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ASIGNACIONES_CREAR')
   @Post()
   @ApiOperation({ summary: 'Asignar un activo a un empleado (normal o temporal)' })
   @ApiResponse({ status: 201, description: 'Activo asignado correctamente' })
@@ -27,6 +29,7 @@ export class AsignacionesController {
 
   // Estática: debe ir antes de las rutas con ':id'.
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ASIGNACIONES_DEVOLVER')
   @Get('devolucion/preguntas')
   @ApiOperation({
     summary: 'Cuestionario de inspección de la devolución',
@@ -39,6 +42,7 @@ export class AsignacionesController {
   }
 
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ASIGNACIONES_DEVOLVER')
   @Patch(':id/devolucion')
   @ApiOperation({
     summary: 'Devolver un activo asignado (cuestionario de inspección)',
@@ -89,6 +93,7 @@ export class AsignacionesController {
   }
 
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ASIGNACIONES_DEVOLVER')
   @Post(':id/cambio')
   @ApiOperation({
     summary: 'Cambiar la unidad asignada por otra (tipoMovimiento = CAMBIO)',
@@ -117,6 +122,7 @@ export class AsignacionesController {
   // --- Aprobaciones de asignaciones temporales ---
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('ASIGNACIONES_APROBAR_TEMPORAL')
   @Get('pendientes-aprobacion')
   @ApiOperation({ summary: 'Listar asignaciones temporales pendientes de aprobación' })
   @ApiResponse({ status: 200, description: 'Lista de asignaciones pendientes' })
@@ -125,6 +131,7 @@ export class AsignacionesController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('ASIGNACIONES_APROBAR_TEMPORAL')
   @Patch(':id/aprobar')
   @ApiOperation({ summary: 'Aprobar asignación temporal → convertir a permanente' })
   @ApiResponse({ status: 200, description: 'Asignación aprobada' })
@@ -140,6 +147,7 @@ export class AsignacionesController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('ASIGNACIONES_APROBAR_TEMPORAL')
   @Patch(':id/rechazar')
   @ApiOperation({ summary: 'Rechazar asignación temporal (vuelve a estado ASIGNADO)' })
   @ApiResponse({ status: 200, description: 'Asignación rechazada' })

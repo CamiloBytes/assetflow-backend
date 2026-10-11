@@ -18,7 +18,7 @@ import * as fs from 'fs/promises';
  *
  *   <ACTAS_STORAGE_PATH>/
  *   ├── actas/
- *   │   └── 2026/09/ACTA-ASIGNACION-DIADEMA-772-170926-1234-20260917-a83f21ce.pdf
+ *   │   └── 2026/09/asignacion/1043136986-772-170926-1234.pdf
  *   ├── firmas/
  *   │   ├── entrega/2026/09/FIRMA-ENTREGA-772-170926-1234-20260917-1b2c3d4e.png
  *   │   └── recibe/2026/09/FIRMA-RECIBE-772-170926-1234-20260917-5f6a7b8c.png
@@ -126,8 +126,16 @@ export class StorageService implements OnModuleInit {
     fecha: Date,
     nombreArchivo: string,
     permitirSobrescribir: boolean,
+    tipoOperacion: string,
   ): Promise<{ rutaRelativa: string; tamanoBytes: number }> {
-    const rutaRelativa = path.posix.join('actas', this.subcarpetaPorFecha(fecha), nombreArchivo);
+    // Subcarpeta por operación: asignación y devolución de un mismo registro comparten nombre
+    // ("<documento>-<consecutivo>.pdf"), y así no se pisan.
+    const rutaRelativa = path.posix.join(
+      'actas',
+      this.subcarpetaPorFecha(fecha),
+      tipoOperacion.toLowerCase(),
+      nombreArchivo,
+    );
     const absoluta = this.resolverRutaAbsoluta(rutaRelativa);
 
     await this.asegurarDirectorio(path.dirname(absoluta));

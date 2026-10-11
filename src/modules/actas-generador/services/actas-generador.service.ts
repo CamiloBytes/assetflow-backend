@@ -11,7 +11,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { saneaMensajeErrorInterno } from '../../../common/utils/sanea-mensaje-error.util';
-import { ActaDocumento, EstadoActaDocumento, TipoOperacionActa } from '@prisma/client';
+import { ActaDocumento, EstadoActaDocumento, Prisma, TipoOperacionActa } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CARGO_POR_ROL, RolNombre } from '../../../common/enums/rol.enum';
 import { GenerarActaDto } from '../dto/generar-acta.dto';
@@ -24,6 +24,17 @@ import { StorageService } from './storage.service';
 import { FirmaService } from './firma.service';
 import type { FirmaDecodificada } from './firma.service';
 import { construirNombreActa, construirNombreFirma } from './nombre-archivo.util';
+
+export interface ListarActasFiltros {
+  q?: string;
+  documento?: string;
+  tipoOperacion?: TipoOperacionActa;
+  estado?: EstadoActaDocumento;
+  desde?: Date;
+  hasta?: Date;
+  pagina?: number;
+  limite?: number;
+}
 
 export interface ResultadoGeneracionActa {
   id: number;
@@ -165,6 +176,10 @@ export class ActasGeneradorService {
       }
     }
 
+    // Colaborador dueño del acta (base del nombre del PDF y del listado por colaborador). Sale de la
+    // asignación en BD: en una entrega es quien recibe y en una devolución quien devuelve.
+    const colaborador = await this.resolverColaborador(dto);
+
     // Firmas: se decodifican/validan (tamaño, magic bytes) antes de responder o tocar la
     // plantilla/el disco, para seguir devolviendo 400 de inmediato si vienen mal formadas.
     // Cada Generator ya validó en generador.validar() si son obligatorias para este tipo.
@@ -207,6 +222,8 @@ export class ActasGeneradorService {
           // desde BD, y un acta sin él no se puede cruzar con el movimiento que documenta.
           codigoOperacion: dto.codigoOperacion ?? null,
           generadoPorUsuario: usuarioId,
+          documentoColaborador: colaborador.documento,
+          nombreColaborador: colaborador.nombre,
         },
       });
     } else {
@@ -223,11 +240,13 @@ export class ActasGeneradorService {
           estado: EstadoActaDocumento.PROCESANDO,
           codigoOperacion: dto.codigoOperacion ?? null,
           generadoPorUsuario: usuarioId,
+          documentoColaborador: colaborador.documento,
+          nombreColaborador: colaborador.nombre,
         },
       });
     }
 
-    this.procesarEnSegundoPlano(registro.id, dto, generador, consecutivo, fecha, registro.version, firmas, contexto).catch((err) => {
+    this.procesarEnSegundoPlano(registro.id, dto, generador, consecutivo, fecha, registro.version, firmas, contexto, colaborador.documento).catch((err) => {
       this.logger.error(`Fallo no controlado generando el acta id=${registro.id}: ${(err as Error).message}`);
     });
 
@@ -253,6 +272,7 @@ export class ActasGeneradorService {
     version: number,
     firmas: FirmasParaActa,
     contexto: ContextoActa,
+    documentoColaborador: string,
   ): Promise<void> {
     const directorioTemporal = path.join(this.storageService.raizTemporal(), randomUUID());
     await fs.mkdir(directorioTemporal, { recursive: true });
@@ -268,16 +288,10 @@ export class ActasGeneradorService {
       const rutaPdfTemporal = path.join(directorioTemporal, 'acta.pdf');
       await fs.writeFile(rutaPdfTemporal, bufferPdf);
 
-      const nombreArchivo = construirNombreActa({
-        tipoActivo: dto.tipoActivo,
-        tipoOperacion: dto.tipoOperacion,
-        consecutivo,
-        fecha,
-        version,
-      });
+      const nombreArchivo = construirNombreActa({ documento: documentoColaborador, consecutivo, version });
       // El registro de este id/versión todavía no tiene archivo propio (o falló antes de
       // tenerlo), así que siempre se permite escribir en su ruta destino.
-      const { rutaRelativa, tamanoBytes } = await this.storageService.guardarActa(rutaPdfTemporal, fecha, nombreArchivo, true);
+      const { rutaRelativa, tamanoBytes } = await this.storageService.guardarActa(rutaPdfTemporal, fecha, nombreArchivo, true, dto.tipoOperacion);
       archivosEscritos.push(rutaRelativa);
 
       let rutaFirmaQuienEntrega: string | null = null;
@@ -359,6 +373,21 @@ export class ActasGeneradorService {
     };
   }
 
+  private async resolverColaborador(dto: GenerarActaDto): Promise<{ documento: string; nombre: string }> {
+    if (dto.tipoOperacion === TipoOperacionActa.ASIGNACION || dto.tipoOperacion === TipoOperacionActa.DEVOLUCION) {
+      const asignacion = await this.prisma.asignacion.findUnique({
+        where: { id: dto.idRegistro },
+        select: { empleado: { select: { identificacion: true, nombre: true } } },
+      });
+      if (!asignacion) {
+        throw new BadRequestException(`No existe la asignación #${dto.idRegistro} referenciada en "idRegistro".`);
+      }
+      return { documento: asignacion.empleado.identificacion, nombre: asignacion.empleado.nombre };
+    }
+    const c = dto.tipoOperacion === TipoOperacionActa.CAMBIO ? dto.empleadoRecibe : dto.empleadoEntrega;
+    return { documento: c.documento, nombre: c.nombre };
+  }
+
   /** Firma que el técnico/administrador cargó en su perfil, lista para estampar en el acta. */
   private async cargarFirmaDelPerfil(usuarioId: number): Promise<FirmaDecodificada> {
     const usuario = await this.prisma.usuarioSistema.findUnique({
@@ -435,6 +464,85 @@ export class ActasGeneradorService {
       nombreArchivo: documento.nombreArchivo,
       mimeType: documento.archivoMimeType,
       tamanoBytes: documento.archivoTamanoBytes ?? (await this.storageService.tamanoBytes(documento.rutaArchivo)),
+    };
+  }
+
+  /**
+   * Listado de TODAS las actas (solo quien tenga la capacidad ACTAS_LISTAR). Filtros opcionales;
+   * `documento` busca por coincidencia exacta del colaborador y `q` por documento, nombre,
+   * consecutivo o nombre de archivo.
+   */
+  async listar(filtros: ListarActasFiltros) {
+    const where: Prisma.ActaDocumentoWhereInput = {};
+    if (filtros.documento) where.documentoColaborador = filtros.documento;
+    if (filtros.tipoOperacion) where.tipoOperacion = filtros.tipoOperacion;
+    if (filtros.estado) where.estado = filtros.estado;
+    if (filtros.desde || filtros.hasta) {
+      where.fecha = {
+        ...(filtros.desde ? { gte: filtros.desde } : {}),
+        ...(filtros.hasta ? { lte: filtros.hasta } : {}),
+      };
+    }
+    if (filtros.q) {
+      where.OR = [
+        { documentoColaborador: { contains: filtros.q, mode: 'insensitive' } },
+        { nombreColaborador: { contains: filtros.q, mode: 'insensitive' } },
+        { consecutivo: { contains: filtros.q, mode: 'insensitive' } },
+        { nombreArchivo: { contains: filtros.q, mode: 'insensitive' } },
+      ];
+    }
+    const pagina = Math.max(1, filtros.pagina ?? 1);
+    const limite = Math.min(200, Math.max(1, filtros.limite ?? 50));
+    const [total, filas] = await this.prisma.$transaction([
+      this.prisma.actaDocumento.count({ where }),
+      this.prisma.actaDocumento.findMany({
+        where,
+        orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+        skip: (pagina - 1) * limite,
+        take: limite,
+        include: { usuario: { select: { id: true, nombre: true, email: true } } },
+      }),
+    ]);
+    return {
+      total,
+      pagina,
+      limite,
+      actas: filas.map((d) => ({
+        id: d.id,
+        nombreArchivo: d.nombreArchivo,
+        estado: d.estado,
+        tipoActivo: d.tipoActivo,
+        tipoOperacion: d.tipoOperacion,
+        consecutivo: d.consecutivo,
+        version: d.version,
+        sede: d.sede,
+        fecha: d.fecha,
+        codigoOperacion: d.codigoOperacion,
+        documentoColaborador: d.documentoColaborador,
+        nombreColaborador: d.nombreColaborador,
+        generadoPor: d.usuario,
+        urlDescarga: d.estado === EstadoActaDocumento.LISTA ? `/api/v1/actas-generador/${d.id}/archivo` : null,
+      })),
+    };
+  }
+
+  /** Nombres de las actas (PDF) de un colaborador: lo que el frontend muestra al elegirlo. */
+  async nombresPorDocumento(documento: string) {
+    const filas = await this.prisma.actaDocumento.findMany({
+      where: { documentoColaborador: documento, estado: EstadoActaDocumento.LISTA },
+      orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+      select: { id: true, nombreArchivo: true, tipoOperacion: true, fecha: true },
+    });
+    return {
+      documento,
+      total: filas.length,
+      actas: filas.map((f) => ({
+        id: f.id,
+        nombreArchivo: f.nombreArchivo,
+        tipoOperacion: f.tipoOperacion,
+        fecha: f.fecha,
+        urlDescarga: `/api/v1/actas-generador/${f.id}/archivo`,
+      })),
     };
   }
 }

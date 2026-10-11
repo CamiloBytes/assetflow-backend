@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseEnumPipe, ParseIntPipe, Patch, Post,
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { EstadoChecklistSede, TipoItemChecklistSede } from '@prisma/client';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { SedesService } from './sedes.service';
@@ -50,6 +51,7 @@ export class SedesController {
 
   @Post()
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('SEDES_ADMINISTRAR')
   @ApiOperation({ summary: 'Registrar sede (crea también el alias de su propio código)' })
   create(@Body() dto: CrearSedeDto) {
     return this.sedesService.create(dto);
@@ -57,6 +59,7 @@ export class SedesController {
 
   @Post(':id/aliases')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('SEDES_ADMINISTRAR')
   @ApiOperation({ summary: 'Agregar variantes de escritura de la sede (aliases)' })
   agregarAlias(@Param('id', ParseIntPipe) id: number, @Body() body: { alias: string[] }) {
     return this.sedesService.agregarAlias(id, body.alias ?? []);
@@ -83,6 +86,7 @@ export class SedesController {
 
   @Post('checklists')
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('CHECKLIST_SEDE_OPERAR')
   @ApiOperation({
     summary: 'Abrir verificación de inventario en la sede',
     description:
@@ -95,6 +99,7 @@ export class SedesController {
 
   @Patch('checklists/:idChecklist/items/:tipoItem')
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('CHECKLIST_SEDE_OPERAR')
   @ApiOperation({ summary: 'Resolver un ítem del checklist (recalcula el estado de la cabecera)' })
   resolverItem(
     @Param('idChecklist', ParseIntPipe) idChecklist: number,
@@ -107,6 +112,7 @@ export class SedesController {
 
   @Patch('checklists/:idChecklist/finalizar')
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('CHECKLIST_SEDE_OPERAR')
   @ApiOperation({ summary: 'Finalizar la verificación (no se puede con ítems PENDIENTE)' })
   finalizar(@Param('idChecklist', ParseIntPipe) idChecklist: number, @Body() body: { observaciones?: string }) {
     return this.sedesService.finalizarChecklist(idChecklist, body.observaciones);
@@ -114,6 +120,7 @@ export class SedesController {
 
   @Patch('checklists/:idChecklist/anular')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('CHECKLIST_SEDE_ANULAR')
   @ApiOperation({ summary: 'Anular la verificación (motivo obligatorio)' })
   anular(@Param('idChecklist', ParseIntPipe) idChecklist: number, @Body() body: { motivo: string }) {
     return this.sedesService.anularChecklist(idChecklist, body.motivo);

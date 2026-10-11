@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
@@ -34,6 +35,7 @@ export class EmpleadosController {
 
   // Alta manual, útil para pruebas mientras se define la conexión real al cubo de RRHH.
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('EMPLEADOS_CREAR')
   @Post()
   create(@Body() dto: CreateEmpleadoDto) {
     return this.empleadosService.create(dto);
@@ -55,6 +57,7 @@ export class EmpleadosController {
   // Re-corre solo el cruce empleados-retirados/diademas contra lo que ya hay en BD,
   // sin volver a leer el Excel (útil si cambiaste las palabras clave de clasificación).
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DESCUENTOS_VER_ANALISIS')
   @Get('casos-descuento')
   casosDescuento() {
     return this.revisarDescuentosService.analizarCasosDescuento();
@@ -62,12 +65,14 @@ export class EmpleadosController {
 
   @Get('inactivos-con-activos')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('EMPLEADOS_INACTIVOS_VER_DETALLE')
   findInactivosConActivos() {
     return this.empleadosService.findInactivosConActivosPendientes();
   }
 
   @Get('temporales-pendientes')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('EMPLEADOS_TEMPORALES_VER')
   @ApiOperation({ summary: 'Listar asignaciones temporales con empleados detectados como contratados (pendientes de aprobación)' })
   async findTemporalesPendientes() {
     return this.empleadosService.findAsignacionesTemporalesPendientes();
