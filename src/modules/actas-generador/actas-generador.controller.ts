@@ -16,8 +16,7 @@ import { ActasGeneradorService } from './services/actas-generador.service';
 export class ActasGeneradorController {
   constructor(private readonly actasGeneradorService: ActasGeneradorService) {}
 
-  // Listado de TODAS las actas. Capacidad propia (ACTAS_LISTAR): por defecto solo
-  // ADMIN_ACTIVOS_TI y ADMIN_SISTEMA puede quitarla/otorgarla por rol o por usuario.
+  // Listado de todas las actas: capacidad ACTAS_LISTAR (por defecto solo ADMIN_ACTIVOS_TI).
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTAS_LISTAR')
   @Get()
@@ -29,7 +28,7 @@ export class ActasGeneradorController {
     });
   }
 
-  // Al seleccionar un colaborador: lista de los nombres de sus actas.
+  // Nombres de las actas de un colaborador.
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTAS_LISTAR')
   @Get('colaborador/:documento')

@@ -176,8 +176,7 @@ export class ActasGeneradorService {
       }
     }
 
-    // Colaborador dueño del acta (base del nombre del PDF y del listado por colaborador). Sale de la
-    // asignación en BD: en una entrega es quien recibe y en una devolución quien devuelve.
+    // Colaborador dueño del acta: sale de la BD, nunca del cliente.
     const colaborador = await this.resolverColaborador(dto);
 
     // Firmas: se decodifican/validan (tamaño, magic bytes) antes de responder o tocar la
@@ -467,11 +466,7 @@ export class ActasGeneradorService {
     };
   }
 
-  /**
-   * Listado de TODAS las actas (solo quien tenga la capacidad ACTAS_LISTAR). Filtros opcionales;
-   * `documento` busca por coincidencia exacta del colaborador y `q` por documento, nombre,
-   * consecutivo o nombre de archivo.
-   */
+  /** Listado de todas las actas. `documento` es exacto; `q` busca en documento, nombre, consecutivo y archivo. */
   async listar(filtros: ListarActasFiltros) {
     const where: Prisma.ActaDocumentoWhereInput = {};
     if (filtros.documento) where.documentoColaborador = filtros.documento;
@@ -526,7 +521,7 @@ export class ActasGeneradorService {
     };
   }
 
-  /** Nombres de las actas (PDF) de un colaborador: lo que el frontend muestra al elegirlo. */
+  /** Actas listas de un colaborador. */
   async nombresPorDocumento(documento: string) {
     const filas = await this.prisma.actaDocumento.findMany({
       where: { documentoColaborador: documento, estado: EstadoActaDocumento.LISTA },

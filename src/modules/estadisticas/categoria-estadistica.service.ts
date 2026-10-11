@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 export interface CategoriaEstadistica {
   id: number;
-  /** Slug estable derivado del nombre ("Pantallas" -> "pantallas"); es lo que va en la URL. */
+  /** Slug del nombre; es lo que va en la URL. */
   clave: string;
   nombre: string;
 }
@@ -17,11 +17,7 @@ export function slugCategoria(nombre: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-/**
- * Traduce el `:categoria` de la URL (id numérico o slug del nombre) a una categoría real de
- * `categorias_activo`. No hay lista fija: crear la categoría "PC" en la BD habilita
- * `/estadisticas/activos/pc/...` sin tocar código.
- */
+/** Resuelve `:categoria` (id o slug del nombre) contra `categorias_activo`; una categoría nueva no requiere código. */
 @Injectable()
 export class CategoriaEstadisticaService {
   constructor(private readonly prisma: PrismaService) {}

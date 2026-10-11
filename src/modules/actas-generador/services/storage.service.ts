@@ -128,8 +128,7 @@ export class StorageService implements OnModuleInit {
     permitirSobrescribir: boolean,
     tipoOperacion: string,
   ): Promise<{ rutaRelativa: string; tamanoBytes: number }> {
-    // Subcarpeta por operación: asignación y devolución de un mismo registro comparten nombre
-    // ("<documento>-<consecutivo>.pdf"), y así no se pisan.
+    // Subcarpeta por operación: asignación y devolución comparten nombre.
     const rutaRelativa = path.posix.join(
       'actas',
       this.subcarpetaPorFecha(fecha),

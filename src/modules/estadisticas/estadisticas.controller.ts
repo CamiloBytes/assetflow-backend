@@ -64,8 +64,8 @@ export class EstadisticasController {
   @Get('empleados-inactivos')
   @ApiOperation({ summary: 'Resumen de empleados inactivos con activos asignados pendientes' })
   @ApiResponse({ status: 200, description: 'Estadísticas de empleados inactivos', type: EmpleadosInactivosStatsResponseDto })
-  async empleadosInactivos() {
-    return this.estadisticasService.empleadosInactivos();
+  async empleadosInactivos(@Query() filtros: FiltrosEstadisticasDto) {
+    return this.estadisticasService.empleadosInactivos(filtros);
   }
 
   @Get('actas')
@@ -75,9 +75,7 @@ export class EstadisticasController {
     return this.estadisticasService.actas(filtros);
   }
 
-  // ─── Estadísticas por categoría de activos ────────────────────
-  // `:categoria` = id o nombre ("1", "diademas", "pc", "pantallas"...). Se resuelve contra
-  // `categorias_activo`, así que una categoría nueva ya queda cubierta sin cambiar este archivo.
+  // `:categoria` = id o nombre ("1", "diademas", "pc"...), resuelto contra `categorias_activo`.
 
   @Get('activos/categorias')
   @ApiOperation({ summary: 'Categorías de activos disponibles para las estadísticas (clave para usar en la URL)' })
@@ -104,7 +102,7 @@ export class EstadisticasController {
     return this.activos.retiradosPorCampana(await this.categorias.resolver(categoria), filtros);
   }
 
-  // Alias retrocompatibles (Diademas fue la primera categoría): mismos datos que /activos/diademas/*.
+  // Alias de /activos/diademas/*.
   @Get('diademas/asignaciones-por-mes')
   @ApiOperation({ summary: 'Alias de activos/diademas/asignaciones-por-mes', deprecated: true })
   async diademasPorMes(@Query() filtros: FiltrosCategoriaDto) {

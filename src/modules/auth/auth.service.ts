@@ -46,8 +46,7 @@ export class AuthService {
       );
     }
 
-    // Cuenta SAML-only (sin contraseña local): no puede entrar por aquí. Mismo mensaje genérico
-    // y mismo coste de bcrypt que una contraseña errónea, para no revelar el tipo de cuenta.
+    // Cuenta solo-SAML: mismo mensaje y coste de bcrypt que una contraseña errónea, para no revelar el tipo de cuenta.
     if (!usuario.passwordHash) {
       await bcrypt.compare(password, HASH_SENUELO);
       throw new UnauthorizedException('Credenciales inválidas');
@@ -73,10 +72,8 @@ export class AuthService {
   }
 
   /**
-   * Login por SAML ya validado por el IdP. Se busca primero por NameID (estable) y, si es la
-   * primera vez, por correo: así una cuenta local existente se vincula sin duplicar el usuario ni
-   * perder su rol/permisos. Si no existe, solo se crea cuando SAML_AUTO_PROVISION=true y con el
-   * rol de SAML_DEFAULT_ROLE (por defecto INVITADO, solo lectura).
+   * Login SAML ya validado por el IdP: busca por NameID y, la primera vez, vincula por correo.
+   * Sin cuenta, solo crea usuario con SAML_AUTO_PROVISION=true (rol SAML_DEFAULT_ROLE).
    */
   async loginConSaml(perfil: PerfilSaml) {
     let usuario = await this.prisma.usuarioSistema.findUnique({

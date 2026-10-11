@@ -1,17 +1,9 @@
 import { randomUUID } from 'crypto';
 
 /**
- * Convención de nombres de archivo (única para todo el módulo):
- *
- *   {DOCUMENTO}-{CONSECUTIVO}[-V{n}].pdf          ej. 1043136986-77-1-170926-711.pdf
- *   FIRMA-{ENTREGA|RECIBE}-{CONSECUTIVO}-{YYYYMMDD}[-V{n}]-{UUID8}.{ext}
- *
- * Reglas:
- * - DOCUMENTO es la identificación del colaborador dueño del acta (sale de la BD, no del cliente).
- * - El consecutivo (SEDE-DDMMAA-ID) es la llave de negocio del acta. La asignación y la
- *   devolución de un mismo registro comparten consecutivo, así que el nombre NO las distingue:
- *   lo hace la subcarpeta por operación (ver StorageService.guardarActa).
- * - Si se regenera, la versión >1 se agrega como "-V{n}" para no pisar la anterior.
+ * Nombres de archivo:
+ *   acta:  {DOCUMENTO}-{CONSECUTIVO}[-V{n}].pdf   (la subcarpeta por operación evita choques; ver StorageService.guardarActa)
+ *   firma: FIRMA-{ENTREGA|RECIBE}-{CONSECUTIVO}-{YYYYMMDD}[-V{n}]-{UUID8}.{ext}
  */
 
 function fechaCompacta(fecha: Date): string {

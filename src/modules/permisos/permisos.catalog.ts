@@ -1,14 +1,8 @@
 import { RolNombre } from '../../common/enums/rol.enum';
 
 /**
- * Catálogo de capacidades que el ADMIN_SISTEMA puede conceder o quitar por rol.
- * Cada clave se aplica en el backend con `@Permiso('CLAVE')` (ver RolesGuard); `porDefecto` es lo
- * que cada rol podía hacer antes de que existiera esta configuración y se siembra solo cuando la
- * tabla `rol_permisos` está vacía.
- *
- * Quedan FUERA a propósito (siempre solo ADMIN_SISTEMA, con `@Roles` fijo): gestión de usuarios,
- * roles/permisos y sincronización del cubo de RRHH. Así nadie puede quedarse sin acceso para
- * volver a editar permisos.
+ * Capacidades que ADMIN_SISTEMA concede o quita por rol (se aplican con `@Permiso`). `porDefecto` se siembra solo con `rol_permisos` vacía.
+ * Gestión de usuarios, permisos y sync RRHH quedan fuera: siempre solo ADMIN_SISTEMA, para que nadie pierda acceso a editar permisos.
  */
 const { ADMIN_SISTEMA: AS, ADMIN_ACTIVOS_TI: AA, TECNICO: T, TECNICO_II: T2 } = RolNombre;
 

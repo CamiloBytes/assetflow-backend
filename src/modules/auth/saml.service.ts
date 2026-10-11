@@ -8,12 +8,7 @@ export interface PerfilSaml {
   nombre?: string;
 }
 
-/**
- * Inicio de sesión corporativo (SAML 2.0). Es OPCIONAL: solo se activa si están definidas las
- * variables SAML_* (ver .env.example); si no, el backend funciona igual solo con cuentas locales.
- * No guarda sesión propia: tras validar la aserción del IdP, AuthService emite las mismas cookies
- * JWT que el login local, así que el resto del backend no distingue cómo entró el usuario.
- */
+/** Login corporativo SAML 2.0, opcional (SAML_ENABLED). Tras validar la aserción, AuthService emite las mismas cookies que el login local. */
 @Injectable()
 export class SamlService {
   private readonly logger = new Logger(SamlService.name);
@@ -26,10 +21,10 @@ export class SamlService {
         issuer: this.req('SAML_ISSUER'),
         callbackUrl: this.req('SAML_CALLBACK_URL'),
         idpCert: this.req('SAML_IDP_CERT').replace(/\\n/g, '\n'),
-        // El IdP debe firmar al menos la aserción; sin firma cualquiera podría fabricar un login.
+        // Sin aserción firmada cualquiera podría fabricar un login.
         wantAssertionsSigned: true,
         wantAuthnResponseSigned: this.config.get<string>('SAML_WANT_RESPONSE_SIGNED') !== 'false',
-        // Anti-replay: la respuesta debe corresponder a una petición que este servidor emitió.
+        // Anti-replay: la respuesta debe corresponder a una petición emitida por este servidor.
         validateInResponseTo: 'ifPresent' as never,
         acceptedClockSkewMs: 5000,
         identifierFormat: null,

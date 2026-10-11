@@ -17,8 +17,7 @@ export class PermisosService implements OnModuleInit {
     await this.recargar();
   }
 
-  /** Solo siembra con la tabla totalmente vacía: si el admin deja un rol sin permisos, no se le
-   * vuelven a poner los de fábrica en el siguiente arranque. */
+  /** Siembra solo con la tabla vacía: un rol que el admin deja sin permisos no se repuebla. */
   private async sembrarSiVacia() {
     if ((await this.prisma.rolPermiso.count()) > 0) return;
     const roles = await this.prisma.rol.findMany();

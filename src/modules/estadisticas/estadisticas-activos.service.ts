@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FiltrosCategoriaDto } from './dto/filtros-categoria.dto';
 import type { CategoriaEstadistica } from './categoria-estadistica.service';
 import { SedeFiltroService } from './sede-filtro.service';
-import { calcularCompra, mesesCompletosPrevios, mesKey, redondear } from './utils/proyeccion.util';
+import { calcularCompra, fechaISO, mesesCompletosPrevios, mesKey, porcentaje, promedio, redondear, resolverPeriodo } from './utils/calculos.util';
 
 const MESES_HISTORICO_DEFAULT = 6;
 const MARGEN_PCT_DEFAULT = 10;
@@ -12,10 +12,7 @@ const DIAS_RETIRADOS_DEFAULT = 180;
 const SIN_CAMPANA = 'SIN CAMPAÑA';
 
 @Injectable()
-/**
- * Estadísticas de UNA categoría de activos (Diademas hoy; PC, Pantallas... cuando existan en
- * `categorias_activo`). Nada aquí asume una categoría concreta: todo recibe la categoría resuelta.
- */
+/** Estadísticas de una categoría de activos; no asume ninguna categoría concreta. */
 export class EstadisticasActivosService {
   constructor(
     private readonly prisma: PrismaService,
@@ -28,12 +25,7 @@ export class EstadisticasActivosService {
     return sede;
   }
 
-  /**
-   * Serie mensual de la categoría: asignaciones nuevas y devoluciones (reutilizables / con novedad).
-   * Excluye la carga histórica inicial (origenHistorico) porque concentraría miles de asignaciones
-   * en un solo mes y distorsionaría el promedio y el mes pico. El mes en curso se informa aparte
-   * (parcial) y no entra en promedios.
-   */
+  /** Serie mensual de asignaciones y devoluciones. Excluye la carga histórica (distorsiona el promedio); el mes en curso va aparte como parcial. */
   private async serieMensual(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto, ahora = new Date()) {
     const n = filtros.mesesHistorico ?? MESES_HISTORICO_DEFAULT;
     const claves = mesesCompletosPrevios(ahora, n);
@@ -69,15 +61,12 @@ export class EstadisticasActivosService {
     const mesActual = mesKey(ahora);
     const meses = [...mapa.entries()].map(([mes, v]) => ({ mes, ...v, parcial: mes === mesActual }));
     const completos = meses.filter((m) => !m.parcial);
-    const promedio = (campo: 'asignadas' | 'devueltasReutilizables' | 'devueltasConNovedad') =>
-      completos.length ? completos.reduce((s, m) => s + m[campo], 0) / completos.length : 0;
-    return { meses, completos, n, promedio };
+    const promedioDe = (campo: 'asignadas' | 'devueltasReutilizables' | 'devueltasConNovedad') => promedio(completos.map((m) => m[campo]));
+    return { meses, completos, n, promedioDe };
   }
 
-  // ─── Asignaciones: mes pico y promedio ──────────────────────
-
   async asignacionesPorMes(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
-    const { meses, completos, n, promedio } = await this.serieMensual(categoria, filtros);
+    const { meses, completos, n, promedioDe } = await this.serieMensual(categoria, filtros);
     const pico = completos.reduce<(typeof completos)[number] | null>((mejor, m) => (!mejor || m.asignadas > mejor.asignadas ? m : mejor), null);
     const diasDelMes = (clave: string) => new Date(Number(clave.slice(0, 4)), Number(clave.slice(5, 7)), 0).getDate();
 
@@ -85,7 +74,7 @@ export class EstadisticasActivosService {
       categoria,
       sede: await this.sedeInfo(filtros.idSede),
       mesesAnalizados: n,
-      promedioMensualAsignaciones: redondear(promedio('asignadas')),
+      promedioMensualAsignaciones: redondear(promedioDe('asignadas')),
       mesPico:
         pico && pico.asignadas > 0
           ? { mes: pico.mes, asignadas: pico.asignadas, promedioDiario: redondear(pico.asignadas / diasDelMes(pico.mes)) }
@@ -95,17 +84,14 @@ export class EstadisticasActivosService {
     };
   }
 
-  // ─── Compras: monto recomendado próximo mes y semestre ──────
-
   async comprasRecomendadas(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
     const margenPct = filtros.margenPct ?? MARGEN_PCT_DEFAULT;
     const ahora = new Date();
-    const { n, promedio } = await this.serieMensual(categoria, filtros, ahora);
-    const demandaMensual = promedio('asignadas');
-    const reutilizablesMensual = promedio('devueltasReutilizables');
+    const { n, promedioDe } = await this.serieMensual(categoria, filtros, ahora);
+    const demandaMensual = promedioDe('asignadas');
+    const reutilizablesMensual = promedioDe('devueltasReutilizables');
 
-    // El stock de activos no tiene sede: con filtro por sede no se puede atribuir, así que no se
-    // descuenta (la recomendación es entonces la demanda de esa sede, sin restar el stock global).
+    // El stock no tiene sede: con filtro por sede no se descuenta.
     const stockDescontado = !filtros.idSede;
     const disponiblesGlobal = await this.prisma.activo.count({
       where: { idCategoriaActivo: categoria.id, estado: { nombreEstado: EstadoActivo.DISPONIBLE } },
@@ -161,18 +147,15 @@ export class EstadisticasActivosService {
     };
   }
 
-  // ─── Retirados con activos de la categoría por campaña ─────────────────────
-
   async retiradosPorCampana(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
-    const hasta = filtros.hasta ? new Date(filtros.hasta) : new Date();
-    const desde = filtros.desde ? new Date(filtros.desde) : new Date(hasta.getTime() - DIAS_RETIRADOS_DEFAULT * 86_400_000);
+    const { desde, hasta } = resolverPeriodo(filtros, DIAS_RETIRADOS_DEFAULT);
     const sedeEmp = await this.sedeFiltro.empleado({ idSede: filtros.idSede, idArea: filtros.idArea });
 
     const empleados = await this.prisma.empleado.findMany({
       where: {
         ...(sedeEmp ?? {}),
         estadoLaboral: EstadoLaboral.INACTIVO,
-        // Los temporales se crean INACTIVOS por diseño: no son retiros.
+        // Los temporales nacen INACTIVOS: no son retiros.
         esTemporal: false,
         fechaDesactivacion: { gte: desde, lte: hasta },
         asignaciones: { some: { activo: { idCategoriaActivo: categoria.id } } },
@@ -200,12 +183,12 @@ export class EstadisticasActivosService {
     const total = empleados.length;
     const campanas = [...mapa.values()]
       .sort((a, b) => b.retirados - a.retirados || b.activosPendientesDevolucion - a.activosPendientesDevolucion)
-      .map((c, i) => ({ posicion: i + 1, ...c, porcentaje: total > 0 ? redondear((c.retirados / total) * 100) : 0 }));
+      .map((c, i) => ({ posicion: i + 1, ...c, porcentaje: porcentaje(c.retirados, total) }));
 
     return {
       categoria,
       sede: await this.sedeInfo(filtros.idSede),
-      periodo: { desde: desde.toISOString().split('T')[0], hasta: hasta.toISOString().split('T')[0] },
+      periodo: { desde: fechaISO(desde), hasta: fechaISO(hasta) },
       totalRetirados: total,
       campanas,
       nota: 'Retirado = colaborador INACTIVO (no temporal) con fecha de desactivación en el periodo que tuvo al menos un activo de la categoría.',

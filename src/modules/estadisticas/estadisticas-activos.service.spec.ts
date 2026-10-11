@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { CategoriaEstadisticaService, slugCategoria } from './categoria-estadistica.service';
 import { EstadisticasActivosService } from './estadisticas-activos.service';
-import { calcularCompra, mesesCompletosPrevios } from './utils/proyeccion.util';
+import { calcularCompra, mesesCompletosPrevios } from './utils/calculos.util';
 
 const DIADEMAS = { id: 1, clave: 'diademas', nombre: 'Diademas' };
 const PC = { id: 7, clave: 'pc', nombre: 'PC' };
