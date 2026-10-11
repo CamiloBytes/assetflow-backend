@@ -1,63 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { EstadoActivo, EstadoDevolucion, EstadoLaboral, Prisma } from '@prisma/client';
-import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { PrismaService } from '../../prisma/prisma.service';
-import { FiltrosDiademasDto } from './dto/filtros-diademas.dto';
+import { FiltrosCategoriaDto } from './dto/filtros-categoria.dto';
+import type { CategoriaEstadistica } from './categoria-estadistica.service';
 import { SedeFiltroService } from './sede-filtro.service';
+import { calcularCompra, mesesCompletosPrevios, mesKey, redondear } from './utils/proyeccion.util';
 
 const MESES_HISTORICO_DEFAULT = 6;
 const MARGEN_PCT_DEFAULT = 10;
 const DIAS_RETIRADOS_DEFAULT = 180;
 const SIN_CAMPANA = 'SIN CAMPAÑA';
 
-const redondear = (n: number, decimales = 1) => {
-  const f = 10 ** decimales;
-  return Math.round(n * f) / f;
-};
-
-export function mesKey(fecha: Date): string {
-  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}`;
-}
-
-/** Claves 'YYYY-MM' de los `n` meses completos anteriores al mes de `ahora` (más antiguo primero). */
-export function mesesCompletosPrevios(ahora: Date, n: number): string[] {
-  const claves: string[] = [];
-  for (let i = n; i >= 1; i--) claves.push(mesKey(new Date(ahora.getFullYear(), ahora.getMonth() - i, 1)));
-  return claves;
-}
-
-export interface EntradaCompra {
-  /** Asignaciones nuevas por mes (promedio de los meses completos analizados). */
-  demandaMensual: number;
-  /** Diademas que vuelven al stock reutilizables por mes (devoluciones SIN_NOVEDAD, promedio). */
-  reutilizablesMensual: number;
-  /** Diademas disponibles hoy. Si no aplica (filtro por sede, el stock no tiene sede) va en 0. */
-  disponibles: number;
-  margenPct: number;
-  /** Horizonte en meses: 1 = próximo mes, 6 = próximo semestre. */
-  meses: number;
-}
-
-/**
- * Unidades a comprar para cubrir `meses`:
- *   necesidad = demanda × meses × (1 + margen)
- *   oferta    = disponibles + reutilizables × meses     (lo que ya tenemos o va a volver al stock)
- *   comprar   = max(0, ceil(necesidad − oferta))
- */
-export function calcularCompra(e: EntradaCompra) {
-  const demandaProyectada = e.demandaMensual * e.meses;
-  const necesidad = demandaProyectada * (1 + e.margenPct / 100);
-  const oferta = e.disponibles + e.reutilizablesMensual * e.meses;
-  return {
-    demandaProyectada: redondear(demandaProyectada),
-    necesidadConMargen: redondear(necesidad),
-    ofertaEstimada: redondear(oferta),
-    unidadesRecomendadas: Math.max(0, Math.ceil(necesidad - oferta - 1e-9)),
-  };
-}
-
 @Injectable()
-export class EstadisticasDiademasService {
+/**
+ * Estadísticas de UNA categoría de activos (Diademas hoy; PC, Pantallas... cuando existan en
+ * `categorias_activo`). Nada aquí asume una categoría concreta: todo recibe la categoría resuelta.
+ */
+export class EstadisticasActivosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sedeFiltro: SedeFiltroService,
@@ -70,18 +29,18 @@ export class EstadisticasDiademasService {
   }
 
   /**
-   * Serie mensual de diademas: asignaciones nuevas y devoluciones (reutilizables / con novedad).
+   * Serie mensual de la categoría: asignaciones nuevas y devoluciones (reutilizables / con novedad).
    * Excluye la carga histórica inicial (origenHistorico) porque concentraría miles de asignaciones
    * en un solo mes y distorsionaría el promedio y el mes pico. El mes en curso se informa aparte
    * (parcial) y no entra en promedios.
    */
-  private async serieMensual(filtros: FiltrosDiademasDto, ahora = new Date()) {
+  private async serieMensual(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto, ahora = new Date()) {
     const n = filtros.mesesHistorico ?? MESES_HISTORICO_DEFAULT;
     const claves = mesesCompletosPrevios(ahora, n);
     const inicio = new Date(ahora.getFullYear(), ahora.getMonth() - n, 1);
     const empleado = await this.sedeFiltro.empleado(filtros);
     const base: Prisma.AsignacionWhereInput = {
-      activo: { idCategoriaActivo: CATEGORIA_DIADEMA_ID },
+      activo: { idCategoriaActivo: categoria.id },
       origenHistorico: false,
       ...(empleado ? { empleado } : {}),
     };
@@ -117,12 +76,13 @@ export class EstadisticasDiademasService {
 
   // ─── Asignaciones: mes pico y promedio ──────────────────────
 
-  async asignacionesPorMes(filtros: FiltrosDiademasDto) {
-    const { meses, completos, n, promedio } = await this.serieMensual(filtros);
+  async asignacionesPorMes(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
+    const { meses, completos, n, promedio } = await this.serieMensual(categoria, filtros);
     const pico = completos.reduce<(typeof completos)[number] | null>((mejor, m) => (!mejor || m.asignadas > mejor.asignadas ? m : mejor), null);
     const diasDelMes = (clave: string) => new Date(Number(clave.slice(0, 4)), Number(clave.slice(5, 7)), 0).getDate();
 
     return {
+      categoria,
       sede: await this.sedeInfo(filtros.idSede),
       mesesAnalizados: n,
       promedioMensualAsignaciones: redondear(promedio('asignadas')),
@@ -137,30 +97,30 @@ export class EstadisticasDiademasService {
 
   // ─── Compras: monto recomendado próximo mes y semestre ──────
 
-  async comprasRecomendadas(filtros: FiltrosDiademasDto) {
+  async comprasRecomendadas(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
     const margenPct = filtros.margenPct ?? MARGEN_PCT_DEFAULT;
     const ahora = new Date();
-    const { n, promedio } = await this.serieMensual(filtros, ahora);
+    const { n, promedio } = await this.serieMensual(categoria, filtros, ahora);
     const demandaMensual = promedio('asignadas');
     const reutilizablesMensual = promedio('devueltasReutilizables');
 
-    // El stock de diademas no tiene sede: con filtro por sede no se puede atribuir, así que no se
+    // El stock de activos no tiene sede: con filtro por sede no se puede atribuir, así que no se
     // descuenta (la recomendación es entonces la demanda de esa sede, sin restar el stock global).
     const stockDescontado = !filtros.idSede;
     const disponiblesGlobal = await this.prisma.activo.count({
-      where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, estado: { nombreEstado: EstadoActivo.DISPONIBLE } },
+      where: { idCategoriaActivo: categoria.id, estado: { nombreEstado: EstadoActivo.DISPONIBLE } },
     });
     const disponibles = stockDescontado ? disponiblesGlobal : 0;
 
     const hace12m = new Date(ahora.getFullYear() - 1, ahora.getMonth(), ahora.getDate());
     const costoReciente = await this.prisma.activo.aggregate({
-      where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, valorActivo: { not: null }, fechaIngreso: { gte: hace12m } },
+      where: { idCategoriaActivo: categoria.id, valorActivo: { not: null }, fechaIngreso: { gte: hace12m } },
       _avg: { valorActivo: true },
     });
     const costoHistorico = costoReciente._avg.valorActivo
       ? null
       : await this.prisma.activo.aggregate({
-          where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, valorActivo: { not: null } },
+          where: { idCategoriaActivo: categoria.id, valorActivo: { not: null } },
           _avg: { valorActivo: true },
         });
     const costoRaw = costoReciente._avg.valorActivo ?? costoHistorico?._avg.valorActivo ?? null;
@@ -178,6 +138,7 @@ export class EstadisticasDiademasService {
     const siguiente = new Date(ahora.getFullYear(), ahora.getMonth() + 1, 1);
     const finSemestre = new Date(ahora.getFullYear(), ahora.getMonth() + 6, 1);
     return {
+      categoria,
       sede: await this.sedeInfo(filtros.idSede),
       supuestos: {
         mesesAnalizados: n,
@@ -200,9 +161,9 @@ export class EstadisticasDiademasService {
     };
   }
 
-  // ─── Retirados con diademas por campaña ─────────────────────
+  // ─── Retirados con activos de la categoría por campaña ─────────────────────
 
-  async retiradosPorCampana(filtros: FiltrosDiademasDto) {
+  async retiradosPorCampana(categoria: CategoriaEstadistica, filtros: FiltrosCategoriaDto) {
     const hasta = filtros.hasta ? new Date(filtros.hasta) : new Date();
     const desde = filtros.desde ? new Date(filtros.desde) : new Date(hasta.getTime() - DIAS_RETIRADOS_DEFAULT * 86_400_000);
     const sedeEmp = await this.sedeFiltro.empleado({ idSede: filtros.idSede, idArea: filtros.idArea });
@@ -214,39 +175,40 @@ export class EstadisticasDiademasService {
         // Los temporales se crean INACTIVOS por diseño: no son retiros.
         esTemporal: false,
         fechaDesactivacion: { gte: desde, lte: hasta },
-        asignaciones: { some: { activo: { idCategoriaActivo: CATEGORIA_DIADEMA_ID } } },
+        asignaciones: { some: { activo: { idCategoriaActivo: categoria.id } } },
       },
       select: {
         area: { select: { id: true, nombre: true } },
         asignaciones: {
-          where: { activo: { idCategoriaActivo: CATEGORIA_DIADEMA_ID } },
+          where: { activo: { idCategoriaActivo: categoria.id } },
           select: { fechaDevolucion: true },
         },
       },
     });
 
-    const mapa = new Map<string, { idArea: number | null; campana: string; retirados: number; retiradosConDiademaPendiente: number; diademasPendientesDevolucion: number }>();
+    const mapa = new Map<string, { idArea: number | null; campana: string; retirados: number; retiradosConActivoPendiente: number; activosPendientesDevolucion: number }>();
     for (const e of empleados) {
       const campana = e.area?.nombre ?? SIN_CAMPANA;
-      const fila = mapa.get(campana) ?? { idArea: e.area?.id ?? null, campana, retirados: 0, retiradosConDiademaPendiente: 0, diademasPendientesDevolucion: 0 };
+      const fila = mapa.get(campana) ?? { idArea: e.area?.id ?? null, campana, retirados: 0, retiradosConActivoPendiente: 0, activosPendientesDevolucion: 0 };
       const pendientes = e.asignaciones.filter((a) => a.fechaDevolucion === null).length;
       fila.retirados++;
-      if (pendientes > 0) fila.retiradosConDiademaPendiente++;
-      fila.diademasPendientesDevolucion += pendientes;
+      if (pendientes > 0) fila.retiradosConActivoPendiente++;
+      fila.activosPendientesDevolucion += pendientes;
       mapa.set(campana, fila);
     }
 
     const total = empleados.length;
     const campanas = [...mapa.values()]
-      .sort((a, b) => b.retirados - a.retirados || b.diademasPendientesDevolucion - a.diademasPendientesDevolucion)
+      .sort((a, b) => b.retirados - a.retirados || b.activosPendientesDevolucion - a.activosPendientesDevolucion)
       .map((c, i) => ({ posicion: i + 1, ...c, porcentaje: total > 0 ? redondear((c.retirados / total) * 100) : 0 }));
 
     return {
+      categoria,
       sede: await this.sedeInfo(filtros.idSede),
       periodo: { desde: desde.toISOString().split('T')[0], hasta: hasta.toISOString().split('T')[0] },
       totalRetirados: total,
       campanas,
-      nota: 'Retirado = colaborador INACTIVO (no temporal) con fecha de desactivación en el periodo que tuvo al menos una diadema asignada.',
+      nota: 'Retirado = colaborador INACTIVO (no temporal) con fecha de desactivación en el periodo que tuvo al menos un activo de la categoría.',
     };
   }
 }

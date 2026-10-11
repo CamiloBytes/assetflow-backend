@@ -3,7 +3,7 @@ import { IsInt, Max, Min, IsOptional } from 'class-validator';
 import { Type } from 'class-transformer';
 import { FiltrosEstadisticasDto } from './filtros-estadisticas.dto';
 
-export class FiltrosDiademasDto extends FiltrosEstadisticasDto {
+export class FiltrosCategoriaDto extends FiltrosEstadisticasDto {
   @ApiPropertyOptional({
     description: 'Meses COMPLETOS hacia atrás que se analizan (3-24). Default: 6.',
     example: 6,

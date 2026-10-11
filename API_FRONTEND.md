@@ -1502,14 +1502,20 @@ inactivos, actas, dashboard y diademas**; inventario, garantías y solicitudes n
 colaborador es texto libre (viene de RRHH), así que el backend la cruza por código, nombre y **alias** de la sede:
 si una sede muestra 0 colaboradores, falta registrar el alias en `/sedes` (ej. `CALLE 77`, `CRA 22`). `404` si `idSede` no existe.
 
-Los tres endpoints de diademas aceptan además `mesesHistorico` (3-24, default 6; meses **completos**), `idArea` (campaña) y
-`idSede`. Excluyen la carga histórica inicial para no distorsionar promedios.
+Las estadísticas de activos son **por categoría** y se resuelven contra `categorias_activo`: `:categoria` es el id o el nombre
+(`1`, `diademas`, `pc`, `pantallas`…). Una categoría nueva queda cubierta sin cambios de backend. `GET /estadisticas/activos/categorias`
+devuelve `[{ id, clave, nombre }]` (usa `clave` en la URL); `404` si la categoría no existe. Aceptan además `mesesHistorico`
+(3-24, default 6; meses **completos**), `idArea` (campaña) e `idSede`, y excluyen la carga histórica inicial para no distorsionar promedios.
+Todas las respuestas traen `categoria: { id, clave, nombre }`.
 
 | Endpoint | Para qué | Respuesta clave |
 |---|---|---|
-| `GET /estadisticas/diademas/asignaciones-por-mes` | mes con más diademas asignadas y promedio mensual | `{ sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
-| `GET /estadisticas/diademas/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
-| `GET /estadisticas/diademas/retirados-por-campana` | campañas con más retirados que tuvieron diademas | `{ periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConDiademaPendiente, diademasPendientesDevolucion, porcentaje }] }` |
+| `GET /estadisticas/activos/:categoria/asignaciones-por-mes` | mes con más asignaciones y promedio mensual | `{ categoria, sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
+| `GET /estadisticas/activos/:categoria/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
+| `GET /estadisticas/activos/:categoria/retirados-por-campana` | campañas con más retirados que tuvieron activos de la categoría | `{ categoria, periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConActivoPendiente, activosPendientesDevolucion, porcentaje }] }` |
+
+Alias retrocompatibles (deprecados): `/estadisticas/diademas/{asignaciones-por-mes,compras-recomendadas,retirados-por-campana}`
+= `/estadisticas/activos/diademas/...`. **Licencias** se sumarán bajo `/estadisticas/licencias/...` (ver `src/modules/estadisticas/README.md`).
 
 - **Compras**: `comprar = máx(0, ceil(demanda × meses × (1 + margen) − (disponibles + reutilizables × meses)))`, con `margenPct`
   (0-100, default 10). Demanda = promedio mensual de asignaciones nuevas; reutilizables = devoluciones sin novedad que vuelven al
@@ -1517,7 +1523,7 @@ Los tres endpoints de diademas aceptan además `mesesHistorico` (3-24, default 6
   valores). **Con `idSede` no se descuenta el stock** (no tiene sede): `supuestos.stockDescontado=false` y la cifra puede sobrestimar. Mostrar
   siempre `supuestos` y `nota` junto al número: es una estimación, no considera pedidos en tránsito.
 - **Retirados**: colaborador `INACTIVO` (no temporal) con fecha de desactivación en `desde`..`hasta` (default: últimos 180 días) que tuvo
-  al menos una diadema. `diademasPendientesDevolucion` = diademas suyas aún sin devolver. Sin área → campaña `SIN CAMPAÑA`.
+  al menos un activo de la categoría. `activosPendientesDevolucion` = activos suyos aún sin devolver. Sin área → campaña `SIN CAMPAÑA`.
 
 ### `GET /estadisticas/dashboard` — Resumen principal
 

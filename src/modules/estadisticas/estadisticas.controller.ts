@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiCookieAuth } from '@nestjs/swagger';
 import { EstadisticasService } from './estadisticas.service';
 import { FiltrosEstadisticasDto } from './dto/filtros-estadisticas.dto';
@@ -8,8 +8,10 @@ import { SolicitudesStatsResponseDto } from './dto/solicitudes-stats-response.dt
 import { AsignacionesStatsResponseDto } from './dto/asignaciones-stats-response.dto';
 import { GarantiasStatsResponseDto } from './dto/garantias-stats-response.dto';
 import { EmpleadosInactivosStatsResponseDto } from './dto/empleados-inactivos-stats-response.dto';
-import { FiltrosDiademasDto } from './dto/filtros-diademas.dto';
-import { EstadisticasDiademasService } from './estadisticas-diademas.service';
+import { FiltrosCategoriaDto } from './dto/filtros-categoria.dto';
+import { EstadisticasActivosService } from './estadisticas-activos.service';
+import { CategoriaEstadisticaService } from './categoria-estadistica.service';
+import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { ActasStatsResponseDto } from './dto/actas-stats-response.dto';
@@ -20,7 +22,8 @@ import { ActasStatsResponseDto } from './dto/actas-stats-response.dto';
 export class EstadisticasController {
   constructor(
     private readonly estadisticasService: EstadisticasService,
-    private readonly diademas: EstadisticasDiademasService,
+    private readonly activos: EstadisticasActivosService,
+    private readonly categorias: CategoriaEstadisticaService,
   ) {}
 
   @Get('dashboard')
@@ -72,22 +75,52 @@ export class EstadisticasController {
     return this.estadisticasService.actas(filtros);
   }
 
+  // ─── Estadísticas por categoría de activos ────────────────────
+  // `:categoria` = id o nombre ("1", "diademas", "pc", "pantallas"...). Se resuelve contra
+  // `categorias_activo`, así que una categoría nueva ya queda cubierta sin cambiar este archivo.
+
+  @Get('activos/categorias')
+  @ApiOperation({ summary: 'Categorías de activos disponibles para las estadísticas (clave para usar en la URL)' })
+  async categoriasDisponibles() {
+    return this.categorias.listar();
+  }
+
+  @Get('activos/:categoria/asignaciones-por-mes')
+  @ApiOperation({ summary: 'Asignaciones por mes de una categoría: promedio mensual y mes pico. Filtro por sede (idSede)' })
+  async activosPorMes(@Param('categoria') categoria: string, @Query() filtros: FiltrosCategoriaDto) {
+    return this.activos.asignacionesPorMes(await this.categorias.resolver(categoria), filtros);
+  }
+
+  @Get('activos/:categoria/compras-recomendadas')
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @ApiOperation({ summary: 'Unidades y monto recomendado a pedir a compras el próximo mes y semestre (por categoría)' })
+  async activosCompras(@Param('categoria') categoria: string, @Query() filtros: FiltrosCategoriaDto) {
+    return this.activos.comprasRecomendadas(await this.categorias.resolver(categoria), filtros);
+  }
+
+  @Get('activos/:categoria/retirados-por-campana')
+  @ApiOperation({ summary: 'Campañas con más colaboradores retirados que tuvieron activos de la categoría' })
+  async activosRetirados(@Param('categoria') categoria: string, @Query() filtros: FiltrosCategoriaDto) {
+    return this.activos.retiradosPorCampana(await this.categorias.resolver(categoria), filtros);
+  }
+
+  // Alias retrocompatibles (Diademas fue la primera categoría): mismos datos que /activos/diademas/*.
   @Get('diademas/asignaciones-por-mes')
-  @ApiOperation({ summary: 'Diademas asignadas por mes: promedio mensual y mes con más asignaciones. Filtro por sede (idSede)' })
-  async diademasPorMes(@Query() filtros: FiltrosDiademasDto) {
-    return this.diademas.asignacionesPorMes(filtros);
+  @ApiOperation({ summary: 'Alias de activos/diademas/asignaciones-por-mes', deprecated: true })
+  async diademasPorMes(@Query() filtros: FiltrosCategoriaDto) {
+    return this.activosPorMes(String(CATEGORIA_DIADEMA_ID), filtros);
   }
 
   @Get('diademas/compras-recomendadas')
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
-  @ApiOperation({ summary: 'Unidades y monto recomendado a pedir a compras el próximo mes y el próximo semestre' })
-  async diademasCompras(@Query() filtros: FiltrosDiademasDto) {
-    return this.diademas.comprasRecomendadas(filtros);
+  @ApiOperation({ summary: 'Alias de activos/diademas/compras-recomendadas', deprecated: true })
+  async diademasCompras(@Query() filtros: FiltrosCategoriaDto) {
+    return this.activosCompras(String(CATEGORIA_DIADEMA_ID), filtros);
   }
 
   @Get('diademas/retirados-por-campana')
-  @ApiOperation({ summary: 'Campañas con más colaboradores retirados que tuvieron diademas (y cuántas siguen sin devolver)' })
-  async diademasRetirados(@Query() filtros: FiltrosDiademasDto) {
-    return this.diademas.retiradosPorCampana(filtros);
+  @ApiOperation({ summary: 'Alias de activos/diademas/retirados-por-campana', deprecated: true })
+  async diademasRetirados(@Query() filtros: FiltrosCategoriaDto) {
+    return this.activosRetirados(String(CATEGORIA_DIADEMA_ID), filtros);
   }
 }
