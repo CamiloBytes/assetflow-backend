@@ -382,7 +382,6 @@ También acepta `page` (1 por defecto) y `limit` (10 por defecto, máx. 100). Re
 ```json
 // Response 200 — ejemplo ilustrativo: hoy no hay categorías distintas a Diademas, así que "items" viene vacío
 { "items": [
-[
   {
     "id": 1,
     "numeroActivo": "PC-000001",
