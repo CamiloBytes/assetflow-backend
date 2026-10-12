@@ -33,12 +33,12 @@ export class ActivosController {
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
     @Query('q') q?: string,
-    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.activosService.findAll(
       this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
-      { page, limit },
+      { page: page ? Number(page) || undefined : undefined, limit: limit ? Number(limit) || undefined : undefined },
     );
   }
 

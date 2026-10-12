@@ -42,8 +42,8 @@ export class SedesController {
 
   @Get('estadisticas')
   @ApiOperation({ summary: 'Totales de ítems por resultado (sede o global)' })
-  estadisticas(@Query('sedeId', new ParseIntPipe({ optional: true })) sedeId?: number) {
-    return this.sedesService.estadisticas(sedeId);
+  estadisticas(@Query('sedeId') sedeId?: string) {
+    return this.sedesService.estadisticas(sedeId ? Number(sedeId) || undefined : undefined);
   }
 
   @Get(':id')
