@@ -31,70 +31,26 @@ function textoDelDocumento(doc: unknown): string {
   return piezas.join('\n');
 }
 
-describe('RetornoDiademaGenerator — acta de devolución con las respuestas de la inspección', () => {
+describe('RetornoDiademaGenerator — acta de devolución', () => {
   const generador = new RetornoDiademaGenerator();
 
-  it('14. muestra tipo de movimiento, estado de la unidad, daño, placa y resultado tomados del informe', () => {
-    const informe = informeDesdeAsignacion(
+  const informe = () =>
+    informeDesdeAsignacion(
       asignacionDevueltaConCuestionario(
-        { funcional: true, danioFisico: true, tiposDanio: ['CABLE_DETERIORADO' as any], afectaFuncionamiento: false, placaVisible: true, numeroPlaca: 'DIA-001' },
+        { funcional: true, danioFisico: false, placaVisible: true, numeroPlaca: 'DIA-001' },
         { resultado: ClasificacionMovimiento.DEVOLUCION_OK, estadoFinal: EstadoActivo.DISPONIBLE },
       ),
     );
 
-    const doc = generador.construirDocumento(dtoBase(), 'CON-1', {}, { informeDevolucion: informe });
-    const texto = textoDelDocumento(doc);
+  it('no incluye la sección "INSPECCIÓN DE LA DEVOLUCIÓN", con o sin informe', () => {
+    const conInforme = textoDelDocumento(generador.construirDocumento(dtoBase(), 'CON-1', {}, { informeDevolucion: informe() }));
+    const sinInforme = textoDelDocumento(generador.construirDocumento(dtoBase(), 'CON-1', {}));
 
-    expect(texto).toContain('INSPECCIÓN DE LA DEVOLUCIÓN');
-    expect(texto).toContain('Tipo de movimiento');
-    expect(texto).toContain('DEVOLUCIÓN');
-    expect(texto).toContain('Estado de la unidad');
-    expect(texto).toContain('FUNCIONAL');
-    expect(texto).toContain('Daño físico');
-    expect(texto).toContain('Tipo de daño');
-    expect(texto).toContain('Cable deteriorado');
-    expect(texto).toContain('El daño afecta el funcionamiento');
-    expect(texto).toContain('Visible y coincide con el activo registrado');
-    expect(texto).toContain('Resultado de la devolución');
-    expect(texto).toContain('Devolución sin novedad');
-    // Las observaciones siguen saliendo en su sección (el servicio las reemplaza por las generadas).
-    expect(texto).toContain('Observaciones del informe');
-  });
-
-  it('una unidad sin placa visible muestra el método de identificación', () => {
-    const informe = informeDesdeAsignacion(
-      asignacionDevueltaConCuestionario(
-        { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any },
-        { resultado: ClasificacionMovimiento.SIN_PLACA_CONFIRMADA, estadoFinal: EstadoActivo.EN_REVISION },
-      ),
-    );
-
-    const texto = textoDelDocumento(generador.construirDocumento(dtoBase(), 'CON-1', {}, { informeDevolucion: informe }));
-
-    expect(texto).toContain('Estado de la placa');
-    expect(texto).toContain('No visible');
-    expect(texto).toContain('Método de identificación');
-    expect(texto).toContain('Serial');
-    expect(texto).toContain('requiere replaquetado');
-  });
-
-  it('un cambio se rotula como CAMBIO en el acta', () => {
-    const fila = asignacionDevueltaConCuestionario(
-      { funcional: true, danioFisico: false, placaVisible: true, numeroPlaca: 'DIA-001' },
-      { resultado: ClasificacionMovimiento.DEVOLUCION_OK, estadoFinal: EstadoActivo.DISPONIBLE },
-      { actas: [{ id: 77, tipoMovimiento: 'CAMBIO' as any, usuario: { id: 7, nombre: 'Tecnico Prueba' } }] },
-    );
-
-    const texto = textoDelDocumento(generador.construirDocumento(dtoBase(), 'CON-1', {}, { informeDevolucion: informeDesdeAsignacion(fila) }));
-
-    expect(texto).toMatch(/Tipo de movimiento\s+CAMBIO/);
-  });
-
-  it('sin informe (devolución anterior al cuestionario) el acta no muestra la sección y conserva su formato de siempre', () => {
-    const texto = textoDelDocumento(generador.construirDocumento(dtoBase(), 'CON-1', {}));
-
-    expect(texto).not.toContain('INSPECCIÓN DE LA DEVOLUCIÓN');
-    expect(texto).toContain('OBSERVACIONES');
-    expect(texto).toContain('Observaciones del informe');
+    for (const texto of [conInforme, sinInforme]) {
+      expect(texto).not.toContain('INSPECCIÓN DE LA DEVOLUCIÓN');
+      expect(texto).not.toContain('Tipo de movimiento');
+      expect(texto).toContain('OBSERVACIONES');
+      expect(texto).toContain('Observaciones del informe');
+    }
   });
 });

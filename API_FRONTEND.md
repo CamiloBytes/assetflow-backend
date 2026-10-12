@@ -871,9 +871,8 @@ de la unidad retirada. Un cambio **no blanquea un daño real**: una unidad que s
 `POST /actas-generador/generar` con `tipoOperacion: "DEVOLUCION"` ya **no usa** las
 `observaciones` ni el `estadoDiadema` que mande el frontend cuando la devolución se hizo con el
 cuestionario: el backend los toma del informe (observaciones generadas; estado `FUNCIONAL` /
-`NO FUNCIONAL`) y agrega al PDF la sección **INSPECCIÓN DE LA DEVOLUCIÓN** (tipo de movimiento,
-estado de la unidad, daño físico, tipo de daño, estado de la placa, método de identificación,
-resultado). Para devoluciones anteriores al cuestionario el acta se genera como siempre.
+`NO FUNCIONAL`). El PDF ya **no** incluye la sección "INSPECCIÓN DE LA DEVOLUCIÓN": el detalle
+vive en las observaciones generadas y en el informe de la devolución. Para devoluciones anteriores al cuestionario el acta se genera como siempre.
 
 > El acta de devolución sigue documentando la unidad que el técnico tiene físicamente en sus manos
 > (`activo.placaActivo`); si coincide o no con la asignada vive en el backend/`Asignacion`.
