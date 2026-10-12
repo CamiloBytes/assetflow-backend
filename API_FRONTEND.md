@@ -663,7 +663,7 @@ GET /activos/disponibles?q=DELL&limit=50
 
 El frontend **no duplica reglas**: pinta el árbol que publica el backend y envía las respuestas.
 
-#### `GET /asignaciones/devolucion/preguntas` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `GET /asignaciones/devolucion/preguntas` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Devuelve `{ version, preguntas: [...] }`. Cada pregunta:
 
@@ -680,7 +680,7 @@ Devuelve `{ version, preguntas: [...] }`. Cada pregunta:
 Para decidir si mostrar una pregunta, evalúa su `visibleSi` contra las respuestas ya dadas. El
 backend usa **exactamente la misma tabla** para validar.
 
-#### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 **Árbol de preguntas** (resumen; la fuente de verdad es el endpoint de arriba):
 
@@ -846,7 +846,7 @@ Informe consolidado de una devolución ya procesada. Responde "¿por qué quedó
 guardaba (columnas + texto libre). `respuestas` queda incompleta y **no es una inspección completa**;
 no la muestres como tal. `tipoMovimiento` es `CAMBIO` si la devolución ocurrió dentro de un cambio.
 
-#### `POST /asignaciones/:id/cambio` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `POST /asignaciones/:id/cambio` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Devuelve la unidad actual y entrega otra **en el mismo movimiento** (`tipoMovimiento = CAMBIO`;
 ambas filas de historial y ambas actas comparten `codigoOperacion`). La unidad que sale pasa por el
@@ -1033,12 +1033,12 @@ Envía correo al solicitante con la decisión.
 
 ### Aprobación de primer nivel (`TECNICO_II`) — solo Solicitudes de devolución
 
-### `GET /solicitudes/pendientes-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `GET /solicitudes/pendientes-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Cola de Solicitudes generadas por una devolución (`idAsignacionOrigen != null`) que siguen
 `PENDIENTE`. Incluye `asignacionOrigen.empleado` para saber a quién corresponde el caso.
 
-### `PATCH /solicitudes/:id/aprobar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `PATCH /solicitudes/:id/aprobar-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 ```json
 { "observacionesRespuesta": "Revisado, procede" }
@@ -1047,7 +1047,7 @@ Pasa la solicitud a `APROBADA_NIVEL_1` (queda pendiente de la decisión final de
 de Activos). `400` si no tiene `idAsignacionOrigen` (es manual, no requiere este paso) o si ya
 no está `PENDIENTE`.
 
-### `PATCH /solicitudes/:id/rechazar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `PATCH /solicitudes/:id/rechazar-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 ```json
 { "observacionesRespuesta": "No procede, fue un error de registro" }

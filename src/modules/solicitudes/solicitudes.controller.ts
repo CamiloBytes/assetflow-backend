@@ -52,16 +52,16 @@ export class SolicitudesController {
     return this.solicitudesService.rechazar(id, user.id, dto);
   }
 
-  // --- Aprobación de primer nivel (TECNICO_II): solo Solicitudes generadas por una devolución ---
+  // --- Primer nivel: cola y decisión exclusivas de TECNICO_II; el Administrador de Activos solo recibe lo ya aprobado ---
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('SOLICITUDES_VER_COLAS')
+  @Roles(RolNombre.TECNICO_II)
+  @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Get('pendientes-nivel1')
   findPendientesNivel1(@Query() q: PaginacionQueryDto) {
     return this.solicitudesService.findPendientesNivel1(q);
   }
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II)
   @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Patch(':id/aprobar-nivel1')
   aprobarNivel1(
@@ -72,7 +72,7 @@ export class SolicitudesController {
     return this.solicitudesService.aprobarNivel1(id, user.id, dto);
   }
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II)
   @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Patch(':id/rechazar-nivel1')
   rechazarNivel1(
