@@ -2561,13 +2561,13 @@ Un formador recibe un grupo de diademas de una campaña nueva. La carga (`TMP-AA
 
 | Paso | Endpoint | Notas |
 |---|---|---|
-| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo, Firma asesor** (la firma es opcional) |
+| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo** (sin columna de firma) |
 | Validar | `POST /validar` (multipart: `archivo` .xlsx ≤5MB, `idArea`, `cedulaFormador`, `nombreFormador`) | No guarda nada. Máx. 200 filas |
 | Errores | `POST /errores` body `{ filas: [{fila, documento, nombre, placa, errores[]}] }` | Devuelve `.xlsx` con los rechazados |
 | Confirmar | `POST /confirmar` body `{ idArea, cedulaFormador, nombreFormador, sede, firmaEntrega, filas:[{documento,nombre,placa,firma}], nombreArchivo? }` | Revalida todo en una transacción; todo o nada |
 | Listar / detalle | `GET /`, `GET /:id` | `?idArea=&q=&page=&limit=`. El detalle trae el acta de cada asesor |
 
-Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada asesor) son data URL PNG/JPEG. La columna **Firma asesor** del Excel puede traer la firma (data URL PNG/JPEG; `/validar` la devuelve en `filas[].firma`); si viene vacía, se captura en pantalla **después** de validar. En `/confirmar` cada fila debe llevar su `firma`, de cualquiera de las dos fuentes. El body puede ser grande (hasta ~15 MB).
+Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada asesor) son data URL PNG/JPEG. El Excel **no** lleva firmas (si trae una columna "Firma asesor" se ignora): cada asesor firma en pantalla **después** de validar, y en `/confirmar` cada fila debe llevar su `firma`. El body puede ser grande (hasta ~15 MB).
 
 **Respuesta de `/validar`:** `{ campana, formador, resumen:{totalRegistros, registrosValidos, registrosConErrores}, puedeConfirmar, filas:[{fila, documento, nombre, placa, idActivo?, estado:'VALIDO'|'ERROR', errores[]}] }`. Solo se puede confirmar si `puedeConfirmar` es `true`.
 
