@@ -104,7 +104,13 @@ export class UsuariosService {
     return usuario;
   }
 
+  private async exigirExistente(id: number) {
+    const u = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { id: true } });
+    if (!u) throw new NotFoundException('Usuario no encontrado');
+  }
+
   async actualizar(id: number, dto: UpdateUsuarioDto) {
+    await this.exigirExistente(id);
     if (dto.email) {
       const existente = await this.prisma.usuarioSistema.findUnique({ where: { email: dto.email } });
       if (existente && existente.id !== id) throw new ConflictException('Ya existe un usuario con ese correo');
@@ -122,6 +128,7 @@ export class UsuariosService {
   }
 
   async desactivar(id: number) {
+    await this.exigirExistente(id);
     return this.prisma.usuarioSistema.update({
       where: { id },
       data: { estado: false, refreshTokenHash: null },
@@ -132,6 +139,7 @@ export class UsuariosService {
   /** Revierte una desactivación. No reactiva intentosFallidos/bloqueadoHasta: si estaba bloqueado
    * por intentos fallidos de login (no por desactivación), eso sigue su propio vencimiento. */
   async activar(id: number) {
+    await this.exigirExistente(id);
     return this.prisma.usuarioSistema.update({
       where: { id },
       data: { estado: true },

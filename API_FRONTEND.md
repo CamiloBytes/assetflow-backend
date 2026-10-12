@@ -111,7 +111,7 @@ del mismo endpoint a la vez.
 
 **Listados que ya paginaban con `page`/`limit`** (se mantienen sus nombres y su objeto `pagination: { page, limit, total, totalPages }`;
 solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas/disponibles`, `/activos`, `/activos/disponibles`, `/licencias`,
-`/licencias/:id/consumo`, `/asignaciones-temporales`; `GET /empleados/buscar` ya usaba 10.
+`/licencias/:id/consumo`, `/asignaciones-temporales/carga-masiva`; `GET /empleados/buscar` ya usaba 10.
 
 ---
 
@@ -342,7 +342,7 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 > es la única categoría que existe, así que `/activos` devolvía exactamente lo mismo que
 > `/diademas`. Ya no: **`/activos` excluye Diademas** (lectura y escritura) y queda reservado
 > para las categorías de Etapa 2 (PC, Pantallas, etc.). Hoy, sin esas categorías todavía creadas,
-> **todo este módulo devuelve vacío** (`GET /activos` → `[]`, `GET /activos/disponibles` →
+> **todo este módulo devuelve vacío** (`GET /activos` → `{ items: [], ... }`, `GET /activos/disponibles` →
 > `{ items: [], ... }`, `GET /activos/estadisticas` → todo en `0`) y sus `POST` rechazan
 > `idCategoriaActivo: 1` con `400` ("Las diademas se gestionan desde /diademas...").
 >
@@ -377,9 +377,11 @@ GET /activos?idLoteCarga=1&marca=DELL
 GET /activos?identificadorPadre=DELL-OPTIPLEX&estado=DISPONIBLE
 ```
 
+También acepta `page` (1 por defecto) y `limit` (10 por defecto, máx. 100). Responde `{ items: [...], pagination: { page, limit, total, totalPages } }` (antes devolvía un arreglo plano).
+
 ```json
-// Response 200 (array) — ejemplo ilustrativo: hoy no hay ninguna categoría distinta a
-// Diademas, así que la respuesta real es "[]" hasta que se cree, por ejemplo, "PC"
+// Response 200 — ejemplo ilustrativo: hoy no hay categorías distintas a Diademas, así que "items" viene vacío
+{ "items": [
 [
   {
     "id": 1,
@@ -405,7 +407,7 @@ GET /activos?identificadorPadre=DELL-OPTIPLEX&estado=DISPONIBLE
     "responsable": "No identificado",
     "puesto": "No identificado"
   }
-]
+], "pagination": { "page": 1, "limit": 10, "total": 1, "totalPages": 1 } }
 ```
 `marca`/`modelo`/`identificadorPadre` vienen "aplanados" en la raíz del objeto (además del
 `tipoActivo` completo) para no obligar al frontend a navegar la relación en los casos simples.
@@ -755,7 +757,7 @@ se le explica qué le falta.
 | Misma unidad, placa visible y coincide, funcional (con o sin daño que **no** afecta el funcionamiento) | `DEVOLUCION_OK` | `DISPONIBLE` | Sin Solicitudes. El daño queda registrado en la inspección y en el acta. |
 | Funcional pero el daño **sí afecta** el funcionamiento | `DANO_FISICO` | `EN_REVISION` | Se trata como no funcional (ver siguiente fila). |
 | Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
-| No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano con `PATCH /diademas/:id/estado`). |
+| No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
 | Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes. |
 | Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |

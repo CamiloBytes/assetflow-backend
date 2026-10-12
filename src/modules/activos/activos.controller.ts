@@ -33,10 +33,13 @@ export class ActivosController {
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
     @Query('q') q?: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
   ) {
-    return this.activosService.findAll(this.parsearFiltros({
-      estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q,
-    }));
+    return this.activosService.findAll(
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      { page, limit },
+    );
   }
 
   // Debe ir ANTES de ":id" (si no, Nest intentaría parsear "estadisticas" como el id numérico).
