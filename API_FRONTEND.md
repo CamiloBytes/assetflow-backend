@@ -1031,6 +1031,19 @@ Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
 
 Envía correo al solicitante con la decisión.
 
+### `GET /solicitudes/historial` — `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA` (permiso `SOLICITUDES_VER_HISTORIAL`)
+
+Solicitudes ya resueltas (`APROBADA` o `RECHAZADA`, también las rechazadas en nivel 1), la más reciente primero. Paginado (10): `{ items, total, pagina, limite, totalPaginas }`.
+
+| Filtro | Ejemplo | Efecto |
+|---|---|---|
+| `estado` | `APROBADA` | Solo aprobadas o solo rechazadas (sin filtro, ambas) |
+| `tipo` | `BAJA`, `DESCUENTO`, `REVISION` | Tipo de solicitud |
+| `desde` / `hasta` | `2026-09-01` | Rango de la fecha de resolución (`hasta` inclusive) |
+| `q` | `15281001-1873` | Número de activo, nombre o documento del colaborador |
+
+Cada fila trae `activo`, `usuarioSolicita`, `usuarioApruebaNivel1`, `usuarioAprueba`, `asignacionOrigen.empleado`, `fechaAprobacionNivel1`, `fechaRespuesta` y las observaciones de ambos niveles.
+
 ### Aprobación de primer nivel (`TECNICO_II`) — solo Solicitudes de devolución
 
 ### `GET /solicitudes/pendientes-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)

@@ -5,6 +5,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
+import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 import { SolicitudesService } from './solicitudes.service';
 
@@ -28,6 +29,13 @@ export class SolicitudesController {
   @Get('pendientes')
   findPendientes(@Query() q: PaginacionQueryDto) {
     return this.solicitudesService.findPendientes(q);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('SOLICITUDES_VER_HISTORIAL')
+  @Get('historial')
+  findHistorial(@Query() filtros: ListarHistorialSolicitudesQueryDto) {
+    return this.solicitudesService.findHistorial(filtros);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
