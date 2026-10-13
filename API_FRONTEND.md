@@ -2011,6 +2011,8 @@ Diademas). Uso puntual (ya se corrió una vez al arrancar la Etapa 1), hojas "As
 
 ### 20.8 Reaparición de una diadema ya dada de baja
 
+> Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
+
 ```
 POST /diademas/:id/reaparicion
 Content-Type: application/json

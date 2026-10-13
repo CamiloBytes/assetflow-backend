@@ -157,7 +157,7 @@ export class DiademasController {
 
   // --- Ciclo de vida de devoluciones: reaparición de una unidad ya dada de baja ---
 
-  @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('DIADEMAS_REPORTAR_REAPARICION')
   @Post(':id/reaparicion')
   @ApiOperation({ summary: 'Registrar la reaparición física de una diadema ya dada de baja' })
