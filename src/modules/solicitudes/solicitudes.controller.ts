@@ -1,8 +1,11 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
+import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 import { SolicitudesService } from './solicitudes.service';
 
@@ -12,6 +15,7 @@ export class SolicitudesController {
 
   // Técnicos crean solicitudes de baja/descuento
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('SOLICITUDES_CREAR')
   @Post()
   create(@Body() dto: CreateSolicitudDto, @CurrentUser() user: AuthenticatedUser) {
     return this.solicitudesService.create(dto, user.id);
@@ -21,12 +25,21 @@ export class SolicitudesController {
   // espera la decisión final), aunque solo ADMIN_ACTIVOS_TI puede aprobar/rechazar en ella
   // (ver aprobar()/rechazar() más abajo, que siguen restringidos).
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('SOLICITUDES_VER_COLAS')
   @Get('pendientes')
-  findPendientes() {
-    return this.solicitudesService.findPendientes();
+  findPendientes(@Query() q: PaginacionQueryDto) {
+    return this.solicitudesService.findPendientes(q);
+  }
+
+  @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('SOLICITUDES_VER_HISTORIAL')
+  @Get('historial')
+  findHistorial(@Query() filtros: ListarHistorialSolicitudesQueryDto) {
+    return this.solicitudesService.findHistorial(filtros);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('SOLICITUDES_APROBAR_FINAL')
   @Patch(':id/aprobar')
   aprobar(
     @Param('id', ParseIntPipe) id: number,
@@ -37,6 +50,7 @@ export class SolicitudesController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('SOLICITUDES_APROBAR_FINAL')
   @Patch(':id/rechazar')
   rechazar(
     @Param('id', ParseIntPipe) id: number,
@@ -46,15 +60,17 @@ export class SolicitudesController {
     return this.solicitudesService.rechazar(id, user.id, dto);
   }
 
-  // --- Aprobación de primer nivel (TECNICO_II): solo Solicitudes generadas por una devolución ---
+  // --- Primer nivel: cola y decisión exclusivas de TECNICO_II; el Administrador de Activos solo recibe lo ya aprobado ---
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II)
+  @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Get('pendientes-nivel1')
-  findPendientesNivel1() {
-    return this.solicitudesService.findPendientesNivel1();
+  findPendientesNivel1(@Query() q: PaginacionQueryDto) {
+    return this.solicitudesService.findPendientesNivel1(q);
   }
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II)
+  @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Patch(':id/aprobar-nivel1')
   aprobarNivel1(
     @Param('id', ParseIntPipe) id: number,
@@ -64,7 +80,8 @@ export class SolicitudesController {
     return this.solicitudesService.aprobarNivel1(id, user.id, dto);
   }
 
-  @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
+  @Roles(RolNombre.TECNICO_II)
+  @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Patch(':id/rechazar-nivel1')
   rechazarNivel1(
     @Param('id', ParseIntPipe) id: number,

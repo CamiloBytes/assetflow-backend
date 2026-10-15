@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { paginarOpcional } from '../../common/pagination/paginacion.util';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
@@ -11,14 +13,14 @@ export class UsuariosController {
   constructor(private readonly usuariosService: UsuariosService) {}
 
   @Get()
-  findAll() {
-    return this.usuariosService.findAll();
+  findAll(@Query() q: PaginacionQueryDto) {
+    return this.usuariosService.findAll(q);
   }
 
   @Get('formadores')
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
-  findFormadores() {
-    return this.usuariosService.findFormadores();
+  async findFormadores(@Query() q: PaginacionQueryDto) {
+    return paginarOpcional(await this.usuariosService.findFormadores(), q);
   }
 
   @Post()

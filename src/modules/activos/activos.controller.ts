@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService, FiltrosActivo } from './activos.service';
@@ -32,10 +33,13 @@ export class ActivosController {
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
     @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.activosService.findAll(this.parsearFiltros({
-      estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q,
-    }));
+    return this.activosService.findAll(
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      { page: page ? Number(page) || undefined : undefined, limit: limit ? Number(limit) || undefined : undefined },
+    );
   }
 
   // Debe ir ANTES de ":id" (si no, Nest intentaría parsear "estadisticas" como el id numérico).
@@ -77,6 +81,7 @@ export class ActivosController {
   // Diademas tiene su propio POST /diademas: se rechaza aquí para que no exista doble puerta
   // de entrada al mismo inventario (ver CATEGORIA_DIADEMA_ID).
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ACTIVOS_CREAR')
   @Post()
   create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas');
@@ -84,6 +89,7 @@ export class ActivosController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('ACTIVOS_CREAR')
   @Post('lote')
   createLote(@Body() dto: CreateLoteActivosDto, @CurrentUser() user: AuthenticatedUser) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/lote');

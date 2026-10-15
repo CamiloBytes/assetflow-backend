@@ -67,20 +67,51 @@ los 5xx**, que siempre se reducen a los cuatro campos de siempre.
 Los endpoints de listado que soportan filtros los reciben como **query params opcionales**; se
 pueden combinar libremente y ninguno es obligatorio (omitir todos = traer todo).
 
-**Algunos endpoints ya soportan paginación:**
+### 1.3. Paginación (todo listado de más de 10 elementos)
 
-| Endpoint | Paginado | Params |
+Los listados paginan de **10 en 10** por defecto (en estadísticas, de **5 en 5**); máximo 100 por página (50 en estadísticas).
+
+**Estándar (`pagina`, `limite`)** — es el que usan todos los listados nuevos:
+
+```
+GET /empleados?pagina=2&limite=10
+→ { "items": [...], "total": 73, "pagina": 2, "limite": 10, "totalPaginas": 8 }
+```
+
+`pagina` desde 1; una página fuera de rango devuelve `items: []` con el `total` correcto. **Ya no devuelven un arreglo plano.**
+
+| Endpoint | Modo | Notas |
 |---|---|---|
-| `GET /activos/disponibles` | Sí | `q`, `page`, `limit` — **hoy siempre vacío**, ver nota en sección 11 |
-| `GET /empleados/buscar` | Sí | `q`, `page`, `limit`, `estadoLaboral`, `idCategoriaActivoDisponible` — ver "Dos casos de uso" en sección 15 |
-| `GET /diademas` | Sí | `estado`, `q`, `page`, `limit` |
-| `GET /diademas/disponibles` | Sí | `q`, `page`, `limit` |
-| `GET /licencias` | Sí | `estado`, `q`, `page`, `limit` |
-| `GET /activos` | No | Filtros combinables, devuelve el set completo — **hoy siempre vacío** |
-| `GET /empleados` | No | Devuelve todos los empleados |
+| `GET /empleados`, `/empleados/inactivos-con-activos`, `/empleados/temporales-pendientes` | Siempre paginado | |
+| `GET /empleados/casos-descuento` | Paginado | La lista `casosParaRevision` viene paginada y su meta en `paginacion.casosParaRevision` |
+| `GET /usuarios`, `/lotes-compras`, `/actas`, `/notificaciones` | Siempre paginado | `/notificaciones` antes devolvía las últimas 50 |
+| `GET /solicitudes/pendientes`, `/solicitudes/pendientes-nivel1` | Siempre paginado | |
+| `GET /asignaciones/pendientes-aprobacion` | Siempre paginado | |
+| `GET /actas-generador`, `/actas-generador/colaborador/:documento` | Siempre paginado | Antes `actas`/50 por defecto; ahora `items`/10 |
+| `GET /sedes/:id/checklists` | Siempre paginado | Filtro `estado` se mantiene |
+| `GET /licencias/proximas-vencer`, `/licencias/campanas`, `/licencias/areas` | Siempre paginado | |
+| `GET /licencias/costos` | Listas `porCampana`, `porArea`, `porProducto`, `porProveedor` de 5 en 5 | Meta en `paginacion.<lista>`; `porPeriodo` (serie) no se pagina |
+| **Catálogos para selects**: `/areas`, `/categorias-activo`, `/estados`, `/roles`, `/proveedores`, `/proveedores/admin/todos`, `/tipos-activo`, `/sedes`, `/usuarios/formadores`, `/asignaciones/empleado/:id/activas` | **Opcional** | Sin `pagina`/`limite` devuelven el arreglo completo de siempre (para llenar un `<select>`); con ellos devuelven el envelope. Para tablas administrativas, pide siempre `pagina` |
+| `GET /historial-activos/activo/:id` | Opcional (`pagina`, `limite`) | La línea de tiempo se pide completa; para tablas usa paginación |
 
-La paginación se indica mediante `page` y `limit` en el query string. La respuesta incluye un
-objeto `pagination` con `page`, `limit`, `total` y `totalPages`.
+**Estadísticas (5 en 5)**: `GET /estadisticas/*` aceptan `pagina` y `limite`. Cada lista tabular **sigue siendo un arreglo**
+(con los elementos de la página) y su meta va en el objeto `paginacion`, así que el resto de campos no cambia:
+
+```json
+{ "total": 3627, "porTipoActivo": [ /* 5 filas */ ], "porCategoria": [ /* 5 filas */ ],
+  "paginacion": { "porTipoActivo": { "total": 12, "pagina": 1, "limite": 5, "totalPaginas": 3 },
+                  "porCategoria":  { "total": 1,  "pagina": 1, "limite": 5, "totalPaginas": 1 } } }
+```
+
+Listas paginadas por endpoint: `inventario` (`porTipoActivo`, `porCategoria`), `solicitudes` (`detallePendientes`), `asignaciones` (`porArea`),
+`garantias` (`porTipoActivo`, `proximasAVencer`), `empleados-inactivos` (`porArea`, `casosCriticos`; antes solo el top 10, ahora todos paginados),
+`actas` (`porSede`), `activos/:categoria/retirados-por-campana` (`campanas`). Se mantienen completas las series para gráficos
+(`tendenciaMensual`, `porMes`), los mapas por clave (`porEstado`, `porTipo`) y el `dashboard`. `pagina` y `limite` aplican a **todas** las listas
+del mismo endpoint a la vez.
+
+**Listados que ya paginaban con `page`/`limit`** (se mantienen sus nombres y su objeto `pagination: { page, limit, total, totalPages }`;
+solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas/disponibles`, `/activos`, `/activos/disponibles`, `/licencias`,
+`/licencias/:id/consumo`, `/asignaciones-temporales/carga-masiva`; `GET /empleados/buscar` ya usaba 10.
 
 ---
 
@@ -90,6 +121,15 @@ objeto `pagination` con `page`, `limit`, `total` y `totalPages`.
 todas las llamadas de auth (y de cualquier endpoint protegido) deben ir con
 `credentials: 'include'` (fetch) o `withCredentials: true` (axios) para que el navegador adjunte
 las cookies automáticamente.
+
+### SAML (SSO corporativo) — opcional
+
+El backend admite cuenta local **y** SAML a la vez. `GET /auth/config` (público) devuelve `{ local, saml }` para
+mostrar u ocultar los botones del login. Flujo SAML: el frontend navega (no `fetch`) a `GET /api/v1/auth/saml/login`;
+el IdP vuelve a `POST /auth/saml/callback`, el backend pone las **mismas cookies de sesión** y redirige a
+`<SAML_FRONTEND_URL>/dashboard` (o a `/login?error=saml` si falló). El usuario debe existir con el mismo correo (se vincula
+en el primer ingreso) salvo que se active `SAML_AUTO_PROVISION`, que lo crea como `INVITADO`. Las cuentas solo-SAML no
+tienen contraseña y no pueden usar `POST /auth/login`. Metadata del SP: `GET /auth/saml/metadata`. Variables en `.env.example`.
 
 ### `POST /auth/login` — público
 
@@ -302,7 +342,7 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 > es la única categoría que existe, así que `/activos` devolvía exactamente lo mismo que
 > `/diademas`. Ya no: **`/activos` excluye Diademas** (lectura y escritura) y queda reservado
 > para las categorías de Etapa 2 (PC, Pantallas, etc.). Hoy, sin esas categorías todavía creadas,
-> **todo este módulo devuelve vacío** (`GET /activos` → `[]`, `GET /activos/disponibles` →
+> **todo este módulo devuelve vacío** (`GET /activos` → `{ items: [], ... }`, `GET /activos/disponibles` →
 > `{ items: [], ... }`, `GET /activos/estadisticas` → todo en `0`) y sus `POST` rechazan
 > `idCategoriaActivo: 1` con `400` ("Las diademas se gestionan desde /diademas...").
 >
@@ -337,10 +377,11 @@ GET /activos?idLoteCarga=1&marca=DELL
 GET /activos?identificadorPadre=DELL-OPTIPLEX&estado=DISPONIBLE
 ```
 
+También acepta `page` (1 por defecto) y `limit` (10 por defecto, máx. 100). Responde `{ items: [...], pagination: { page, limit, total, totalPages } }` (antes devolvía un arreglo plano).
+
 ```json
-// Response 200 (array) — ejemplo ilustrativo: hoy no hay ninguna categoría distinta a
-// Diademas, así que la respuesta real es "[]" hasta que se cree, por ejemplo, "PC"
-[
+// Response 200 — ejemplo ilustrativo: hoy no hay categorías distintas a Diademas, así que "items" viene vacío
+{ "items": [
   {
     "id": 1,
     "numeroActivo": "PC-000001",
@@ -365,7 +406,7 @@ GET /activos?identificadorPadre=DELL-OPTIPLEX&estado=DISPONIBLE
     "responsable": "No identificado",
     "puesto": "No identificado"
   }
-]
+], "pagination": { "page": 1, "limit": 10, "total": 1, "totalPages": 1 } }
 ```
 `marca`/`modelo`/`identificadorPadre` vienen "aplanados" en la raíz del objeto (además del
 `tipoActivo` completo) para no obligar al frontend a navegar la relación en los casos simples.
@@ -623,7 +664,7 @@ GET /activos/disponibles?q=DELL&limit=50
 
 El frontend **no duplica reglas**: pinta el árbol que publica el backend y envía las respuestas.
 
-#### `GET /asignaciones/devolucion/preguntas` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `GET /asignaciones/devolucion/preguntas` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Devuelve `{ version, preguntas: [...] }`. Cada pregunta:
 
@@ -640,7 +681,7 @@ Devuelve `{ version, preguntas: [...] }`. Cada pregunta:
 Para decidir si mostrar una pregunta, evalúa su `visibleSi` contra las respuestas ya dadas. El
 backend usa **exactamente la misma tabla** para validar.
 
-#### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `PATCH /asignaciones/:id/devolucion` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 **Árbol de preguntas** (resumen; la fuente de verdad es el endpoint de arriba):
 
@@ -715,7 +756,7 @@ se le explica qué le falta.
 | Misma unidad, placa visible y coincide, funcional (con o sin daño que **no** afecta el funcionamiento) | `DEVOLUCION_OK` | `DISPONIBLE` | Sin Solicitudes. El daño queda registrado en la inspección y en el acta. |
 | Funcional pero el daño **sí afecta** el funcionamiento | `DANO_FISICO` | `EN_REVISION` | Se trata como no funcional (ver siguiente fila). |
 | Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
-| No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano con `PATCH /diademas/:id/estado`). |
+| No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
 | Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes. |
 | Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
@@ -806,7 +847,7 @@ Informe consolidado de una devolución ya procesada. Responde "¿por qué quedó
 guardaba (columnas + texto libre). `respuestas` queda incompleta y **no es una inspección completa**;
 no la muestres como tal. `tipoMovimiento` es `CAMBIO` si la devolución ocurrió dentro de un cambio.
 
-#### `POST /asignaciones/:id/cambio` — `TECNICO`, `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+#### `POST /asignaciones/:id/cambio` — `TECNICO`, solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Devuelve la unidad actual y entrega otra **en el mismo movimiento** (`tipoMovimiento = CAMBIO`;
 ambas filas de historial y ambas actas comparten `codigoOperacion`). La unidad que sale pasa por el
@@ -830,9 +871,8 @@ de la unidad retirada. Un cambio **no blanquea un daño real**: una unidad que s
 `POST /actas-generador/generar` con `tipoOperacion: "DEVOLUCION"` ya **no usa** las
 `observaciones` ni el `estadoDiadema` que mande el frontend cuando la devolución se hizo con el
 cuestionario: el backend los toma del informe (observaciones generadas; estado `FUNCIONAL` /
-`NO FUNCIONAL`) y agrega al PDF la sección **INSPECCIÓN DE LA DEVOLUCIÓN** (tipo de movimiento,
-estado de la unidad, daño físico, tipo de daño, estado de la placa, método de identificación,
-resultado). Para devoluciones anteriores al cuestionario el acta se genera como siempre.
+`NO FUNCIONAL`). El PDF ya **no** incluye la sección "INSPECCIÓN DE LA DEVOLUCIÓN": el detalle
+vive en las observaciones generadas y en el informe de la devolución. Para devoluciones anteriores al cuestionario el acta se genera como siempre.
 
 > El acta de devolución sigue documentando la unidad que el técnico tiene físicamente en sus manos
 > (`activo.placaActivo`); si coincide o no con la asignada vive en el backend/`Asignacion`.
@@ -991,14 +1031,27 @@ Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
 
 Envía correo al solicitante con la decisión.
 
+### `GET /solicitudes/historial` — `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA` (permiso `SOLICITUDES_VER_HISTORIAL`)
+
+Solicitudes ya resueltas (`APROBADA` o `RECHAZADA`, también las rechazadas en nivel 1), la más reciente primero. Paginado (10): `{ items, total, pagina, limite, totalPaginas }`.
+
+| Filtro | Ejemplo | Efecto |
+|---|---|---|
+| `estado` | `APROBADA` | Solo aprobadas o solo rechazadas (sin filtro, ambas) |
+| `tipo` | `BAJA`, `DESCUENTO`, `REVISION` | Tipo de solicitud |
+| `desde` / `hasta` | `2026-09-01` | Rango de la fecha de resolución (`hasta` inclusive) |
+| `q` | `15281001-1873` | Número de activo, nombre o documento del colaborador |
+
+Cada fila trae `activo`, `usuarioSolicita`, `usuarioApruebaNivel1`, `usuarioAprueba`, `asignacionOrigen.empleado`, `fechaAprobacionNivel1`, `fechaRespuesta` y las observaciones de ambos niveles.
+
 ### Aprobación de primer nivel (`TECNICO_II`) — solo Solicitudes de devolución
 
-### `GET /solicitudes/pendientes-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `GET /solicitudes/pendientes-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Cola de Solicitudes generadas por una devolución (`idAsignacionOrigen != null`) que siguen
 `PENDIENTE`. Incluye `asignacionOrigen.empleado` para saber a quién corresponde el caso.
 
-### `PATCH /solicitudes/:id/aprobar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `PATCH /solicitudes/:id/aprobar-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 ```json
 { "observacionesRespuesta": "Revisado, procede" }
@@ -1007,7 +1060,7 @@ Pasa la solicitud a `APROBADA_NIVEL_1` (queda pendiente de la decisión final de
 de Activos). `400` si no tiene `idAsignacionOrigen` (es manual, no requiere este paso) o si ya
 no está `PENDIENTE`.
 
-### `PATCH /solicitudes/:id/rechazar-nivel1` — `TECNICO_II` o `ADMIN_ACTIVOS_TI`
+### `PATCH /solicitudes/:id/rechazar-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 ```json
 { "observacionesRespuesta": "No procede, fue un error de registro" }
@@ -1373,6 +1426,29 @@ Errores propios de este endpoint (`400`, síncronos, antes de que empiece a gene
 - `No hay un generador de actas registrado para tipoActivo="PC" + tipoOperacion="ASIGNACION"`
   (combinación aún no implementada — hoy solo existe DIADEMA×ASIGNACION y DIADEMA×DEVOLUCION)
 
+#### `GET /actas-generador` — listado de TODAS las actas
+
+Solo `ADMIN_ACTIVOS_TI` por defecto y requiere la capacidad `ACTAS_LISTAR`: el `ADMIN_SISTEMA` puede quitarla
+(o darla) por rol o por usuario desde `/v1/permisos`. Sin ella responde `403`. Si no la tienes, no pintes la vista
+(`GET /v1/permisos/mias`).
+
+Query opcional: `q` (documento, nombre, consecutivo o nombre de archivo), `documento` (exacto), `tipoOperacion`,
+`estado`, `desde`, `hasta` (ISO), `pagina` (1..), `limite` (1..100, por defecto 10).
+
+Respuesta: `{ items: [{ id, nombreArchivo, estado, tipoActivo, tipoOperacion, consecutivo, version, sede, fecha, codigoOperacion, documentoColaborador, nombreColaborador, generadoPor, urlDescarga }], total, pagina, limite, totalPaginas }`.
+`urlDescarga` es `null` mientras el acta no esté `LISTA`.
+
+#### `GET /actas-generador/colaborador/:documento` — nombres de las actas de un colaborador
+
+Mismo permiso (`ACTAS_LISTAR`). Úsalo al seleccionar un colaborador en el listado. Respuesta:
+`{ documento, items: [{ id, nombreArchivo, tipoOperacion, fecha, urlDescarga }], total, pagina, limite, totalPaginas }` (solo actas `LISTA`).
+
+#### Nombre de los PDF
+
+Cada PDF se guarda como `<documento>-<consecutivo>.pdf` (ej. `1043136986-711.pdf`; `-V2`, `-V3`… si se regenera),
+dentro de `actas/AAAA/MM/<asignacion|devolucion|cambio>/`. El documento sale de la BD (colaborador de la asignación), no
+del cliente. `nombreArchivo` en las respuestas ya trae este valor.
+
 #### `GET /actas-generador/:id/estado`
 
 Consulta el estado de un acta sin volver a generarla (es lo que se usa para el polling). Mismo
@@ -1461,7 +1537,72 @@ disponibles para **cualquier usuario autenticado**.
 | `hasta` | string (ISO) | hoy | Fecha fin del periodo |
 | `idCategoriaActivo` | number | — | Filtrar por categoría |
 | `idTipoActivo` | number | — | Filtrar por tipo de activo |
-| `idArea` | number | — | Filtrar por área (solo asignaciones) |
+| `idArea` | number | — | Filtrar por área / campaña (asignaciones, empleados inactivos y estadísticas de activos) |
+| `idSede` | number | — | Filtrar por sede del catálogo (ver «Filtro por sede» abajo) |
+| `mesesHistorico` | number | 6 | Solo `/activos/:categoria/*`: meses completos a analizar (3-24) |
+| `margenPct` | number | 10 | Solo `compras-recomendadas`: colchón de seguridad en % (0-100) |
+| `pagina`, `limite` | number | 1 / 5 | Paginan las listas tabulares de la respuesta (ver sección 1.3); `limite` máx. 50 |
+
+### Filtro por sede (`idSede`) y estadísticas por categoría de activos
+
+Todos los endpoints de `/estadisticas` aceptan `idSede` (id de `GET /sedes`). Aplica a **asignaciones, empleados
+inactivos, actas, dashboard y diademas**; inventario, garantías y solicitudes no tienen sede y lo ignoran. La sede del
+colaborador es texto libre (viene de RRHH), así que el backend la cruza por código, nombre y **alias** de la sede:
+si una sede muestra 0 colaboradores, falta registrar el alias en `/sedes` (ej. `CALLE 77`, `CRA 22`). `404` si `idSede` no existe.
+
+Las estadísticas de activos son **por categoría** y se resuelven contra `categorias_activo`: `:categoria` es el id o el nombre
+(`1`, `diademas`, `pc`, `pantallas`…). Una categoría nueva queda cubierta sin cambios de backend. `GET /estadisticas/activos/categorias`
+devuelve `[{ id, clave, nombre }]` (usa `clave` en la URL); `404` si la categoría no existe. Aceptan además `mesesHistorico`
+(3-24, default 6; meses **completos**), `idArea` (campaña) e `idSede`, y excluyen la carga histórica inicial para no distorsionar promedios.
+Todas las respuestas traen `categoria: { id, clave, nombre }`.
+
+| Endpoint | Para qué | Respuesta clave |
+|---|---|---|
+| `GET /estadisticas/activos/:categoria/asignaciones-por-mes` | mes con más asignaciones y promedio mensual | `{ categoria, sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
+| `GET /estadisticas/activos/:categoria/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
+| `GET /estadisticas/activos/:categoria/retirados-por-campana` | campañas con más retirados que tuvieron activos de la categoría | `{ categoria, periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConActivoPendiente, activosPendientesDevolucion, porcentaje }] }` |
+
+Alias retrocompatibles (deprecados): `/estadisticas/diademas/{asignaciones-por-mes,compras-recomendadas,retirados-por-campana}`
+= `/estadisticas/activos/diademas/...`. **Licencias** se sumarán bajo `/estadisticas/licencias/...` (ver `src/modules/estadisticas/README.md`).
+
+- **Compras**: `comprar = máx(0, ceil(demanda × meses × (1 + margen) − (disponibles + reutilizables × meses)))`, con `margenPct`
+  (0-100, default 10). Demanda = promedio mensual de asignaciones nuevas; reutilizables = devoluciones sin novedad que vuelven al
+  stock. `montoRecomendado` = unidades × `supuestos.costoUnitario` (promedio de los activos de la categoría ingresados en 12 meses; `null` si no hay
+  valores). **Con `idSede` no se descuenta el stock** (no tiene sede): `supuestos.stockDescontado=false` y la cifra puede sobrestimar. Mostrar
+  siempre `supuestos` y `nota` junto al número: es una estimación, no considera pedidos en tránsito.
+Ejemplos (datos reales de diademas):
+
+```json
+// GET /estadisticas/activos/diademas/asignaciones-por-mes?idSede=2&mesesHistorico=6
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" },
+  "sede": { "id": 2, "codigo": "77-2", "nombre": "Calle 77 - 2" },
+  "mesesAnalizados": 6, "promedioMensualAsignaciones": 4.8,
+  "mesPico": { "mes": "2026-09", "asignadas": 26, "promedioDiario": 0.9 },
+  "porMes": [ { "mes": "2026-09", "asignadas": 26, "devueltasReutilizables": 11, "devueltasConNovedad": 2, "parcial": false },
+              { "mes": "2026-10", "asignadas": 5, "devueltasReutilizables": 1, "devueltasConNovedad": 0, "parcial": true } ] }
+
+// GET /estadisticas/activos/diademas/compras-recomendadas?margenPct=15
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" }, "sede": null,
+  "supuestos": { "mesesAnalizados": 6, "margenSeguridadPct": 15, "demandaMensualPromedio": 4.8, "reutilizablesMensualPromedio": 2.7,
+                 "disponiblesActuales": 282, "stockDescontado": true, "costoUnitario": 103277.58, "origenCosto": "PROMEDIO_ULTIMOS_12_MESES" },
+  "proximoMes": { "periodo": "2026-11", "demandaProyectada": 4.8, "necesidadConMargen": 5.5, "ofertaEstimada": 284.7, "unidadesRecomendadas": 0, "montoRecomendado": 0 },
+  "proximoSemestre": { "periodo": "2026-11 a 2027-04", "demandaProyectada": 29, "necesidadConMargen": 33.4, "ofertaEstimada": 298, "unidadesRecomendadas": 0, "montoRecomendado": 0 },
+  "formula": "...", "nota": "..." }
+
+// GET /estadisticas/activos/diademas/retirados-por-campana?desde=2026-01-01
+{ "categoria": { "id": 1, "clave": "diademas", "nombre": "Diademas" }, "sede": null,
+  "periodo": { "desde": "2026-01-01", "hasta": "2026-10-11" }, "totalRetirados": 2303,
+  "campanas": [ { "posicion": 1, "idArea": 27, "campana": "CLARO COLOMBIA", "retirados": 619, "retiradosConActivoPendiente": 193, "activosPendientesDevolucion": 202, "porcentaje": 26.9 } ] }
+```
+
+`campanas` (y las demás listas tabulares) llegan paginadas de 5 en 5 con su meta en `paginacion` (sección 1.3); `posicion` es global, no de la página.
+
+Notas para la UI: `parcial: true` = mes en curso (no entra en promedios; píntalo distinto). `montoRecomendado` es `null` si no hay costos
+cargados. Si `unidadesRecomendadas` es 0, muestra "Stock suficiente" y no 0 pesos a secas. Los montos están en la moneda del
+`valorActivo` (hoy COP, sin formato: formatea en el cliente).
+
+- **Retirados**: colaborador `INACTIVO` (no temporal) con fecha de desactivación en `desde`..`hasta` (default: últimos 180 días) que tuvo
+  al menos un activo de la categoría. `activosPendientesDevolucion` = activos suyos aún sin devolver. Sin área → campaña `SIN CAMPAÑA`.
 
 ### `GET /estadisticas/dashboard` — Resumen principal
 
@@ -1869,6 +2010,8 @@ Diademas). Uso puntual (ya se corrió una vez al arrancar la Etapa 1), hojas "As
 ```
 
 ### 20.8 Reaparición de una diadema ya dada de baja
+
+> Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
 
 ```
 POST /diademas/:id/reaparicion
@@ -2420,13 +2563,13 @@ Un formador recibe un grupo de diademas de una campaña nueva. La carga (`TMP-AA
 
 | Paso | Endpoint | Notas |
 |---|---|---|
-| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo, Firma asesor** (la firma es opcional) |
+| Plantilla | `GET /plantilla` | `.xlsx` con columnas **Documento, Nombre, Placa activo** (sin columna de firma) |
 | Validar | `POST /validar` (multipart: `archivo` .xlsx ≤5MB, `idArea`, `cedulaFormador`, `nombreFormador`) | No guarda nada. Máx. 200 filas |
 | Errores | `POST /errores` body `{ filas: [{fila, documento, nombre, placa, errores[]}] }` | Devuelve `.xlsx` con los rechazados |
 | Confirmar | `POST /confirmar` body `{ idArea, cedulaFormador, nombreFormador, sede, firmaEntrega, filas:[{documento,nombre,placa,firma}], nombreArchivo? }` | Revalida todo en una transacción; todo o nada |
 | Listar / detalle | `GET /`, `GET /:id` | `?idArea=&q=&page=&limit=`. El detalle trae el acta de cada asesor |
 
-Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada asesor) son data URL PNG/JPEG. La columna **Firma asesor** del Excel puede traer la firma (data URL PNG/JPEG; `/validar` la devuelve en `filas[].firma`); si viene vacía, se captura en pantalla **después** de validar. En `/confirmar` cada fila debe llevar su `firma`, de cualquiera de las dos fuentes. El body puede ser grande (hasta ~15 MB).
+Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada asesor) son data URL PNG/JPEG. El Excel **no** lleva firmas (si trae una columna "Firma asesor" se ignora): cada asesor firma en pantalla **después** de validar, y en `/confirmar` cada fila debe llevar su `firma`. El body puede ser grande (hasta ~15 MB).
 
 **Respuesta de `/validar`:** `{ campana, formador, resumen:{totalRegistros, registrosValidos, registrosConErrores}, puedeConfirmar, filas:[{fila, documento, nombre, placa, idActivo?, estado:'VALIDO'|'ERROR', errores[]}] }`. Solo se puede confirmar si `puedeConfirmar` es `true`.
 
@@ -2437,3 +2580,58 @@ Las firmas (`firmaEntrega` de TI, una para todas las actas; `firma` de cada ases
 Errores: `400` con `errores[]` si la carga dejó de ser válida entre validar y confirmar; `409` si el mismo contenido ya se registró para esa campaña (devuelve el código existente).
 
 Notas: las personas que no existen se crean como empleados temporales (`esTemporal=true`, `INACTIVO`, con la campaña como área), por lo que el flujo normal de detección de contratación → aprobación sigue funcionando; la asignación temporal se conserva en el historial (`ASIGNACION_TEMPORAL` con `codigoCarga`, campaña y formador).
+
+## Permisos configurables por rol
+
+Hay **dos niveles**: (1) el rol define el *tope* de capacidades (matriz rol × capacidad) y (2) el
+`ADMIN_SISTEMA` puede, **usuario por usuario**, elegir cuáles de las opciones de su rol conserva (p. ej.
+un `TECNICO` concreto sin `ACTIVOS_CREAR`). Permiso efectivo = capacidades del rol − las quitadas al usuario.
+Un usuario sin ajustes hereda todo su rol. Un usuario nunca puede tener algo que su rol no tiene. `INVITADO` es el rol de **solo lectura**:
+por defecto no tiene ninguna capacidad de escritura. Roles: `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`,
+`TECNICO`, `TECNICO_II`, `INVITADO`.
+
+### Endpoints
+
+| Método y ruta | Quién | Respuesta |
+|---|---|---|
+| `GET /v1/permisos/mias` | cualquier sesión | `{ "permisos": [...] }` capacidades **efectivas** del usuario (rol − quitadas) |
+| `GET /v1/permisos` | `ADMIN_SISTEMA` | `{ "capacidades": [{ "clave", "grupo", "etiqueta" }], "roles": [{ "nombre", "descripcion", "permisos": [clave] }] }` |
+| `GET /v1/permisos/usuarios/:id` | `ADMIN_SISTEMA` | `{ idUsuario, email, nombre, rol, capacidades: [{ clave, grupo, etiqueta, habilitado }] }` solo con las capacidades **del rol** del usuario; `habilitado` = lo que tiene hoy |
+| `PUT /v1/permisos/usuarios/:id` | `ADMIN_SISTEMA` | body `{ "permisos": [clave] }` = las que el usuario **sí** tendrá (subconjunto de las de su rol; `400` si incluye alguna que el rol no tiene). Responde igual que el GET |
+| `PUT /v1/permisos/roles/:nombre` | `ADMIN_SISTEMA` | body `{ "permisos": [clave] }` **reemplaza** todas las capacidades del rol; responde `{ "nombre", "permisos" }`. `400` si alguna clave no existe |
+
+`GET /v1/usuarios` incluye `permisosPersonalizados: boolean` (el usuario tiene menos capacidades que su rol).
+
+El cambio aplica de inmediato en el backend; el usuario afectado ve el efecto al refrescar
+`GET /v1/permisos/mias` (recomendado: llamarlo al iniciar sesión y al volver a enfocar la app).
+Un `403` con "No tienes permisos para realizar esta acción" significa que el rol perdió la capacidad.
+
+### Catálogo de capacidades (`clave` → qué habilita)
+
+**Asignaciones y actas**: `ASIGNACIONES_CREAR` crear asignaciones · `ASIGNACIONES_DEVOLVER` devoluciones y
+cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
+temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
+
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `DIADEMAS_CREAR` crear diademas y lotes ·
+`DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
+`TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.
+
+**Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·
+`SOLICITUDES_APROBAR_FINAL` · `DESCUENTOS_VER_ANALISIS` · `EMPLEADOS_INACTIVOS_VER_DETALLE`.
+
+**Colaboradores**: `EMPLEADOS_CREAR` · `EMPLEADOS_TEMPORALES_VER`.
+**Licencias**: `LICENCIAS_GESTIONAR` crear, editar, asignar y renovar.
+**Catálogos**: `PROVEEDORES_CREAR` · `PROVEEDORES_GESTIONAR` · `AREAS_CREAR` · `SEDES_ADMINISTRAR`.
+**Perfil**: `PERFIL_FIRMA` firma propia en el perfil.
+
+La fuente de verdad es `GET /v1/permisos` (no hardcodear la lista en el frontend: pintar la matriz desde `capacidades`).
+
+### Reglas de UI
+
+- Mostrar/ocultar/deshabilitar botones y rutas según `permisos/mias`; el backend igual valida (`403`).
+- Los endpoints de lectura (listados, detalle) no requieren capacidad: `INVITADO` los ve, pero no debe ver acciones de escritura.
+- Gestión de usuarios, pantalla de permisos y sincronización RRHH son siempre solo `ADMIN_SISTEMA` (por rol, no por capacidad).
+- Defaults sembrados al primer arranque reproducen el comportamiento previo por rol. Capacidades nuevas
+  del catálogo en el futuro aparecen sin asignar a nadie hasta que el admin las conceda.
+- Quitar una capacidad al **rol** (matriz) la quita a todos sus usuarios; quitarla a un **usuario** solo le afecta a él.
+  En la pantalla de un usuario muestra únicamente las opciones de su rol (las que el rol no tiene no se pueden activar).

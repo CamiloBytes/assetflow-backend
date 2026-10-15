@@ -1,16 +1,9 @@
 import { randomUUID } from 'crypto';
-import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
 
 /**
- * Convención de nombres de archivo (única para todo el módulo):
- *
- *   ACTA-{OPERACION}-{TIPOACTIVO}-{CONSECUTIVO}-{YYYYMMDD}[-V{n}]-{UUID8}.pdf
- *   FIRMA-{ENTREGA|RECIBE}-{CONSECUTIVO}-{YYYYMMDD}[-V{n}]-{UUID8}.{ext}
- *
- * Reglas:
- * - NO se usa el nombre del empleado (dato personal y no único).
- * - El sufijo UUID evita colisiones aunque se regenere el mismo consecutivo el mismo día.
- * - El consecutivo (SEDE-DDMMAA-ID) se conserva porque es la llave de negocio del acta.
+ * Nombres de archivo:
+ *   acta:  {DOCUMENTO}-{CONSECUTIVO}[-V{n}].pdf   (la subcarpeta por operación evita choques; ver StorageService.guardarActa)
+ *   firma: FIRMA-{ENTREGA|RECIBE}-{CONSECUTIVO}-{YYYYMMDD}[-V{n}]-{UUID8}.{ext}
  */
 
 function fechaCompacta(fecha: Date): string {
@@ -40,22 +33,15 @@ export function sanitizarSegmento(texto: string): string {
 }
 
 export function construirNombreActa(params: {
-  tipoActivo: TipoActivoActa;
-  tipoOperacion: TipoOperacionActa;
+  documento: string;
   consecutivo: string;
-  fecha: Date;
   version: number;
   extension?: string;
 }): string {
-  const { tipoActivo, tipoOperacion, consecutivo, fecha, version, extension = 'pdf' } = params;
-  const partes = [
-    'ACTA',
-    sanitizarSegmento(tipoOperacion),
-    sanitizarSegmento(tipoActivo),
-    sanitizarSegmento(consecutivo),
-    fechaCompacta(fecha),
-  ];
-  return `${partes.join('-')}${sufijoVersion(version)}-${uuidCorto()}.${extension}`;
+  const { documento, consecutivo, version, extension = 'pdf' } = params;
+  const doc = sanitizarSegmento(documento);
+  if (!doc) throw new Error('No hay documento del colaborador para nombrar el acta.');
+  return `${doc}-${sanitizarSegmento(consecutivo)}${sufijoVersion(version)}.${extension}`;
 }
 
 export function construirNombreFirma(params: {

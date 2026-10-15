@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Logger, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { AuthService } from './auth.service';
+import { SamlService } from './saml.service';
 import { LoginDto } from './dto/login.dto';
 import { REFRESH_TOKEN_COOKIE, limpiarCookiesSesion, setearCookiesSesion } from './cookies.util';
 
@@ -13,7 +14,10 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly config: ConfigService,
+    private readonly saml: SamlService,
   ) {}
+
+  private readonly logger = new Logger(AuthController.name);
 
   private esProduccion(): boolean {
     return this.config.get<string>('NODE_ENV') === 'production';
@@ -24,6 +28,46 @@ export class AuthController {
       accessExpiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN')!,
       refreshExpiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES_IN')!,
     };
+  }
+
+  /** Qué formas de entrar ofrece este servidor (el login del frontend muestra/oculta botones). */
+  @Public()
+  @Get('config')
+  configuracion() {
+    return { local: this.saml.localHabilitado(), saml: this.saml.habilitado() };
+  }
+
+  /** Inicia el SSO: redirige al proveedor de identidad. */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('saml/login')
+  async samlLogin(@Res() res: Response) {
+    res.redirect(await this.saml.urlLogin());
+  }
+
+  /** El IdP devuelve aquí al usuario (HTTP-POST binding). Emite las mismas cookies que el login local. */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('saml/callback')
+  async samlCallback(@Body('SAMLResponse') samlResponse: string, @Res() res: Response) {
+    const destino = this.config.get<string>('SAML_FRONTEND_URL') ?? this.config.get<string>('CORS_ORIGIN')!.split(',')[0].trim();
+    try {
+      if (!samlResponse) throw new UnauthorizedException('Falta SAMLResponse');
+      const perfil = await this.saml.validarRespuesta(samlResponse);
+      const tokens = await this.authService.loginConSaml(perfil);
+      setearCookiesSesion(res, tokens, this.duraciones(), this.esProduccion());
+      res.redirect(`${destino}/dashboard`);
+    } catch (err) {
+      this.logger.warn(`Login SAML fallido: ${(err as Error).message}`);
+      res.redirect(`${destino}/login?error=saml`);
+    }
+  }
+
+  /** Metadata del Service Provider, para registrar este backend en el IdP. */
+  @Public()
+  @Get('saml/metadata')
+  samlMetadata(@Res() res: Response) {
+    res.type('application/xml').send(this.saml.metadata());
   }
 
   @Public()

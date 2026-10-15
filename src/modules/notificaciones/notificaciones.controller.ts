@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Patch, ParseIntPipe, Query } from '@nestjs/common';
+import { ListarNotificacionesQueryDto } from './dto/listar-notificaciones.query.dto';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { NotificacionesService } from './notificaciones.service';
@@ -10,8 +11,8 @@ export class NotificacionesController {
 
   @Get()
   @ApiOperation({ summary: 'Listar mis notificaciones (más recientes primero, máx. 50)' })
-  listarMias(@CurrentUser() user: AuthenticatedUser, @Query('soloNoLeidas') soloNoLeidas?: string) {
-    return this.notificacionesService.listarMias(user.id, soloNoLeidas === 'true');
+  listarMias(@CurrentUser() user: AuthenticatedUser, @Query() q: ListarNotificacionesQueryDto) {
+    return this.notificacionesService.listarMias(user.id, q.soloNoLeidas === 'true', q);
   }
 
   @Get('no-leidas/conteo')

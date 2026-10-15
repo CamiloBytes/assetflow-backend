@@ -15,7 +15,7 @@ export class AvailableAssetsDto {
   @Min(1)
   page?: number;
 
-  @ApiPropertyOptional({ description: 'Elementos por página (máximo 100)', default: 20, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ description: 'Elementos por página (máximo 100)', default: 10, minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()

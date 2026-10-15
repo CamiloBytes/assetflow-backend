@@ -10,7 +10,7 @@ function crearServicio(usuario: unknown) {
   } as unknown as PrismaService;
   const jwt = {} as never;
   const config = {} as ConfigService;
-  return { service: new AuthService(prisma, jwt, config), prisma };
+  return { service: new AuthService(prisma, jwt, config, { localHabilitado: () => true } as never), prisma };
 }
 
 describe('AuthService.login', () => {

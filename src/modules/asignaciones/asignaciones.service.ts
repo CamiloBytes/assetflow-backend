@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
@@ -1225,18 +1226,23 @@ export class AsignacionesService {
 
   // --- Aprobaciones de asignaciones temporales ---
 
-  async findPendientesAprobacion() {
-    return this.prisma.asignacion.findMany({
-      where: {
-        estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION,
-      },
-      include: {
-        empleado: { include: { area: true } },
-        activo: { include: { estado: true, tipoActivo: true } },
-        formador: true,
-      },
-      orderBy: { fechaDeteccionContratacion: 'asc' },
-    });
+  findPendientesAprobacion(q?: PaginacionQuery) {
+    const where = { estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION };
+    return paginarConsulta(
+      q,
+      () => this.prisma.asignacion.count({ where }),
+      (rango) =>
+        this.prisma.asignacion.findMany({
+          where,
+          include: {
+            empleado: { include: { area: true } },
+            activo: { include: { estado: true, tipoActivo: true } },
+            formador: true,
+          },
+          orderBy: { fechaDeteccionContratacion: 'asc' },
+          ...rango,
+        }),
+    );
   }
 
   async aprobar(asignacionId: number, usuarioId: number, observaciones?: string, regenerarActa = false) {

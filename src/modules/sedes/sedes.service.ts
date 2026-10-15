@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import {
   EstadoChecklistSede,
   Prisma,
@@ -209,12 +210,19 @@ export class SedesService {
     return checklist;
   }
 
-  async findChecklists(idSede: number, estado?: EstadoChecklistSede) {
-    return this.prisma.checklistSede.findMany({
-      where: { idSede, ...(estado ? { estado } : {}) },
-      include: { sede: true, usuario: { select: { id: true, nombre: true } }, items: { orderBy: { tipoItem: 'asc' } } },
-      orderBy: { fecha: 'desc' },
-    });
+  findChecklists(idSede: number, estado?: EstadoChecklistSede, q?: PaginacionQuery) {
+    const where = { idSede, ...(estado ? { estado } : {}) };
+    return paginarConsulta(
+      q,
+      () => this.prisma.checklistSede.count({ where }),
+      (rango) =>
+        this.prisma.checklistSede.findMany({
+          where,
+          include: { sede: true, usuario: { select: { id: true, nombre: true } }, items: { orderBy: { tipoItem: 'asc' } } },
+          orderBy: { fecha: 'desc' },
+          ...rango,
+        }),
+    );
   }
 
   async findChecklistById(id: number) {

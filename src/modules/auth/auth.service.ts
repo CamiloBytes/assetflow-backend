@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PerfilSaml, SamlService } from './saml.service';
 
 const MAX_INTENTOS_FALLIDOS = 5;
 const MINUTOS_BLOQUEO = 15;
@@ -22,6 +23,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly saml: SamlService,
   ) {}
 
   async login(email: string, password: string) {
@@ -44,6 +46,15 @@ export class AuthService {
       );
     }
 
+    // Cuenta solo-SAML: mismo mensaje y coste de bcrypt que una contraseña errónea, para no revelar el tipo de cuenta.
+    if (!usuario.passwordHash) {
+      await bcrypt.compare(password, HASH_SENUELO);
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+    if (!this.saml.localHabilitado()) {
+      throw new UnauthorizedException('El acceso local está deshabilitado; usa el inicio de sesión corporativo.');
+    }
+
     const passwordValida = await bcrypt.compare(password, usuario.passwordHash);
 
     if (!passwordValida) {
@@ -57,6 +68,54 @@ export class AuthService {
       data: { intentosFallidos: 0, bloqueadoHasta: null },
     });
 
+    return this.emitirTokens(usuario.id, usuario.email, usuario.rol.nombre);
+  }
+
+  /**
+   * Login SAML ya validado por el IdP: busca por NameID y, la primera vez, vincula por correo.
+   * Sin cuenta, solo crea usuario con SAML_AUTO_PROVISION=true (rol SAML_DEFAULT_ROLE).
+   */
+  async loginConSaml(perfil: PerfilSaml) {
+    let usuario = await this.prisma.usuarioSistema.findUnique({
+      where: { samlNameId: perfil.nameId },
+      include: { rol: true },
+    });
+
+    if (!usuario) {
+      const porCorreo = await this.prisma.usuarioSistema.findFirst({
+        where: { email: { equals: perfil.email, mode: 'insensitive' } },
+        include: { rol: true },
+      });
+      if (porCorreo) {
+        if (porCorreo.samlNameId && porCorreo.samlNameId !== perfil.nameId) {
+          throw new UnauthorizedException('Esta cuenta ya está vinculada a otra identidad corporativa.');
+        }
+        usuario = await this.prisma.usuarioSistema.update({
+          where: { id: porCorreo.id },
+          data: { samlNameId: perfil.nameId },
+          include: { rol: true },
+        });
+      } else if (this.config.get<string>('SAML_AUTO_PROVISION') === 'true') {
+        const nombreRol = this.config.get<string>('SAML_DEFAULT_ROLE') ?? 'INVITADO';
+        const rol = await this.prisma.rol.findUnique({ where: { nombre: nombreRol as never } });
+        if (!rol) throw new UnauthorizedException('El rol por defecto para SAML no existe.');
+        usuario = await this.prisma.usuarioSistema.create({
+          data: {
+            email: perfil.email,
+            nombre: perfil.nombre ?? null,
+            passwordHash: null,
+            proveedorAuth: 'SAML',
+            samlNameId: perfil.nameId,
+            idRol: rol.id,
+          },
+          include: { rol: true },
+        });
+      } else {
+        throw new UnauthorizedException('Tu usuario no está registrado en el sistema. Solicita acceso al administrador.');
+      }
+    }
+
+    if (!usuario.estado) throw new UnauthorizedException('Usuario inactivo o inexistente');
     return this.emitirTokens(usuario.id, usuario.email, usuario.rol.nombre);
   }
 

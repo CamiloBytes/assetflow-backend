@@ -86,7 +86,6 @@ export class RetornoDiademaGenerator implements ActaGenerator {
         { encabezado: 'VALOR', ancho: '*', italico: true, valor: valorFormateado },
       ]),
       { text: '', margin: [0, 3, 0, 0] },
-      ...this.seccionInspeccion(contexto),
       barraSeccion('OBSERVACIONES'),
       {
         table: { widths: ['*'], body: [[{ text: dto.observaciones || 'Sin observaciones' }]] },
@@ -127,30 +126,6 @@ export class RetornoDiademaGenerator implements ActaGenerator {
       images: registrarImagenesComunes(),
       content,
     };
-  }
-
-  /**
-   * Resultado de la inspección de la devolución (daño físico, tipo de daño, placa, método de
-   * identificación, resultado). Sale del informe consolidado que arma el backend; si la devolución
-   * es anterior al cuestionario no hay informe y la sección simplemente no aparece.
-   */
-  private seccionInspeccion(contexto?: ContextoActa): Content[] {
-    const informe = contexto?.informeDevolucion;
-    if (!informe) return [];
-    return [
-      barraSeccion('INSPECCIÓN DE LA DEVOLUCIÓN'),
-      {
-        table: {
-          widths: [190, '*'],
-          body: informe.inspeccion.map((l) => [
-            { text: l.etiqueta, bold: true },
-            { text: l.valor },
-          ]),
-        },
-        layout: BORDES_FORMULARIO,
-      },
-      { text: '', margin: [0, 3, 0, 0] },
-    ];
   }
 
   private filaAcuseEntrega(dto: GenerarActaDto): Content {

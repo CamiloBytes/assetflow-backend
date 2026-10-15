@@ -64,27 +64,39 @@ export class ActivosService {
     };
   }
 
-  async findAll(filtros?: FiltrosActivo) {
-    const activos = await this.prisma.activo.findMany({
-      where: this.construirWhere(filtros),
-      include: {
-        estado: true,
-        categoria: true,
-        tipoActivo: true,
-        loteCompra: true,
-        loteCarga: true,
-        asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(filtros?: FiltrosActivo, paginacion: { page?: number; limit?: number } = {}) {
+    const page = Math.max(paginacion.page ?? 1, 1);
+    const limit = Math.min(Math.max(paginacion.limit ?? 10, 1), 100);
+    const where = this.construirWhere(filtros);
 
-    return activos.map(({ asignaciones, ...activo }) => ({
-      ...activo,
-      marca: activo.tipoActivo.marca,
-      modelo: activo.tipoActivo.modelo,
-      identificadorPadre: activo.tipoActivo.identificadorPadre,
-      ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
-    }));
+    const [activos, total] = await Promise.all([
+      this.prisma.activo.findMany({
+        where,
+        include: {
+          estado: true,
+          categoria: true,
+          tipoActivo: true,
+          loteCompra: true,
+          loteCarga: true,
+          asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.activo.count({ where }),
+    ]);
+
+    return {
+      items: activos.map(({ asignaciones, ...activo }) => ({
+        ...activo,
+        marca: activo.tipoActivo.marca,
+        modelo: activo.tipoActivo.modelo,
+        identificadorPadre: activo.tipoActivo.identificadorPadre,
+        ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
   }
 
   /**
@@ -345,7 +357,7 @@ export class ActivosService {
 
   async findDisponibles(dto: AvailableAssetsDto) {
     const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 20, 100);
+    const limit = Math.min(dto.limit ?? 10, 100);
     const skip = (page - 1) * limit;
 
     const estadoDisponible = await this.prisma.estado.findUniqueOrThrow({

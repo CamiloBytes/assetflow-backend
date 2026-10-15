@@ -1,10 +1,12 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { EstadoActivo, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../shared/mail/mail.service';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
+import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 
 // En Etapa 1 el aprobador es siempre el Administrador de Activos de TI.
@@ -359,29 +361,80 @@ export class SolicitudesService {
    * null, un solo nivel) + solicitudes de devolución que ya pasaron el nivel 1 y esperan la
    * aprobación final. Las que todavía esperan nivel 1 NO aparecen aquí — ver findPendientesNivel1().
    */
-  async findPendientes() {
-    return this.prisma.solicitud.findMany({
-      where: {
-        OR: [
-          { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
-          { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
-        ],
-      },
-      include: { activo: true, usuarioSolicita: { select: { id: true, email: true } } },
-      orderBy: { fechaSolicitud: 'asc' },
-    });
+  findPendientes(q?: PaginacionQuery) {
+    const where: Prisma.SolicitudWhereInput = {
+      OR: [
+        { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
+        { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
+      ],
+    };
+    return paginarConsulta(
+      q,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) =>
+        this.prisma.solicitud.findMany({
+          where,
+          include: { activo: true, usuarioSolicita: { select: { id: true, email: true } } },
+          orderBy: { fechaSolicitud: 'asc' },
+          ...rango,
+        }),
+    );
   }
 
   /** Cola accionable por TECNICO_II: solicitudes generadas por una devolución, sin resolver aún. */
-  async findPendientesNivel1() {
-    return this.prisma.solicitud.findMany({
-      where: { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } },
-      include: {
-        activo: true,
-        usuarioSolicita: { select: { id: true, email: true } },
-        asignacionOrigen: { include: { empleado: true } },
-      },
-      orderBy: { fechaSolicitud: 'asc' },
-    });
+  findPendientesNivel1(q?: PaginacionQuery) {
+    const where: Prisma.SolicitudWhereInput = { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } };
+    return paginarConsulta(
+      q,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) =>
+        this.prisma.solicitud.findMany({
+          where,
+          include: {
+            activo: true,
+            usuarioSolicita: { select: { id: true, email: true } },
+            asignacionOrigen: { include: { empleado: true } },
+          },
+          orderBy: { fechaSolicitud: 'asc' },
+          ...rango,
+        }),
+    );
+  }
+
+  /** Solicitudes ya resueltas (aprobadas o rechazadas, en cualquier nivel), la más reciente primero. */
+  findHistorial(filtros: ListarHistorialSolicitudesQueryDto) {
+    const { estado, tipo, desde, hasta, q } = filtros;
+    const fin = hasta ? new Date(hasta.getTime() + 24 * 60 * 60 * 1000 - 1) : undefined;
+    const where: Prisma.SolicitudWhereInput = {
+      estadoSolicitud: estado ?? { in: [EstadoSolicitud.APROBADA, EstadoSolicitud.RECHAZADA] },
+      ...(tipo ? { tipoSolicitud: tipo } : {}),
+      ...(desde || fin ? { fechaRespuesta: { ...(desde ? { gte: desde } : {}), ...(fin ? { lte: fin } : {}) } } : {}),
+      ...(q
+        ? {
+            OR: [
+              { activo: { numeroActivo: { contains: q, mode: 'insensitive' } } },
+              { asignacionOrigen: { empleado: { nombre: { contains: q, mode: 'insensitive' } } } },
+              { asignacionOrigen: { empleado: { identificacion: { contains: q } } } },
+            ],
+          }
+        : {}),
+    };
+    return paginarConsulta(
+      filtros,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) =>
+        this.prisma.solicitud.findMany({
+          where,
+          include: {
+            activo: { select: { id: true, numeroActivo: true } },
+            usuarioSolicita: { select: { id: true, nombre: true, email: true } },
+            usuarioApruebaNivel1: { select: { id: true, nombre: true } },
+            usuarioAprueba: { select: { id: true, nombre: true } },
+            asignacionOrigen: { select: { empleado: { select: { id: true, nombre: true, identificacion: true } } } },
+          },
+          orderBy: [{ fechaRespuesta: 'desc' }, { id: 'desc' }],
+          ...rango,
+        }),
+    );
   }
 }

@@ -2,7 +2,11 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query 
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { paginarArreglo } from '../../common/pagination/paginacion.util';
+import { paginarListas } from '../../common/pagination/paginar-listas.util';
 import { LicenciasService } from './licencias.service';
 import { ConsumoLicenciasService } from './consumo-licencias.service';
 import { LicenciasCostosService } from './licencias-costos.service';
@@ -38,6 +42,7 @@ export class LicenciasController {
   // --- CRUD ---
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post()
   @ApiOperation({ summary: 'Crear una nueva licencia' })
   create(@Body() dto: CreateLicenciaDto, @CurrentUser() user: AuthenticatedUser) {
@@ -70,22 +75,22 @@ export class LicenciasController {
   @Roles(...ROLES_LECTURA)
   @Get('costos')
   @ApiOperation({ summary: 'Costos de licencias por campaña, área, producto, proveedor y periodo' })
-  findCostos(@Query() query: CostosQueryDto) {
-    return this.licenciasCostosService.findCostos(query);
+  async findCostos(@Query() query: CostosQueryDto) {
+    return paginarListas(await this.licenciasCostosService.findCostos(query), ['porCampana', 'porArea', 'porProducto', 'porProveedor'], query);
   }
 
   @Roles(...ROLES_LECTURA)
   @Get('campanas')
   @ApiOperation({ summary: 'Campañas con licencias asociadas, con su costo total' })
-  findCampanas() {
-    return this.licenciasService.findCampanas();
+  async findCampanas(@Query() q: PaginacionQueryDto) {
+    return paginarArreglo(await this.licenciasService.findCampanas(), q);
   }
 
   @Roles(...ROLES_LECTURA)
   @Get('areas')
   @ApiOperation({ summary: 'Áreas con licencias asociadas, con su costo total' })
-  findAreas() {
-    return this.licenciasService.findAreas();
+  async findAreas(@Query() q: PaginacionQueryDto) {
+    return paginarArreglo(await this.licenciasService.findAreas(), q);
   }
 
   @Roles(...ROLES_LECTURA)
@@ -96,6 +101,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id')
   @ApiOperation({ summary: 'Actualizar licencia' })
   update(
@@ -107,6 +113,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id/estado')
   @ApiOperation({ summary: 'Cambiar estado manualmente (ACTIVA / SUSPENDIDA / CANCELADA)' })
   cambiarEstado(
@@ -127,6 +134,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post(':id/consumo')
   @ApiOperation({ summary: 'Registrar consumo de licencia (asignar a empleado)' })
   registrarConsumo(
@@ -138,6 +146,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Patch(':id/consumo/:consumoId')
   @ApiOperation({ summary: 'Editar observaciones de un consumo' })
   actualizarConsumo(
@@ -150,6 +159,7 @@ export class LicenciasController {
   }
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Delete(':id/consumo/:consumoId')
   @ApiOperation({ summary: 'Liberar consumo de licencia (desasignar de empleado)' })
   liberarConsumo(
@@ -163,6 +173,7 @@ export class LicenciasController {
   // --- Renovación ---
 
   @Roles(...ROLES_ESCRITURA)
+  @Permiso('LICENCIAS_GESTIONAR')
   @Post(':id/renovar')
   @ApiOperation({ summary: 'Renovar licencia' })
   renovar(

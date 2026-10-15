@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RolNombre } from '../../common/enums/rol.enum';
@@ -54,12 +55,13 @@ export class NotificacionesService {
     this.gateway.emitirARol(rol, { ...notificacion, fechaCreacion: new Date().toISOString() });
   }
 
-  async listarMias(idUsuario: number, soloNoLeidas: boolean) {
-    return this.prisma.notificacion.findMany({
-      where: { idUsuario, ...(soloNoLeidas ? { leida: false } : {}) },
-      orderBy: { fechaCreacion: 'desc' },
-      take: 50,
-    });
+  listarMias(idUsuario: number, soloNoLeidas: boolean, q?: PaginacionQuery) {
+    const where = { idUsuario, ...(soloNoLeidas ? { leida: false } : {}) };
+    return paginarConsulta(
+      q,
+      () => this.prisma.notificacion.count({ where }),
+      (rango) => this.prisma.notificacion.findMany({ where, orderBy: { fechaCreacion: 'desc' }, ...rango }),
+    );
   }
 
   async contarNoLeidas(idUsuario: number): Promise<number> {

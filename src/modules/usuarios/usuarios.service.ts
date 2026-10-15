@@ -1,10 +1,12 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FirmaService } from '../actas-generador/services/firma.service';
+import { PermisosService } from '../permisos/permisos.service';
 import { StorageService } from '../actas-generador/services/storage.service';
 
 const SALT_ROUNDS = 12;
@@ -15,6 +17,7 @@ export class UsuariosService {
     private readonly prisma: PrismaService,
     private readonly firmaService: FirmaService,
     private readonly storageService: StorageService,
+    private readonly permisos: PermisosService,
   ) {}
 
   // --- Perfil del usuario autenticado ---
@@ -63,10 +66,19 @@ export class UsuariosService {
     return { success: true, tieneFirma: false };
   }
 
-  findAll() {
-    return this.prisma.usuarioSistema.findMany({
-      select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
-    });
+  async findAll(q?: PaginacionQuery) {
+    const { items, ...meta } = await paginarConsulta(
+      q,
+      () => this.prisma.usuarioSistema.count(),
+      (rango) =>
+        this.prisma.usuarioSistema.findMany({
+          select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
+          orderBy: { id: 'asc' },
+          ...rango,
+        }),
+    );
+    // `permisosPersonalizados`: el admin le quitó al usuario alguna capacidad de su rol.
+    return { items: items.map((u) => ({ ...u, permisosPersonalizados: this.permisos.esPersonalizado(u.rol.nombre, u.id) })), ...meta };
   }
 
   findFormadores() {
@@ -92,7 +104,13 @@ export class UsuariosService {
     return usuario;
   }
 
+  private async exigirExistente(id: number) {
+    const u = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { id: true } });
+    if (!u) throw new NotFoundException('Usuario no encontrado');
+  }
+
   async actualizar(id: number, dto: UpdateUsuarioDto) {
+    await this.exigirExistente(id);
     if (dto.email) {
       const existente = await this.prisma.usuarioSistema.findUnique({ where: { email: dto.email } });
       if (existente && existente.id !== id) throw new ConflictException('Ya existe un usuario con ese correo');
@@ -110,6 +128,7 @@ export class UsuariosService {
   }
 
   async desactivar(id: number) {
+    await this.exigirExistente(id);
     return this.prisma.usuarioSistema.update({
       where: { id },
       data: { estado: false, refreshTokenHash: null },
@@ -120,6 +139,7 @@ export class UsuariosService {
   /** Revierte una desactivación. No reactiva intentosFallidos/bloqueadoHasta: si estaba bloqueado
    * por intentos fallidos de login (no por desactivación), eso sigue su propio vencimiento. */
   async activar(id: number) {
+    await this.exigirExistente(id);
     return this.prisma.usuarioSistema.update({
       where: { id },
       data: { estado: true },

@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EstadoAsignacion, EstadoLaboral, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
 
@@ -110,8 +111,12 @@ export class EmpleadosService {
     };
   }
 
-  async findAll() {
-    return this.prisma.empleado.findMany({ include: { area: true } });
+  findAll(q?: PaginacionQuery) {
+    return paginarConsulta(
+      q,
+      () => this.prisma.empleado.count(),
+      (rango) => this.prisma.empleado.findMany({ include: { area: true }, orderBy: { id: 'asc' }, ...rango }),
+    );
   }
 
   async findOne(id: number) {
@@ -128,12 +133,19 @@ export class EmpleadosService {
    * Cubre los campos mínimos pedidos en la propuesta (activo, marca, modelo, estado,
    * fecha de última asignación y días desde la desactivación).
    */
-  async findInactivosConActivosPendientes() {
-    const empleados = await this.prisma.empleado.findMany({
-      where: {
-        estadoLaboral: EstadoLaboral.INACTIVO,
-        asignaciones: { some: { fechaDevolucion: null } },
-      },
+  async findInactivosConActivosPendientes(q?: PaginacionQuery) {
+    const where: Prisma.EmpleadoWhereInput = {
+      estadoLaboral: EstadoLaboral.INACTIVO,
+      asignaciones: { some: { fechaDevolucion: null } },
+    };
+    const { items: empleados, ...meta } = await paginarConsulta(
+      q,
+      () => this.prisma.empleado.count({ where }),
+      (rango) =>
+        this.prisma.empleado.findMany({
+      where,
+      orderBy: { id: 'asc' },
+      ...rango,
       include: {
         area: true,
         asignaciones: {
@@ -142,9 +154,10 @@ export class EmpleadosService {
           orderBy: { fechaAsignacion: 'desc' },
         },
       },
-    });
+        }),
+    );
 
-    return empleados.map((empleado) => ({
+    const items = empleados.map((empleado) => ({
       id: empleado.id,
       nombre: empleado.nombre,
       identificacion: empleado.identificacion,
@@ -163,6 +176,7 @@ export class EmpleadosService {
         fechaUltimaAsignacion: a.fechaAsignacion,
       })),
     }));
+    return { items, ...meta };
   }
 
   /**
@@ -246,17 +260,22 @@ export class EmpleadosService {
    * Lista todas las asignaciones temporales que están pendientes de aprobación
    * (estadoAsignacion = PENDIENTE_APROBACION).
    */
-  async findAsignacionesTemporalesPendientes() {
-    return this.prisma.asignacion.findMany({
-      where: {
-        estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION,
-      },
-      include: {
-        empleado: { include: { area: true } },
-        activo: { include: { estado: true, tipoActivo: true } },
-        formador: true,
-      },
-      orderBy: { fechaDeteccionContratacion: 'asc' },
-    });
+  findAsignacionesTemporalesPendientes(q?: PaginacionQuery) {
+    const where = { estadoAsignacion: EstadoAsignacion.PENDIENTE_APROBACION };
+    return paginarConsulta(
+      q,
+      () => this.prisma.asignacion.count({ where }),
+      (rango) =>
+        this.prisma.asignacion.findMany({
+          where,
+          include: {
+            empleado: { include: { area: true } },
+            activo: { include: { estado: true, tipoActivo: true } },
+            formador: true,
+          },
+          orderBy: { fechaDeteccionContratacion: 'asc' },
+          ...rango,
+        }),
+    );
   }
 }

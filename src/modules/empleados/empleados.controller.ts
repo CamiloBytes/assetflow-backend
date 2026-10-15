@@ -1,6 +1,10 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
+import { LIMITE_DEFECTO } from '../../common/pagination/paginacion.util';
+import { paginarListas } from '../../common/pagination/paginar-listas.util';
+import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
@@ -20,8 +24,8 @@ export class EmpleadosController {
 
   @Get()
   @ApiOperation({ summary: 'Listar todos los empleados' })
-  findAll() {
-    return this.empleadosService.findAll();
+  findAll(@Query() q: PaginacionQueryDto) {
+    return this.empleadosService.findAll(q);
   }
 
   // Debe ir ANTES de ":id" para evitar conflicto de ruta.
@@ -34,6 +38,7 @@ export class EmpleadosController {
 
   // Alta manual, útil para pruebas mientras se define la conexión real al cubo de RRHH.
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('EMPLEADOS_CREAR')
   @Post()
   create(@Body() dto: CreateEmpleadoDto) {
     return this.empleadosService.create(dto);
@@ -55,22 +60,25 @@ export class EmpleadosController {
   // Re-corre solo el cruce empleados-retirados/diademas contra lo que ya hay en BD,
   // sin volver a leer el Excel (útil si cambiaste las palabras clave de clasificación).
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Permiso('DESCUENTOS_VER_ANALISIS')
   @Get('casos-descuento')
-  casosDescuento() {
-    return this.revisarDescuentosService.analizarCasosDescuento();
+  async casosDescuento(@Query() q: PaginacionQueryDto) {
+    return paginarListas(await this.revisarDescuentosService.analizarCasosDescuento(), ['casosParaRevision'], q, LIMITE_DEFECTO);
   }
 
   @Get('inactivos-con-activos')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
-  findInactivosConActivos() {
-    return this.empleadosService.findInactivosConActivosPendientes();
+  @Permiso('EMPLEADOS_INACTIVOS_VER_DETALLE')
+  findInactivosConActivos(@Query() q: PaginacionQueryDto) {
+    return this.empleadosService.findInactivosConActivosPendientes(q);
   }
 
   @Get('temporales-pendientes')
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
+  @Permiso('EMPLEADOS_TEMPORALES_VER')
   @ApiOperation({ summary: 'Listar asignaciones temporales con empleados detectados como contratados (pendientes de aprobación)' })
-  async findTemporalesPendientes() {
-    return this.empleadosService.findAsignacionesTemporalesPendientes();
+  findTemporalesPendientes(@Query() q: PaginacionQueryDto) {
+    return this.empleadosService.findAsignacionesTemporalesPendientes(q);
   }
 
   @Get(':id')

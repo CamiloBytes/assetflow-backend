@@ -388,7 +388,7 @@ export class CargaMasivaTemporalesService {
 
   async listar(dto: ListarCargasDto) {
     const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 20, 100);
+    const limit = Math.min(dto.limit ?? 10, 100);
     const where: Prisma.CargaTemporalWhereInput = {
       ...(dto.idArea ? { idArea: dto.idArea } : {}),
       ...(dto.q

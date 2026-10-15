@@ -21,7 +21,7 @@ export class ConsumoLicenciasService {
     if (!licencia) throw new NotFoundException('Licencia no encontrada');
 
     const page = query.page ?? 1;
-    const limit = Math.min(query.limit ?? 20, 100);
+    const limit = Math.min(query.limit ?? 10, 100);
 
     const where = {
       idLicencia: licenciaId,

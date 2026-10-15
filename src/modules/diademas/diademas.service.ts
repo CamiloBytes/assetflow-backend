@@ -151,7 +151,7 @@ export class DiademasService {
     limit?: number;
   }) {
     const page = filtros?.page ?? 1;
-    const limit = Math.min(filtros?.limit ?? 20, 100);
+    const limit = Math.min(filtros?.limit ?? 10, 100);
     const skip = (page - 1) * limit;
 
     // `marca`/`modelo` explícitos narrowean (AND) contra el tipo de activo; `q` es una
@@ -265,7 +265,7 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 20) {
+  async findDisponibles(q?: string, page = 1, limit = 10) {
     const skip = (page - 1) * limit;
     const where: Prisma.ActivoWhereInput = {
       idCategoriaActivo: CATEGORIA_DIADEMA_ID,

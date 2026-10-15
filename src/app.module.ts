@@ -11,6 +11,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 
 import { AuthModule } from './modules/auth/auth.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { PermisosModule } from './modules/permisos/permisos.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { AreasModule } from './modules/areas/areas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
@@ -52,6 +53,7 @@ import { MailModule } from './shared/mail/mail.module';
     AuthModule,
     UsuariosModule,
     RolesModule,
+    PermisosModule,
     AreasModule,
     EmpleadosModule,
     ProveedoresModule,
