@@ -45,6 +45,12 @@ class EnvironmentVariables {
   @IsString()
   CORS_ORIGIN: string;
 
+  // Orígenes HTTP/WebSocket a los que los clientes pueden abrir conexiones (incluido Socket.IO).
+  // Se normalizan y validan al arrancar en main.ts; no se permite incluir rutas ni query strings.
+  @IsOptional()
+  @IsString()
+  CSP_CONNECT_SRC?: string;
+
   // Ruta única y centralizada del cubo de empleados (RRHH); opcional porque hoy se usa una
   // copia local y todavía no hay un cubo "oficial" conectado en todos los entornos.
   @IsOptional()

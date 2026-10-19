@@ -7,7 +7,7 @@ Backend en NestJS + TypeScript + Prisma para la gestión de activos empresariale
 > **¿Desplegando en un servidor?** Ver [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 
 ## Requisitos
-- Node.js 24 (declarado en `engines`; la imagen de Docker usa `node:24-bookworm-slim`)
+- Node.js 24.22.0 (declarado en `engines`; la imagen de Docker usa `node:24.22.0-bookworm-slim`)
 - PostgreSQL 14+
 
 ## Puesta en marcha

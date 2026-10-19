@@ -31,7 +31,7 @@ Servidor
 | Componente | Versión / detalle |
 |---|---|
 | Sistema operativo | Linux (Ubuntu 22.04+/Debian 12+ recomendado) o Windows Server 2019+ |
-| Node.js | 24.x (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24-bookworm-slim`) |
+| Node.js | 24.22.0 (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24.22.0-bookworm-slim`) |
 | Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`). Los ajustes de pnpm (`allowBuilds`, `overrides`) viven en `pnpm-workspace.yaml`, no en `package.json` |
 | PostgreSQL | 14 o superior |
 | Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
@@ -126,6 +126,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | Sí | Ej. `15m` / `7d` |
 | `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
+| `CSP_CONNECT_SRC` | No | Orígenes HTTP/WebSocket del backend para `connect-src`, separados por coma; se generan automáticamente las variantes `http/ws` o `https/wss` |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
 | `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH. Es una ruta del **servidor** leída al arrancar; si no se define, la sincronización falla (configuración confiable, no la expone ningún cliente) |
@@ -146,6 +147,7 @@ JWT_REFRESH_SECRET=<generar con el comando de abajo>
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
+CSP_CONNECT_SRC=https://api.miempresa.com
 ACTAS_STORAGE_PATH=/var/lib/aqi-assesflow/storage
 ```
 
@@ -160,6 +162,7 @@ JWT_REFRESH_SECRET=<generar con el comando de abajo>
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
+CSP_CONNECT_SRC=https://api.miempresa.com
 ACTAS_STORAGE_PATH=D:\AQI-AssesFlow\storage
 ```
 
@@ -195,26 +198,42 @@ no los lee.
 ### Opción recomendada: Docker Compose en servidor Linux
 
 El archivo `docker-compose.yml` publica el backend únicamente en la interfaz local del
-servidor (`127.0.0.1:3001` por defecto). PostgreSQL no tiene ningún puerto publicado: solo
-puede recibir conexiones del contenedor del backend en la red interna de Docker. El frontend
+servidor (`127.0.0.1:3001` por defecto). PostgreSQL vive en otro servidor y no se ejecuta
+en este Compose. El frontend
 debe consumir la API mediante un proxy inverso del servidor, por ejemplo
 `https://intranet.miempresa.com/api` hacia `http://127.0.0.1:3001/api`.
 
 ```bash
 cd /opt/aqi-assesflow/backend
 cp .env.docker.example .env
-# Editar .env: secretos, CORS_ORIGIN y rutas persistentes.
-sudo mkdir -p /var/lib/aqi-assesflow/postgres /var/lib/aqi-assesflow/storage
-sudo chown -R 999:999 /var/lib/aqi-assesflow/postgres
+# Editar .env: DATABASE_URL, secretos, CORS_ORIGIN y rutas persistentes.
+sudo mkdir -p /var/lib/aqi-assesflow/storage /var/lib/aqi-assesflow/importaciones /var/lib/aqi-assesflow/rrhh
+sudo chown -R 1001:1001 /var/lib/aqi-assesflow/storage
 
 docker compose up -d --build
 docker compose ps
 docker compose logs -f backend
 ```
 
-El contenedor ejecuta `prisma migrate deploy` antes de iniciar NestJS. No usar `prisma migrate
-dev` en este entorno. Respaldar conjuntamente `/var/lib/aqi-assesflow/postgres` (o usar
-`pg_dump`) y `/var/lib/aqi-assesflow/storage`; no borrar esas rutas al actualizar la imagen.
+Por defecto el contenedor no ejecuta migraciones al iniciar. Para consultar el estado sin
+cambiar la base remota:
+
+```bash
+docker compose run --rm backend status
+```
+
+Después de hacer un backup, aplicar migraciones explícitamente:
+
+```bash
+docker compose run --rm backend migrate
+```
+
+Solo se puede habilitar la migración automática con `MIGRAR_AL_ARRANCAR=true`; se recomienda
+mantenerla en `false` para producción.
+
+El almacenamiento de actas, la carpeta de importaciones y la carpeta de RRHH se montan desde
+las rutas `ACTAS_STORAGE_HOST_PATH`, `IMPORTES_XLSX_HOST_PATH` y `RRHH_HOST_PATH`. Las dos
+últimas son de solo lectura.
 
 El proceso corre como el usuario sin privilegios `aqi` (uid 1001), no como root: un RCE en la
 API da control del proceso y no del contenedor. Solo `/var/lib/aqi-assesflow/storage` es
@@ -223,9 +242,8 @@ escribible; el resto de la imagen es de lectura.
 El healthcheck consulta `GET /api/v1/health` (público y sin datos de negocio). No usar
 `/api/docs` para esto: Swagger no se sirve en producción salvo con `ENABLE_SWAGGER=true`.
 
-Si se necesita que otro contenedor del mismo servidor consuma el backend directamente, se puede
-usar la red `aqi-internal` y el nombre `backend:3000`; los navegadores, sin embargo, deben llegar
-a través del proxy inverso porque no pueden resolver esa red Docker.
+El frontend del mismo servidor debe consumir el backend mediante el proxy inverso hacia
+`http://127.0.0.1:3001`; los navegadores no necesitan conocer la red interna de Docker.
 
 ```bash
 # 1. Copiar el código al directorio de aplicación (git clone, o copiar el artefacto de build)

@@ -16,12 +16,47 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 // Nest para poder reemplazarlo por uno con este límite explícito (patrón oficial de NestJS).
 const LIMITE_BODY_JSON = '15mb';
 
+function obtenerOrigenesCspConnectSrc(config: ConfigService): string[] {
+  const origenes = config
+    .get<string>('CSP_CONNECT_SRC')
+    ?.split(',')
+    .map((origen) => origen.trim())
+    .filter(Boolean) ?? [];
+
+  return origenes.flatMap((origen) => {
+    let url: URL;
+    try {
+      url = new URL(origen);
+    } catch {
+      throw new Error(`CSP_CONNECT_SRC contiene un origen inválido: "${origen}"`);
+    }
+
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) || url.pathname !== '/' || url.search || url.hash) {
+      throw new Error(
+        `CSP_CONNECT_SRC solo admite orígenes http(s)/ws(s), sin ruta, query ni hash: "${origen}"`,
+      );
+    }
+
+    const origenHttp = url.protocol === 'ws:' ? `http://${url.host}` : url.protocol === 'wss:' ? `https://${url.host}` : origen;
+    const origenWebSocket = url.protocol === 'http:' ? `ws://${url.host}` : url.protocol === 'https:' ? `wss://${url.host}` : origen;
+    return [origenHttp, origenWebSocket];
+  });
+}
+
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule, { bufferLogs: true, bodyParser: false });
   const config = app.get(ConfigService);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          connectSrc: ["'self'", ...obtenerOrigenesCspConnectSrc(config)],
+        },
+      },
+    }),
+  );
   app.use(compression());
   app.use(json({ limit: LIMITE_BODY_JSON }));
   app.use(urlencoded({ extended: true, limit: LIMITE_BODY_JSON }));
@@ -58,10 +93,6 @@ async function bootstrap() {
       whitelist: true, // elimina propiedades no declaradas en el DTO
       forbidNonWhitelisted: true, // rechaza el request si vienen propiedades extra
       transform: true, // convierte payloads planos a instancias de clase (para @IsX)
-      // Conversión implícita DESACTIVADA a propósito: convertía cualquier string no vacío a `true`
-      // en los campos @IsBoolean() (por ejemplo DevolucionDto.mismaUnidadConfirmada), lo que
-      // permitía saltarse la obligatoriedad de `nuevaPlaca` y dejar una diadema sin placa como
-      // DISPONIBLE. Ahora cada DTO declara su propio @Type(() => Number) o @StrictBoolean().
       transformOptions: { enableImplicitConversion: false },
     }),
   );

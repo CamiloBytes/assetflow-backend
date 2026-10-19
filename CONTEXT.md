@@ -9,7 +9,7 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 - **Framework:** NestJS 10
 - **ORM:** Prisma 5.22
 - **DB:** PostgreSQL 14+
-- **Node:** 24 (declarado en `engines`; imagen `node:24-bookworm-slim`). El proceso en Docker
+- **Node:** 24.22.0 (declarado en `engines`; imagen `node:24.22.0-bookworm-slim`). El proceso en Docker
   corre como el usuario sin privilegios `aqi` (uid 1001), no como root.
 - **Auth:** JWT cookie-based (access 15min / refresh 7d)
 - **Docs:** Swagger en `http://localhost:3001/api/docs` — **solo fuera de producción**, o con
