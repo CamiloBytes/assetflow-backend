@@ -18,7 +18,7 @@ Servidor
 │
 └── Datos persistentes        (sobreviven a cualquier actualización)
     ├── PostgreSQL             (otro servicio, con su propio backup)
-    └── /var/lib/aqi-assesflow/storage/    (Linux)
+    └── /storage/                          (partición /dev/sdb128)
         D:\AQI-AssesFlow\storage\          (Windows)
         └── actas/AAAA/MM/*.pdf
         └── firmas/entrega|recibe/AAAA/MM/*.png
@@ -55,7 +55,7 @@ Directorio de aplicación (se reemplaza en cada despliegue):
   Windows: D:\AQI-AssesFlow\backend
 
 Directorio de almacenamiento persistente (actas + firmas, NUNCA se borra):
-  Linux:   /var/lib/aqi-assesflow/storage
+  Linux:   /storage (partición /dev/sdb128)
   Windows: D:\AQI-AssesFlow\storage
 
 Directorio de logs (según cómo se ejecute el proceso — ver sección 7):
@@ -212,8 +212,8 @@ debe consumir la API mediante un proxy inverso del servidor, por ejemplo
 cd /opt/aqi-assesflow/backend
 cp .env.docker.example .env
 # Editar .env: DATABASE_URL, secretos, CORS_ORIGIN y rutas persistentes.
-sudo mkdir -p /var/lib/aqi-assesflow/storage /var/lib/aqi-assesflow/importaciones /var/lib/aqi-assesflow/rrhh
-sudo chown -R 1001:1001 /var/lib/aqi-assesflow/storage
+sudo mkdir -p /storage
+sudo chown -R 1001:1001 /storage
 
 docker compose up -d --build
 docker compose ps
@@ -236,9 +236,8 @@ docker compose run --rm backend migrate
 Solo se puede habilitar la migración automática con `MIGRAR_AL_ARRANCAR=true`; se recomienda
 mantenerla en `false` para producción.
 
-El almacenamiento de actas, la carpeta de importaciones y la carpeta de RRHH se montan desde
-las rutas `ACTAS_STORAGE_HOST_PATH`, `IMPORTES_XLSX_HOST_PATH` y `RRHH_HOST_PATH`. Las dos
-últimas son de solo lectura.
+El almacenamiento de actas se monta desde `ACTAS_STORAGE_HOST_PATH=/storage`, que corresponde
+a la partición `/dev/sdb128`. Dentro del contenedor se utiliza `/var/lib/aqi-assesflow/storage`.
 
 El proceso corre como el usuario sin privilegios `aqi` (uid 1001), no como root: un RCE en la
 API da control del proceso y no del contenedor. Solo `/var/lib/aqi-assesflow/storage` es
@@ -329,7 +328,7 @@ Recomendado: una tarea programada semanal que borre subcarpetas de `.tmp/` con m
 antigüedad, como red de seguridad:
 
 ```bash
-find /var/lib/aqi-assesflow/storage/.tmp -maxdepth 1 -mtime +1 -exec rm -rf {} \;
+find /storage/.tmp -maxdepth 1 -mtime +1 -exec rm -rf {} \;
 ```
 
 **`ACTAS_TEMP_PATH` no debe incluirse en el backup** (ver sección 9) — es solo trabajo en curso.
@@ -370,7 +369,7 @@ mkdir -p "$BACKUP_DIR"
 pg_dump -h 127.0.0.1 -U aqi_user -d aqi_assesflow -F c -f "$BACKUP_DIR/db_${STAMP}.dump"
 
 # 2. Almacenamiento (excluyendo temporales)
-tar --exclude='.tmp' -czf "$BACKUP_DIR/storage_${STAMP}.tar.gz" -C /var/lib/aqi-assesflow storage
+tar --exclude='.tmp' -czf "$BACKUP_DIR/storage_${STAMP}.tar.gz" -C / storage
 ```
 
 Automatizar con `cron` (ej. diario) y copiar el resultado fuera del servidor (otro host, S3,
@@ -387,7 +386,7 @@ pg_restore -h 127.0.0.1 -U aqi_user -d aqi_assesflow --clean --if-exists db_XXXX
 tar -xzf storage_XXXX.tar.gz -C /var/lib/aqi-assesflow
 
 # 3. Verificar permisos tras restaurar (tar puede cambiar el owner)
-chown -R aqi-assesflow:aqi-assesflow /var/lib/aqi-assesflow/storage
+chown -R 1001:1001 /storage
 ```
 
 Restaurar SIEMPRE ambos juntos, del mismo momento en el tiempo — restaurar la BD de ayer con el
@@ -449,7 +448,7 @@ curl -X POST http://localhost:3001/api/v1/actas-generador/generar \
 # Debe devolver success:true, con "ruta" relativa y "urlDescarga"
 
 # 4. Confirmar que el archivo quedó físicamente en el sitio correcto
-ls -la /var/lib/aqi-assesflow/storage/actas/$(date +%Y)/$(date +%m)/
+ls -la /storage/actas/$(date +%Y)/$(date +%m)/
 
 # 5. Descargarlo por el endpoint controlado (no por el filesystem)
 curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \

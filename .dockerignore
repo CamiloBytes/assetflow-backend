@@ -12,3 +12,11 @@ ACTAS
 *.log
 Dockerfile
 docker-compose*.yml
+.vscode
+.agents
+.claude
+.github
+docs
+employment
+src/employment
+test

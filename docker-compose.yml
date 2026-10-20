@@ -12,14 +12,10 @@ services:
       PORT: 3000
       MIGRAR_AL_ARRANCAR: ${MIGRAR_AL_ARRANCAR:-false}
       ACTAS_STORAGE_PATH: /var/lib/aqi-assesflow/storage
-      IMPORTES_XLSX_PATH: /var/lib/aqi-assesflow/importaciones
-      CUBO_EMPLEADOS_PATH: /var/lib/aqi-assesflow/rrhh/${CUBO_EMPLEADOS_ARCHIVO:-Cubo_Empleados.xlsx}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-3001}:3000"
     volumes:
-      - ${ACTAS_STORAGE_HOST_PATH:-./storage}:/var/lib/aqi-assesflow/storage:rw
-      - ${IMPORTES_XLSX_HOST_PATH:-./uploads/importaciones}:/var/lib/aqi-assesflow/importaciones:ro
-      - ${RRHH_HOST_PATH:-./rrhh}:/var/lib/aqi-assesflow/rrhh:ro
+      - ${ACTAS_STORAGE_HOST_PATH:-/storage}:/var/lib/aqi-assesflow/storage:rw
     read_only: true
     tmpfs:
       - /tmp
