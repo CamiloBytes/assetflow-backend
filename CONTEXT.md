@@ -41,7 +41,7 @@ src/
     ├── usuarios/                # CRUD usuarios del sistema
     ├── roles/                   # Catálogo de roles
     ├── areas/                   # Áreas/campañas de empleados
-    ├── empleados/               # CRUD empleados + sync desde Excel RRHH
+    ├── empleados/               # CRUD empleados + sync desde SQL Server RRHH
     ├── proveedores/             # Catálogo de proveedores
     ├── lotes-compras/           # Lotes de compra a proveedores
     ├── categorias-activo/       # Categorías (hoy solo "Diademas")

@@ -1181,9 +1181,8 @@ retiros.
 ```json
 {}
 ```
-Body opcional (`{ "filePath": "..." }` solo para apuntar a un archivo distinto al configurado en
-`CUBO_EMPLEADOS_PATH`). Es de **solo lectura** sobre el Excel del cubo. Hace todo el pipeline:
-lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
+Sin body. Es de **solo lectura** sobre la vista `[assesflow].[vw_employees_app_assesflow]` en SQL
+Server. Hace todo el pipeline: lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
 retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
 registrado → **detecta asignaciones temporales con empleados ahora contratados**.
 
@@ -1191,7 +1190,7 @@ registrado → **detecta asignaciones temporales con empleados ahora contratados
 // Response 200
 {
   "sincronizacionCubo": {
-    "archivo": "...",
+    "origen": "sqlserver://192.168.94.143/ATLANTIC/assesflow.vw_employees_app_assesflow",
     "totalFilas": 34174,
     "nuevos": 0,
     "actualizados": 12,
@@ -1218,7 +1217,7 @@ para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
 
 ### `GET /empleados/casos-descuento` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
 
-Igual al bloque `analisisDescuentos` de arriba, pero sin releer el Excel (para refrescar la lista
+Igual al bloque `analisisDescuentos` de arriba, pero sin releer SQL Server (para refrescar la lista
 tras ajustar reglas, sin volver a sincronizar todo el cubo).
 
 ### `GET /empleados/temporales-pendientes` — `ADMIN_ACTIVOS_TI`

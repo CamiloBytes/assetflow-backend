@@ -297,11 +297,15 @@ model Empleado {
   id                   Int               @id @default(autoincrement())
   identificacion       String            @unique
   nombre               String
+  tipoDocumento        String?           @map("tipo_documento")
   idArea               Int?              @map("id_area")
   area                 Area?             @relation(fields: [idArea], references: [id])
   cargo                String?
+  centroCosto          String?           @map("centro_costo")
+  lineaServicio        String?           @map("linea_servicio")
   estadoLaboral        EstadoLaboral     @default(ACTIVO) @map("estado_laboral")
   fechaDesactivacion   DateTime?         @map("fecha_desactivacion")
+  fechaRetiro          DateTime?         @map("fecha_retiro")
   ultimaSincronizacion DateTime?         @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
   // Datos de referencia del cubo de RRHH (no se usan para matchear identidad: identificacion
   // ya es la llave única confiable; IdEmployee_Request en la práctica es un id de requisición/

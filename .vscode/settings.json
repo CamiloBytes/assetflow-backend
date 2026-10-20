@@ -1,0 +1,6 @@
+{
+    "dataworkspace.excludedProjects": [
+        "employment/employment.sqlproj",
+        "src/employment/employment.sqlproj"
+    ]
+}

@@ -129,7 +129,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `CSP_CONNECT_SRC` | No | Orígenes HTTP/WebSocket del backend para `connect-src`, separados por coma; se generan automáticamente las variantes `http/ws` o `https/wss` |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
-| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH. Es una ruta del **servidor** leída al arrancar; si no se define, la sincronización falla (configuración confiable, no la expone ningún cliente) |
+| `RRHH_SQL_SERVER` / `RRHH_SQL_PORT` / `RRHH_SQL_DATABASE` / `RRHH_SQL_USER` / `RRHH_SQL_PASSWORD` | Sí | Conexión de solo lectura al cubo de empleados en SQL Server. La sincronización consulta `[assesflow].[vw_employees_app_assesflow]` exclusivamente |
 | `IMPORTES_XLSX_PATH` | No | Carpeta del servidor desde la que se resuelven las rutas de los Excel de carga. Por defecto `uploads/importaciones`. **Las rutas que manda el cliente solo pueden caer dentro de esta carpeta**: el backend rechaza absolutas, `..` y extensiones distintas de `.xlsx` |
 | `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
 | `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
@@ -148,6 +148,11 @@ JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
 CSP_CONNECT_SRC=https://api.miempresa.com
+RRHH_SQL_SERVER=192.168.94.143
+RRHH_SQL_PORT=1433
+RRHH_SQL_DATABASE=ATLANTIC
+RRHH_SQL_USER=<usuario_de_solo_lectura>
+RRHH_SQL_PASSWORD=<guardar_fuera_del_repositorio>
 ACTAS_STORAGE_PATH=/var/lib/aqi-assesflow/storage
 ```
 
