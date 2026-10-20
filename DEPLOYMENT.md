@@ -121,6 +121,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | Variable | Obligatoria | Descripción |
 |---|---|---|
 | `NODE_ENV` | Sí | `production` en el servidor |
+| `COOKIE_SECURE` | No | `true` por defecto en producción. Usa `false` solo para HTTP interno temporal; HTTPS es lo recomendado |
 | `PORT` | Sí | Puerto HTTP del backend |
 | `DATABASE_URL` | Sí | Cadena de conexión PostgreSQL |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |

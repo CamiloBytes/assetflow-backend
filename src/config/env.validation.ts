@@ -110,6 +110,14 @@ class EnvironmentVariables {
   @IsString()
   @IsIn(['true', 'false'], { message: 'ENABLE_SWAGGER solo admite "true" o "false"' })
   ENABLE_SWAGGER?: string;
+
+  // En producción las cookies son Secure por defecto. Solo debe desactivarse si el servicio
+  // se expone temporalmente por HTTP dentro de una red confiable; HTTPS es la configuración
+  // recomendada para cualquier acceso real.
+  @IsOptional()
+  @IsString()
+  @IsIn(['true', 'false'], { message: 'COOKIE_SECURE solo admite "true" o "false"' })
+  COOKIE_SECURE?: string;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.

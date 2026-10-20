@@ -19,8 +19,11 @@ export class AuthController {
 
   private readonly logger = new Logger(AuthController.name);
 
-  private esProduccion(): boolean {
-    return this.config.get<string>('NODE_ENV') === 'production';
+  private cookiesSeguras(): boolean {
+    const configuracion = this.config.get<string>('COOKIE_SECURE');
+    return configuracion === undefined
+      ? this.config.get<string>('NODE_ENV') === 'production'
+      : configuracion === 'true';
   }
 
   private duraciones() {
@@ -55,7 +58,7 @@ export class AuthController {
       if (!samlResponse) throw new UnauthorizedException('Falta SAMLResponse');
       const perfil = await this.saml.validarRespuesta(samlResponse);
       const tokens = await this.authService.loginConSaml(perfil);
-      setearCookiesSesion(res, tokens, this.duraciones(), this.esProduccion());
+      setearCookiesSesion(res, tokens, this.duraciones(), this.cookiesSeguras());
       res.redirect(`${destino}/dashboard`);
     } catch (err) {
       this.logger.warn(`Login SAML fallido: ${(err as Error).message}`);
@@ -76,7 +79,7 @@ export class AuthController {
   @Post('login')
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
     const tokens = await this.authService.login(dto.email, dto.password);
-    setearCookiesSesion(res, tokens, this.duraciones(), this.esProduccion());
+    setearCookiesSesion(res, tokens, this.duraciones(), this.cookiesSeguras());
 
     // El JWT nunca sale en el body: el frontend solo necesita saber quién inició sesión para la
     // UI, no el token en sí (ver AGENTS.md / API_FRONTEND.md — "no exponer el JWT al cliente").
@@ -94,7 +97,7 @@ export class AuthController {
     }
 
     const tokens = await this.authService.refresh(refreshToken);
-    setearCookiesSesion(res, tokens, this.duraciones(), this.esProduccion());
+    setearCookiesSesion(res, tokens, this.duraciones(), this.cookiesSeguras());
 
     const usuario = this.authService.decodificarUsuario(tokens.accessToken);
     return { user: usuario };
@@ -104,7 +107,7 @@ export class AuthController {
   @Post('logout')
   async logout(@CurrentUser() user: AuthenticatedUser, @Res({ passthrough: true }) res: Response) {
     await this.authService.logout(user.id);
-    limpiarCookiesSesion(res, this.esProduccion());
+    limpiarCookiesSesion(res, this.cookiesSeguras());
     return { success: true };
   }
 

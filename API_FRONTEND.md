@@ -148,9 +148,10 @@ El backend pone dos cookies en la respuesta:
 | `aqi_access_token` | `JWT_ACCESS_EXPIRES_IN` (15 min) | `/` | Se envía en cada request a la API |
 | `aqi_refresh_token` | `JWT_REFRESH_EXPIRES_IN` (7 días) | `/api/v1/auth` | Solo viaja hacia `/auth/*` |
 
-Ambas son `HttpOnly` (inaccesibles desde JS), `SameSite=Lax`, y `Secure` solo cuando
-`NODE_ENV=production` (los navegadores descartan cookies `Secure` fuera de HTTPS, así que en
-`http://localhost` tiene que ir en `false`).
+Ambas son `HttpOnly` (inaccesibles desde JS) y `SameSite=Lax`. Son `Secure` en producción por
+defecto; `COOKIE_SECURE=false` permite una instalación HTTP interna, pero no debe usarse fuera de
+una red confiable porque las credenciales pueden viajar sin cifrado. La configuración recomendada
+es `COOKIE_SECURE=true` detrás de HTTPS.
 
 - Límite: **5 intentos por minuto por IP** (`429` si se excede).
 - Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos
