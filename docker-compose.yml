@@ -9,11 +9,11 @@ services:
       - .env
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: 4000
       MIGRAR_AL_ARRANCAR: ${MIGRAR_AL_ARRANCAR:-false}
       ACTAS_STORAGE_PATH: /var/lib/aqi-assesflow/storage
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-3001}:3000"
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
     volumes:
       - ${ACTAS_STORAGE_HOST_PATH:-/storage}:/var/lib/aqi-assesflow/storage:rw
     read_only: true
@@ -24,7 +24,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3

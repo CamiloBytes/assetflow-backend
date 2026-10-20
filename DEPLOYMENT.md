@@ -280,6 +280,11 @@ pnpm run build
 node dist/src/main.js
 ```
 
+Si se ejecuta directamente en el host (sin Docker), `ACTAS_STORAGE_PATH` debe ser la ruta
+física de la partición persistente, por ejemplo `/storage`. La ruta
+`/var/lib/aqi-assesflow/storage` solo existe dentro del contenedor Docker y no debe usarse al
+arrancar Node directamente.
+
 En Linux se recomienda correrlo como servicio `systemd` (reinicio automático, logs centralizados):
 
 ```ini

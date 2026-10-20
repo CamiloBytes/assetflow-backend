@@ -56,7 +56,7 @@ RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
 USER aqi
 
-EXPOSE 3000
+EXPOSE 4000
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["start"]
