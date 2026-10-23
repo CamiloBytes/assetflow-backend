@@ -1494,6 +1494,7 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
+| `EstadoCargaHistorica` (carga histórica de diademas, campo `estado`) | `EN_ESPERA`, `EN_PROCESO`, `CARGADO`, `ERROR` |
 | `EstadoLicencia` | `ACTIVA`, `VENCIDA`, `SUSPENDIDA`, `CANCELADA` |
 | `TipoLicencia` | `USO`, `VOLUMEN`, `SERVICIO`, `OTRO` |
 
@@ -1845,7 +1846,9 @@ la categoría "Diademas" (ID 1). Antes, dar de alta una diadema pasaba por `POST
 — `/activos` rechaza esa categoría (ver aviso en la sección 11) y la creación vive aquí.
 
 > **Acceso lectura (GET):** Todos los roles autenticados.
-> **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI`.
+> **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_CREAR`/`DIADEMAS_IMPORTAR`).
+> La carga histórica (sección 20.7) es la excepción: solo `ADMIN_SISTEMA` la puede lanzar y ver su
+> progreso (permiso `DIADEMAS_CARGA_HISTORICA`).
 
 ### 20.1 Listar diademas
 
@@ -1994,20 +1997,70 @@ todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
 }
 ```
 
-### 20.7 Carga histórica de diademas desde Excel
+### 20.7 Carga histórica de diademas desde Excel (multipart, asíncrona)
+
+> Solo `ADMIN_SISTEMA` (permiso `DIADEMAS_CARGA_HISTORICA`). Es la
+> conciliación real ASIGNACION<->RETORNO de los Excel históricos viejos (varias sedes), NO el alta
+> de inventario nuevo — para eso está `POST /diademas/importar`. Solo el admin puede **lanzar** la
+> carga y **consultar** su progreso (`GET /diademas/carga-historica/:id`).
 
 ```
 POST /diademas/carga-historica
-Content-Type: application/json
+Content-Type: multipart/form-data
 ```
 
-Igual que el antiguo `POST /activos/carga-historica`, sin `idCategoriaActivo` (siempre
-Diademas). Uso puntual (ya se corrió una vez al arrancar la Etapa 1), hojas "Asignaciones"/
-"Devoluciones". `filePath` debe apuntar a un archivo ya depositado en el servidor.
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `archivo` | file | sí | Excel `.xlsx`/`.xlsm` con hojas de ASIGNACION y RETORNO |
+| `lote` | number | no (default `1`) | Número de `LoteCarga` destino. TODAS las unidades del archivo caen en ese lote, sin importar la sede (el lote además queda enlazado al proveedor `CARGA HISTÓRICA`, NIT `900.532.450-9`) |
+
+La respuesta es inmediata (no espera el procesamiento):
 
 ```json
-{ "filePath": "/uploads/historicos/asignaciones-2026.xlsx" }
+{
+  "id": 7,
+  "numeroLote": 1,
+  "nombreArchivo": "sedes-2026.xlsm",
+  "estado": "EN_ESPERA",
+  "mensajeError": null,
+  "resumen": null,
+  "rutasReporte": null,
+  "fechaInicio": "2026-10-21T20:00:00.000Z",
+  "fechaFin": null
+}
 ```
+
+El frontend hace **polling** sobre el estado hasta que salga de `EN_ESPERA`/`EN_PROCESO`:
+
+```
+GET /diademas/carga-historica/:id
+```
+
+```json
+{
+  "id": 7,
+  "numeroLote": 1,
+  "nombreArchivo": "sedes-2026.xlsm",
+  "estado": "CARGADO",
+  "mensajeError": null,
+  "resumen": {
+    "totalAsignaciones": 1200, "totalRetornos": 800, "conciliados": { "DEVOLUCION_OK": 700 },
+    "creadas": 1180, "yaExistian": 20, "devoluciones": 790, "erroresPorFila": 0,
+    "activosTotales": 1500, "activosPorEstado": { "DISPONIBLE": 900, "ASIGNADO": 400, "DADO_DE_BAJA": 200 }
+  },
+  "rutasReporte": { "detalle": "/var/lib/aqi-assesflow/storage/reportes/diademas/conciliacion-....csv" },
+  "fechaInicio": "2026-10-21T20:00:00.000Z",
+  "fechaFin": "2026-10-21T20:03:12.000Z"
+}
+```
+
+Estados: `EN_ESPERA` → `EN_PROCESO` → `CARGADO` | `ERROR` (si falla, el detalle queda en
+`mensajeError`). Misma lógica que el script `pnpm run import:historico-diademas` (este script es
+un wrapper delgado del mismo servicio).
+
+> Decisión de negocio: los casos irregulares históricos NO generan `Solicitud`; se fija el estado
+> final del activo (`DISPONIBLE`/`DADO_DE_BAJA`/`EN_REVISION`) porque son hechos ya consumados.
+> Correr dos veces los mismos archivos no duplica (idempotente por cédula+placa+fecha).
 
 ### 20.8 Reaparición de una diadema ya dada de baja
 
@@ -2613,7 +2666,8 @@ cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_AP
 temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
 
 **Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `DIADEMAS_CREAR` crear diademas y lotes ·
-`DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
+`DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_CARGA_HISTORICA` ejecutar/consultar la carga
+histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
 `TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.
 
 **Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·

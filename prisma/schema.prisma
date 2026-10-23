@@ -170,6 +170,16 @@ enum EstadoActaDocumento {
   ERROR // falló la generación; ver mensajeError. No hay archivo asociado.
 }
 
+// Estado de una carga histórica de diademas por Excel (asignaciones/retornos). El trabajo corre
+// en segundo plano (ver CargaHistoricaDiademasService); el frontend hace polling y dibuja la barra
+// con estas fases (EN_ESPERA -> EN_PROCESO -> CARGADO | ERROR).
+enum EstadoCargaHistorica {
+  EN_ESPERA // fila creada, todavía no arrancó el procesamiento
+  EN_PROCESO // leyendo el Excel / escribiendo en BD
+  CARGADO // terminó correctamente; ver resumen
+  ERROR // falló; ver mensajeError
+}
+
 // ==========================================================
 // LICENCIAS (control de licenciamiento, consumos y renovaciones)
 // ==========================================================
@@ -275,6 +285,7 @@ model UsuarioSistema {
   notificaciones             Notificacion[]
   checklistSedesCreados      ChecklistSede[]
   checklistItemsResueltos    ChecklistSedeItem[]
+  cargasHistoricas           CargaHistorica[]     @relation("CargasHistoricasUsuario")
 
   @@map("usuarios_sistema")
 }
@@ -337,6 +348,7 @@ model Proveedor {
   updatedAt DateTime @updatedAt @map("update_up")
 
   lotes     LoteCompra[]
+  lotesCarga LoteCarga[]
   licencias Licencia[]
 
   @@map("proveedores")
@@ -405,19 +417,45 @@ model Estado {
   @@map("estados")
 }
 
-// Lote de carga histórica (por sede), distinto de LoteCompra (que es de proveedor/factura).
-// Ej: "Lote 1" de la sede 772 = primera carga histórica del Excel asignación y retorno de esa sede.
+// Lote de carga histórica, distinto de LoteCompra (que es de proveedor/factura por compra formal).
+// Ej: "Lote 1" = primera carga histórica del Excel asignación y retorno. Un lote agrupa TODAS las
+// unidades de un archivo, sin importar la sede (asi "--lote=1" deja todo en el LoteCarga #1).
+// Se enlaza a un Proveedor (el de carga histórica, NIT 900.532.450-9) para poder costear el inventario.
 model LoteCarga {
-  id            Int      @id @default(autoincrement())
+  id            Int        @id @default(autoincrement())
   numero        Int
   sede          String
-  fechaCarga    DateTime @default(now()) @map("fecha_carga")
-  archivoOrigen String?  @map("archivo_origen")
+  idProveedor   Int?       @map("id_proveedor")
+  proveedor     Proveedor? @relation(fields: [idProveedor], references: [id])
+  fechaCarga    DateTime   @default(now()) @map("fecha_carga")
+  archivoOrigen String?    @map("archivo_origen")
 
   activos Activo[]
 
   @@unique([numero, sede])
   @@map("lotes_carga")
+}
+
+// Registro y estado de cada carga histórica de diademas lanzada por Excel. Guarda el avance
+// (EN_ESPERA/EN_PROCESO/CARGADO/ERROR) para que el frontend lo siga viendo aunque se recargue la
+// pantalla, más el resumen final y el detalle del error si algo falla. El archivo Excel en sí
+// nunca se persiste: solo se guarda su nombre original para trazabilidad.
+model CargaHistorica {
+  id              Int                  @id @default(autoincrement())
+  numeroLote      Int                  @map("numero_lote")
+  nombreArchivo   String?              @map("nombre_archivo")
+  estado          EstadoCargaHistorica @default(EN_ESPERA)
+  mensajeError    String?              @map("mensaje_error")
+  // Resumen final (conteos de activos/asignaciones/devoluciones, inconsistencias, etc.).
+  resumen         Json?
+  // Rutas de los CSV de conciliación escritos como auditoría (ver reporte.ts).
+  rutasReporte    Json?                @map("rutas_reporte")
+  idUsuario       Int?                 @map("id_usuario")
+  usuario         UsuarioSistema?      @relation("CargasHistoricasUsuario", fields: [idUsuario], references: [id])
+  fechaInicio     DateTime             @default(now()) @map("fecha_inicio")
+  fechaFin        DateTime?            @map("fecha_fin")
+
+  @@map("cargas_historicas")
 }
 
 // ==========================================================

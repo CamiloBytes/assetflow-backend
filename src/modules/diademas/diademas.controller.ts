@@ -21,9 +21,10 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { DiademasService } from './diademas.service';
+import { CargaHistoricaService } from './carga-historica/carga-historica.service';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
-import { ImportarHistoricoDiademasDto } from './dto/importar-historico-diademas.dto';
+import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
 import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
 
@@ -32,7 +33,10 @@ const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 @ApiTags('Diademas')
 @Controller({ path: 'diademas', version: '1' })
 export class DiademasController {
-  constructor(private readonly diademasService: DiademasService) {}
+  constructor(
+    private readonly diademasService: DiademasService,
+    private readonly cargaHistoricaService: CargaHistoricaService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Listar diademas (inventario)' })
@@ -115,13 +119,49 @@ export class DiademasController {
     return this.diademasService.createLote(dto, user.id);
   }
 
-  // NOTA DE SEGURIDAD: igual que en activos.controller.ts — filePath debe apuntar a un archivo
-  // ya subido a una carpeta controlada por el backend, nunca a una ruta arbitraria del cliente.
-  @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  // Carga histórica (conciliación ASIGNACION<->RETORNO de los Excel viejos). ASÍNCRONA: responde
+  // de inmediato con el registro EN_ESPERA y el trabajo corre en segundo plano; el frontend hace
+  // polling a GET /diademas/carga-historica/:id (ver CargaHistoricaService).
+  @Roles(RolNombre.ADMIN_SISTEMA)
+  @Permiso('DIADEMAS_CARGA_HISTORICA')
   @Post('carga-historica')
-  @ApiOperation({ summary: 'Carga histórica de diademas desde Excel (uso puntual)' })
-  importarHistorico(@Body() dto: ImportarHistoricoDiademasDto) {
-    return this.diademasService.importarHistorico(dto.filePath);
+  @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      limits: { fileSize: 30 * 1024 * 1024 }, // 30MB: los Excel históricos traen varias sedes
+      fileFilter: (_req, file, callback) => {
+        const extensionValida = /\.(xlsx|xlsm)$/i.test(file.originalname);
+        if (!extensionValida) {
+          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx o .xlsm).'), false);
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  iniciarCargaHistorica(
+    @UploadedFile() archivo: Express.Multer.File | undefined,
+    @Body() dto: IniciarCargaHistoricaDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (!archivo) {
+      throw new BadRequestException('Debes adjuntar el archivo Excel en el campo "archivo".');
+    }
+    return this.cargaHistoricaService.iniciar(
+      { nombre: archivo.originalname, buffer: archivo.buffer },
+      dto.lote ?? 1,
+      user.id,
+    );
+  }
+
+  // Debe ir ANTES de ":id" para evitar conflicto de ruta.
+  @Roles(RolNombre.ADMIN_SISTEMA)
+  @Permiso('DIADEMAS_CARGA_HISTORICA')
+  @Get('carga-historica/:id')
+  @ApiOperation({ summary: 'Estado de una carga histórica (polling hasta CARGADO/ERROR)' })
+  estadoCargaHistorica(@Param('id', ParseIntPipe) id: number) {
+    return this.cargaHistoricaService.obtenerEstado(id);
   }
 
   // --- Carga masiva de inventario NUEVO (multipart, el archivo lo sube el propio frontend) ---

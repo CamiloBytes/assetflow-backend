@@ -3,7 +3,6 @@ import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService } from '../activos/activos.service';
-import { ExcelHistoricoActivosService } from '../activos/importers/excel-historico.service';
 import { DatosLoteExcel, ExcelLoteActivosService } from '../activos/importers/excel-lote.service';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
@@ -14,7 +13,6 @@ export class DiademasService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activosService: ActivosService,
-    private readonly excelHistoricoService: ExcelHistoricoActivosService,
     private readonly excelLoteService: ExcelLoteActivosService,
   ) {}
 
@@ -31,10 +29,6 @@ export class DiademasService {
 
   async createLote(dto: CreateLoteDiademasDto, usuarioId: number) {
     return this.activosService.createLote({ ...dto, idCategoriaActivo: CATEGORIA_DIADEMA_ID }, usuarioId);
-  }
-
-  async importarHistorico(filePath: string) {
-    return this.excelHistoricoService.importar(filePath, CATEGORIA_DIADEMA_ID);
   }
 
   /**

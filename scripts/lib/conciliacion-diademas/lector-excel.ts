@@ -385,35 +385,59 @@ function leerHojaRetorno(ws: XLSX.WorkSheet, archivo: string, hoja: string, omit
   return resultado;
 }
 
+/**
+ * Procesa un libro ya cargado (por ruta o por buffer) acumulando en los resultados. Misma lógica
+ * para las dos puertas de entrada: el script (leerLibros, desde disco) y el endpoint multipart
+ * (leerLibrosDesdeBuffers, desde el archivo subido en memoria).
+ */
+function acumularLibro(
+  wb: XLSX.WorkBook,
+  nombreArchivo: string,
+  acumulador: { asignaciones: FilaAsignacion[]; retornos: FilaRetorno[]; omitidas: FilaOmitida[]; hojas: ResumenHoja[] },
+): void {
+  const { asignaciones, retornos, omitidas, hojas } = acumulador;
+  for (const nombreHoja of wb.SheetNames) {
+    const tipo = tipoDeHoja(nombreHoja);
+    if (!tipo) {
+      hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo: 'IGNORADA', filasLeidas: 0, motivo: 'Nombre de hoja no reconocido como ASIGNACION/RETORNO' });
+      continue;
+    }
+
+    const ws = wb.Sheets[nombreHoja];
+    if (tipo === 'ASIGNACION') {
+      const filas = leerHojaAsignacion(ws, nombreArchivo, nombreHoja, omitidas);
+      asignaciones.push(...filas);
+      hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo, filasLeidas: filas.length });
+    } else {
+      const filas = leerHojaRetorno(ws, nombreArchivo, nombreHoja, omitidas);
+      retornos.push(...filas);
+      hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo, filasLeidas: filas.length });
+    }
+  }
+}
+
 export function leerLibros(rutas: string[]): ResultadoLectura {
-  const asignaciones: FilaAsignacion[] = [];
-  const retornos: FilaRetorno[] = [];
-  const omitidas: FilaOmitida[] = [];
-  const hojas: ResumenHoja[] = [];
+  const acumulador = { asignaciones: [] as FilaAsignacion[], retornos: [] as FilaRetorno[], omitidas: [] as FilaOmitida[], hojas: [] as ResumenHoja[] };
 
   for (const ruta of rutas) {
     const nombreArchivo = ruta.split('/').pop() ?? ruta;
     const wb = XLSX.readFile(ruta, { cellDates: false });
-
-    for (const nombreHoja of wb.SheetNames) {
-      const tipo = tipoDeHoja(nombreHoja);
-      if (!tipo) {
-        hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo: 'IGNORADA', filasLeidas: 0, motivo: 'Nombre de hoja no reconocido como ASIGNACION/RETORNO' });
-        continue;
-      }
-
-      const ws = wb.Sheets[nombreHoja];
-      if (tipo === 'ASIGNACION') {
-        const filas = leerHojaAsignacion(ws, nombreArchivo, nombreHoja, omitidas);
-        asignaciones.push(...filas);
-        hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo, filasLeidas: filas.length });
-      } else {
-        const filas = leerHojaRetorno(ws, nombreArchivo, nombreHoja, omitidas);
-        retornos.push(...filas);
-        hojas.push({ archivo: nombreArchivo, hoja: nombreHoja, tipo, filasLeidas: filas.length });
-      }
-    }
+    acumularLibro(wb, nombreArchivo, acumulador);
   }
 
-  return { asignaciones, retornos, omitidas, hojas };
+  return acumulador;
+}
+
+/** Igual que leerLibros, pero para archivos ya en memoria (endpoint multipart). */
+export function leerLibrosDesdeBuffers(
+  archivos: { nombre: string; buffer: Buffer }[],
+): ResultadoLectura {
+  const acumulador = { asignaciones: [] as FilaAsignacion[], retornos: [] as FilaRetorno[], omitidas: [] as FilaOmitida[], hojas: [] as ResumenHoja[] };
+
+  for (const { nombre, buffer } of archivos) {
+    const wb = XLSX.read(buffer, { cellDates: false, type: 'buffer' });
+    acumularLibro(wb, nombre, acumulador);
+  }
+
+  return acumulador;
 }
