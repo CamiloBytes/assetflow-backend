@@ -2,22 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ClasificacionMovimiento, EstadoLaboral, EstadoSolicitud, TipoSolicitud } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ClasificarObservacionService } from './clasificar-observacion.service';
-
-export interface CasoParaRevision {
-  empleado: { id: number; identificacion: string; nombre: string };
-  activo: { id: number; numeroActivo: string };
-  clasificacion: ClasificacionMovimiento;
-  fechaAsignacion: Date;
-  fechaDevolucion: Date | null;
-  observacionesDevolucion: string | null;
-}
-
-export interface ResumenAnalisisDescuentos {
-  empleadosRetiradosConDiademas: number;
-  asignacionesAnalizadas: number;
-  clasificaciones: Record<string, number>;
-  casosParaRevision: CasoParaRevision[];
-}
+import { CasoParaRevision, ResumenAnalisisDescuentos } from '../types';
 
 // Clasificaciones que ameritan que un humano decida si se registra un descuento formal
 // (Solicitud tipo DESCUENTO). Este servicio NUNCA crea la Solicitud automáticamente: solo

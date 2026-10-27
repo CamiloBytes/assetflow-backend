@@ -8,9 +8,8 @@ import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
-import { SincronizarEmpleadosDto } from './dto/sincronizar-empleados.dto';
 import { EmpleadosService } from './empleados.service';
-import { ExcelEmpleadosService } from './integrations/excel-empleados.service';
+import { SqlServerEmpleadosService } from './integrations/sql-server-empleados.service';
 import { RevisarDescuentosService } from './integrations/revisar-descuentos.service';
 
 @ApiTags('Empleados')
@@ -18,7 +17,7 @@ import { RevisarDescuentosService } from './integrations/revisar-descuentos.serv
 export class EmpleadosController {
   constructor(
     private readonly empleadosService: EmpleadosService,
-    private readonly excelEmpleadosService: ExcelEmpleadosService,
+    private readonly sqlServerEmpleadosService: SqlServerEmpleadosService,
     private readonly revisarDescuentosService: RevisarDescuentosService,
   ) {}
 
@@ -44,15 +43,12 @@ export class EmpleadosController {
     return this.empleadosService.create(dto);
   }
 
-  // "Botón" de actualización del cubo: lee el Excel (solo lectura, nunca lo modifica),
-  // valida sus columnas, compara y actualiza empleados, detecta retiros, y cruza los
-  // retirados con sus diademas para proponer casos de posible descuento (sin crear
-  // solicitudes automáticamente; eso lo decide un Administrador de Activos TI).
-  // A futuro esto se puede disparar también por cron (@nestjs/schedule) contra el cubo real.
+  // Lee el cubo SQL Server, compara y actualiza empleados, detecta retiros y cruza los
+  // retirados con sus diademas para proponer casos de posible descuento.
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Post('sincronizar')
-  async sincronizar(@Body() dto: SincronizarEmpleadosDto) {
-    const sincronizacionCubo = await this.excelEmpleadosService.sincronizarDesdeArchivo(dto.filePath);
+  async sincronizar() {
+    const sincronizacionCubo = await this.sqlServerEmpleadosService.sincronizarDesdeSqlServer();
     const analisisDescuentos = await this.revisarDescuentosService.analizarCasosDescuento();
     return { sincronizacionCubo, analisisDescuentos };
   }

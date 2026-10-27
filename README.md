@@ -7,7 +7,7 @@ Backend en NestJS + TypeScript + Prisma para la gestión de activos empresariale
 > **¿Desplegando en un servidor?** Ver [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 
 ## Requisitos
-- Node.js 24 (declarado en `engines`; la imagen de Docker usa `node:24-bookworm-slim`)
+- Node.js 24.22.0 (declarado en `engines`; la imagen de Docker usa `node:24.22.0-bookworm-slim`)
 - PostgreSQL 14+
 
 ## Puesta en marcha
@@ -35,7 +35,7 @@ La API queda disponible en `http://localhost:3000/api/v1`.
 
 1. **Login** con el usuario admin creado por el seed (`admin@tuempresa.com`).
 2. Crear las **áreas**, **proveedores** y la **categoría** "Diademas" (`POST /categorias-activo`).
-3. Sincronizar **empleados** desde el Excel/cubo de RRHH: `POST /empleados/sincronizar`.
+3. Sincronizar **empleados** desde el cubo SQL Server de RRHH: `POST /empleados/sincronizar`.
 4. Ejecutar la **carga histórica** de diademas: `POST /activos/carga-historica` con la ruta del Excel
    (hojas "Asignaciones" y "Devoluciones") y el id de la categoría "Diademas".
 5. A partir de ahí, el flujo diario:
@@ -71,8 +71,8 @@ decoradores y filtros reutilizables en toda la app.
 
 - Reemplazar `CORREO_ADMIN_ACTIVOS_TI` hardcodeado en `solicitudes.service.ts` por una
   consulta real (ej: primer usuario con rol `ADMIN_ACTIVOS_TI`).
-- Endpoint/cron para disparar `ExcelEmpleadosService.sincronizarDesdeArchivo` periódicamente
-  (hoy es manual vía `POST /empleados/sincronizar`).
+- La sincronización SQL Server de empleados también se ejecuta automáticamente todos los días a
+  las 23:59, hora de Colombia (`America/Bogota`); el endpoint manual sigue disponible.
 - Subida de archivos (multer) para los Excel de carga histórica, con validación de tipo/tamaño.
 - Ampliar la cobertura de tests (hay una base con Jest en `src/**/*.spec.ts`, corre con `pnpm test`).
 

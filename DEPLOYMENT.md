@@ -18,7 +18,7 @@ Servidor
 │
 └── Datos persistentes        (sobreviven a cualquier actualización)
     ├── PostgreSQL             (otro servicio, con su propio backup)
-    └── /var/lib/aqi-assesflow/storage/    (Linux)
+    └── /storage/                          (partición /dev/sdb128)
         D:\AQI-AssesFlow\storage\          (Windows)
         └── actas/AAAA/MM/*.pdf
         └── firmas/entrega|recibe/AAAA/MM/*.png
@@ -31,7 +31,7 @@ Servidor
 | Componente | Versión / detalle |
 |---|---|
 | Sistema operativo | Linux (Ubuntu 22.04+/Debian 12+ recomendado) o Windows Server 2019+ |
-| Node.js | 24.x (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24-bookworm-slim`) |
+| Node.js | 24.22.0 (declarado en `engines` de `package.json`; la imagen de Docker usa `node:24.22.0-bookworm-slim`) |
 | Gestor de paquetes | pnpm (versión fijada en `package.json` → `packageManager`, se activa con `corepack enable`). Los ajustes de pnpm (`allowBuilds`, `overrides`) viven en `pnpm-workspace.yaml`, no en `package.json` |
 | PostgreSQL | 14 o superior |
 | Espacio en disco | Variable según volumen de actas (ver sección 8, "Capacidad") |
@@ -55,7 +55,7 @@ Directorio de aplicación (se reemplaza en cada despliegue):
   Windows: D:\AQI-AssesFlow\backend
 
 Directorio de almacenamiento persistente (actas + firmas, NUNCA se borra):
-  Linux:   /var/lib/aqi-assesflow/storage
+  Linux:   /storage (partición /dev/sdb128)
   Windows: D:\AQI-AssesFlow\storage
 
 Directorio de logs (según cómo se ejecute el proceso — ver sección 7):
@@ -121,19 +121,21 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | Variable | Obligatoria | Descripción |
 |---|---|---|
 | `NODE_ENV` | Sí | `production` en el servidor |
+| `COOKIE_SECURE` | No | `true` por defecto en producción. Usa `false` solo para HTTP interno temporal; HTTPS es lo recomendado |
 | `PORT` | Sí | Puerto HTTP del backend |
 | `DATABASE_URL` | Sí | Cadena de conexión PostgreSQL |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | Sí | Ej. `15m` / `7d` |
 | `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
+| `CSP_CONNECT_SRC` | No | Orígenes HTTP/WebSocket del backend para `connect-src`, separados por coma; se generan automáticamente las variantes `http/ws` o `https/wss` |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
-| `CUBO_EMPLEADOS_PATH` | No | Ruta al Excel del cubo de RRHH. Es una ruta del **servidor** leída al arrancar; si no se define, la sincronización falla (configuración confiable, no la expone ningún cliente) |
+| `RRHH_SQL_SERVER` / `RRHH_SQL_PORT` / `RRHH_SQL_DATABASE` / `RRHH_SQL_USER` / `RRHH_SQL_PASSWORD` | Sí | Conexión de solo lectura al cubo de empleados en SQL Server. La sincronización consulta `[assesflow].[vw_employees_app_assesflow]` exclusivamente |
 | `IMPORTES_XLSX_PATH` | No | Carpeta del servidor desde la que se resuelven las rutas de los Excel de carga. Por defecto `uploads/importaciones`. **Las rutas que manda el cliente solo pueden caer dentro de esta carpeta**: el backend rechaza absolutas, `..` y extensiones distintas de `.xlsx` |
 | `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
 | `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
 | `SEED_ADMIN_PASSWORD` | Solo al ejecutar el seed | Mínimo 12 caracteres. Sin ella el seed aborta: no existe contraseña por defecto para el admin |
-| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo. El transporte **exige TLS**: `MAIL_PORT=587` hace STARTTLS y `465` usa TLS implícito. Si el servidor SMTP no anuncia STARTTLS el envío falla en vez de mandar las credenciales en claro |
+| `MICROSOFT_TENANT_ID` / `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MAIL_FROM` | No | Notificaciones por correo mediante Microsoft Graph. Requiere permiso de aplicación `Mail.Send` y consentimiento administrativo. El secreto debe inyectarse como secreto del entorno, nunca versionarse |
 
 Ejemplo Linux:
 
@@ -146,6 +148,12 @@ JWT_REFRESH_SECRET=<generar con el comando de abajo>
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
+CSP_CONNECT_SRC=https://api.miempresa.com
+RRHH_SQL_SERVER=192.168.94.143
+RRHH_SQL_PORT=1433
+RRHH_SQL_DATABASE=ATLANTIC
+RRHH_SQL_USER=<usuario_de_solo_lectura>
+RRHH_SQL_PASSWORD=<guardar_fuera_del_repositorio>
 ACTAS_STORAGE_PATH=/var/lib/aqi-assesflow/storage
 ```
 
@@ -160,6 +168,7 @@ JWT_REFRESH_SECRET=<generar con el comando de abajo>
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
+CSP_CONNECT_SRC=https://api.miempresa.com
 ACTAS_STORAGE_PATH=D:\AQI-AssesFlow\storage
 ```
 
@@ -195,26 +204,41 @@ no los lee.
 ### Opción recomendada: Docker Compose en servidor Linux
 
 El archivo `docker-compose.yml` publica el backend únicamente en la interfaz local del
-servidor (`127.0.0.1:3001` por defecto). PostgreSQL no tiene ningún puerto publicado: solo
-puede recibir conexiones del contenedor del backend en la red interna de Docker. El frontend
+servidor (`127.0.0.1:3001` por defecto). PostgreSQL vive en otro servidor y no se ejecuta
+en este Compose. El frontend
 debe consumir la API mediante un proxy inverso del servidor, por ejemplo
 `https://intranet.miempresa.com/api` hacia `http://127.0.0.1:3001/api`.
 
 ```bash
 cd /opt/aqi-assesflow/backend
 cp .env.docker.example .env
-# Editar .env: secretos, CORS_ORIGIN y rutas persistentes.
-sudo mkdir -p /var/lib/aqi-assesflow/postgres /var/lib/aqi-assesflow/storage
-sudo chown -R 999:999 /var/lib/aqi-assesflow/postgres
+# Editar .env: DATABASE_URL, secretos, CORS_ORIGIN y rutas persistentes.
+sudo mkdir -p /storage
+sudo chown -R 1001:1001 /storage
 
 docker compose up -d --build
 docker compose ps
 docker compose logs -f backend
 ```
 
-El contenedor ejecuta `prisma migrate deploy` antes de iniciar NestJS. No usar `prisma migrate
-dev` en este entorno. Respaldar conjuntamente `/var/lib/aqi-assesflow/postgres` (o usar
-`pg_dump`) y `/var/lib/aqi-assesflow/storage`; no borrar esas rutas al actualizar la imagen.
+Por defecto el contenedor no ejecuta migraciones al iniciar. Para consultar el estado sin
+cambiar la base remota:
+
+```bash
+docker compose run --rm backend status
+```
+
+Después de hacer un backup, aplicar migraciones explícitamente:
+
+```bash
+docker compose run --rm backend migrate
+```
+
+Solo se puede habilitar la migración automática con `MIGRAR_AL_ARRANCAR=true`; se recomienda
+mantenerla en `false` para producción.
+
+El almacenamiento de actas se monta desde `ACTAS_STORAGE_HOST_PATH=/storage`, que corresponde
+a la partición `/dev/sdb128`. Dentro del contenedor se utiliza `/var/lib/aqi-assesflow/storage`.
 
 El proceso corre como el usuario sin privilegios `aqi` (uid 1001), no como root: un RCE en la
 API da control del proceso y no del contenedor. Solo `/var/lib/aqi-assesflow/storage` es
@@ -223,9 +247,8 @@ escribible; el resto de la imagen es de lectura.
 El healthcheck consulta `GET /api/v1/health` (público y sin datos de negocio). No usar
 `/api/docs` para esto: Swagger no se sirve en producción salvo con `ENABLE_SWAGGER=true`.
 
-Si se necesita que otro contenedor del mismo servidor consuma el backend directamente, se puede
-usar la red `aqi-internal` y el nombre `backend:3000`; los navegadores, sin embargo, deben llegar
-a través del proxy inverso porque no pueden resolver esa red Docker.
+El frontend del mismo servidor debe consumir el backend mediante el proxy inverso hacia
+`http://127.0.0.1:3001`; los navegadores no necesitan conocer la red interna de Docker.
 
 ```bash
 # 1. Copiar el código al directorio de aplicación (git clone, o copiar el artefacto de build)
@@ -257,6 +280,11 @@ pnpm run build
 # 8. Ejecutar
 node dist/src/main.js
 ```
+
+Si se ejecuta directamente en el host (sin Docker), `ACTAS_STORAGE_PATH` debe ser la ruta
+física de la partición persistente, por ejemplo `/storage`. La ruta
+`/var/lib/aqi-assesflow/storage` solo existe dentro del contenedor Docker y no debe usarse al
+arrancar Node directamente.
 
 En Linux se recomienda correrlo como servicio `systemd` (reinicio automático, logs centralizados):
 
@@ -306,7 +334,7 @@ Recomendado: una tarea programada semanal que borre subcarpetas de `.tmp/` con m
 antigüedad, como red de seguridad:
 
 ```bash
-find /var/lib/aqi-assesflow/storage/.tmp -maxdepth 1 -mtime +1 -exec rm -rf {} \;
+find /storage/.tmp -maxdepth 1 -mtime +1 -exec rm -rf {} \;
 ```
 
 **`ACTAS_TEMP_PATH` no debe incluirse en el backup** (ver sección 9) — es solo trabajo en curso.
@@ -347,7 +375,7 @@ mkdir -p "$BACKUP_DIR"
 pg_dump -h 127.0.0.1 -U aqi_user -d aqi_assesflow -F c -f "$BACKUP_DIR/db_${STAMP}.dump"
 
 # 2. Almacenamiento (excluyendo temporales)
-tar --exclude='.tmp' -czf "$BACKUP_DIR/storage_${STAMP}.tar.gz" -C /var/lib/aqi-assesflow storage
+tar --exclude='.tmp' -czf "$BACKUP_DIR/storage_${STAMP}.tar.gz" -C / storage
 ```
 
 Automatizar con `cron` (ej. diario) y copiar el resultado fuera del servidor (otro host, S3,
@@ -364,7 +392,7 @@ pg_restore -h 127.0.0.1 -U aqi_user -d aqi_assesflow --clean --if-exists db_XXXX
 tar -xzf storage_XXXX.tar.gz -C /var/lib/aqi-assesflow
 
 # 3. Verificar permisos tras restaurar (tar puede cambiar el owner)
-chown -R aqi-assesflow:aqi-assesflow /var/lib/aqi-assesflow/storage
+chown -R 1001:1001 /storage
 ```
 
 Restaurar SIEMPRE ambos juntos, del mismo momento en el tiempo — restaurar la BD de ayer con el
@@ -426,7 +454,7 @@ curl -X POST http://localhost:3001/api/v1/actas-generador/generar \
 # Debe devolver success:true, con "ruta" relativa y "urlDescarga"
 
 # 4. Confirmar que el archivo quedó físicamente en el sitio correcto
-ls -la /var/lib/aqi-assesflow/storage/actas/$(date +%Y)/$(date +%m)/
+ls -la /storage/actas/$(date +%Y)/$(date +%m)/
 
 # 5. Descargarlo por el endpoint controlado (no por el filesystem)
 curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \

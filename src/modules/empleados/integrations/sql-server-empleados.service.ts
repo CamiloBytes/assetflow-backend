@@ -1,63 +1,10 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EstadoLaboral, Prisma } from '@prisma/client';
-import * as path from 'node:path';
-import * as XLSX from 'xlsx';
+import sql from 'mssql';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { resolverRutaExcelConfinada } from '../../../common/utils/ruta-excel.util';
-import { EmpleadosService, ResultadoDeteccionContratacion } from '../empleados.service';
-
-// Columnas reales del cubo de RRHH (hoja "Consulta1"). Si el archivo no trae exactamente
-// estos nombres de columna, se detiene la sincronización (ver validarColumnas).
-const COLUMNAS_REQUERIDAS = [
-  'Nombre_Agente',
-  'identificacion',
-  'Winuser',
-  'campana',
-  'Estado',
-  'Fecha_de_contratación',
-  'Fecha_de_retiro',
-  'sede',
-  'ciudad',
-  'IdEmployee_Request',
-] as const;
-
-interface FilaCuboExcel {
-  Nombre_Agente: unknown;
-  identificacion: unknown;
-  Winuser: unknown;
-  campana: unknown;
-  Estado: unknown;
-  Fecha_de_contratación: unknown;
-  Fecha_de_retiro: unknown;
-  sede: unknown;
-  ciudad: unknown;
-  IdEmployee_Request: unknown;
-}
-
-interface EmpleadoCubo {
-  identificacion: string;
-  nombre: string;
-  campana: string | null;
-  estadoLaboral: EstadoLaboral;
-  winuser: string | null;
-  idEmployeeRequest: string | null;
-  sede: string | null;
-  ciudad: string | null;
-  fechaContratacion: Date | null;
-}
-
-export interface ResumenSincronizacionCubo {
-  archivo: string;
-  totalFilas: number;
-  nuevos: number;
-  actualizados: number;
-  retirados: number;
-  sinCambios: number;
-  inconsistencias: string[];
-  detectadosParaAprobacion: number;
-  detallesDeteccion: ResultadoDeteccionContratacion[];
-}
+import { EmpleadosService } from '../empleados.service';
+import { EmpleadoCubo, FuenteEmpleadoSqlServer, ResumenSincronizacionCubo } from '../types';
 
 function limpiar(valor: unknown): string {
   return (valor ?? '').toString().trim();
@@ -79,6 +26,7 @@ function normalizarIdentificacion(valor: string): string {
 // Fechas del cubo vienen como texto "M/D/YY". "1/1/80" es un valor centinela de "sin fecha"
 // usado por el sistema de origen, no una fecha real.
 function parseFechaCubo(valor: unknown): Date | null {
+  if (valor instanceof Date) return Number.isNaN(valor.getTime()) ? null : valor;
   const texto = limpiar(valor);
   const m = texto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
   if (!m) return null;
@@ -99,8 +47,8 @@ function parseEstadoLaboral(valor: unknown): EstadoLaboral | null {
 }
 
 @Injectable()
-export class ExcelEmpleadosService {
-  private readonly logger = new Logger(ExcelEmpleadosService.name);
+export class SqlServerEmpleadosService {
+  private readonly logger = new Logger(SqlServerEmpleadosService.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -108,31 +56,44 @@ export class ExcelEmpleadosService {
     private readonly empleadosService: EmpleadosService,
   ) {}
 
-  private resolverRutaCubo(filePathOverride?: string): string {
-    // Sin override, la ruta viene de CUBO_EMPLEADOS_PATH, que es configuración del servidor y no
-    // entrada del cliente: se respeta tal cual. Con override, el valor viene del cuerpo de la
-    // petición y se confina a la raíz de importaciones.
-    if (!filePathOverride) {
-      const ruta = this.config.get<string>('CUBO_EMPLEADOS_PATH');
-      if (!ruta) {
-        throw new BadRequestException(
-          'No hay ruta configurada para el cubo de empleados. Define CUBO_EMPLEADOS_PATH en el .env o envía filePath explícitamente.',
-        );
-      }
-      return ruta;
+  private async leerCuboSqlServer(): Promise<FuenteEmpleadoSqlServer[]> {
+    const server = this.config.get<string>('RRHH_SQL_SERVER');
+    const database = this.config.get<string>('RRHH_SQL_DATABASE');
+    const user = this.config.get<string>('RRHH_SQL_USER');
+    const password = this.config.get<string>('RRHH_SQL_PASSWORD');
+    if (!server || !database || !user || !password) {
+      throw new BadRequestException(
+        'Falta configurar RRHH_SQL_SERVER, RRHH_SQL_DATABASE, RRHH_SQL_USER y RRHH_SQL_PASSWORD para leer el cubo SQL Server.',
+      );
     }
 
-    const raiz = this.config.get<string>('IMPORTES_XLSX_PATH') ?? path.join(process.cwd(), 'uploads', 'importaciones');
-    return resolverRutaExcelConfinada(filePathOverride, raiz);
-  }
+    const pool = await sql.connect({
+      server,
+      port: this.config.get<number>('RRHH_SQL_PORT') ?? 1433,
+      database,
+      user,
+      password,
+      options: { encrypt: false, trustServerCertificate: true },
+      pool: { max: 2, min: 0, idleTimeoutMillis: 30_000 },
+    });
 
-  private validarColumnas(header: unknown[]): void {
-    const presentes = new Set(header.map((h) => limpiar(h)));
-    const faltantes = COLUMNAS_REQUERIDAS.filter((c) => !presentes.has(c));
-    if (faltantes.length > 0) {
-      throw new BadRequestException(
-        `El cubo de empleados no tiene el formato esperado. Faltan las columnas: ${faltantes.join(', ')}.`,
-      );
+    try {
+      const resultado = await pool.request().query<FuenteEmpleadoSqlServer>(`
+        SELECT
+          [Nombre Completo],
+          [Identificacion],
+          [TipoDocumento],
+          [FechaIngreso],
+          [FechaRetiro],
+          [Estado],
+          [Area],
+          [Centro Costo],
+          [Linea Servicio]
+        FROM [assesflow].[vw_employees_app_assesflow]
+      `);
+      return resultado.recordset;
+    } finally {
+      await pool.close();
     }
   }
 
@@ -146,67 +107,45 @@ export class ExcelEmpleadosService {
     return area.id;
   }
 
-  /**
-   * Sincroniza empleados desde el cubo de RRHH (por ahora, la copia local configurada en
-   * CUBO_EMPLEADOS_PATH; el día que llegue el cubo original solo cambia esa ruta). Es de SOLO
-   * LECTURA sobre el Excel: nunca se escribe/sobrescribe el archivo fuente.
-   *
-   * Identidad del empleado = "identificacion" (única y confiable en los datos reales).
-   * IdEmployee_Request y Winuser se guardan como referencia, NO se usan para matchear: en el
-   * cubo real, IdEmployee_Request se repite entre personas distintas (es un id de requisición/
-   * posición, no de empleado).
-   */
-  async sincronizarDesdeArchivo(filePathOverride?: string): Promise<ResumenSincronizacionCubo> {
-    const filePath = this.resolverRutaCubo(filePathOverride);
-    this.logger.log(`Sincronizando cubo de empleados desde ${filePath} (solo lectura)`);
-
-    const workbook = XLSX.readFile(filePath, { cellDates: false });
-    const hoja = workbook.Sheets[workbook.SheetNames[0]];
-    const filasCrudas = XLSX.utils.sheet_to_json<unknown[]>(hoja, { header: 1, raw: false, defval: '' });
-    this.validarColumnas(filasCrudas[0] ?? []);
-
-    const filas = XLSX.utils.sheet_to_json<FilaCuboExcel>(hoja, { raw: false, defval: '' });
-
+  private async sincronizarRegistros(
+    filas: FuenteEmpleadoSqlServer[],
+    origen: string,
+    totalFilas: number,
+  ): Promise<ResumenSincronizacionCubo> {
     const inconsistencias: string[] = [];
     const registros: EmpleadoCubo[] = [];
     const vistasEnArchivo = new Set<string>();
 
     filas.forEach((fila, i) => {
-      const filaNum = i + 2; // +1 por índice 0, +1 por la fila de encabezado
-      const identificacionCruda = limpiar(fila.identificacion);
+      const filaNum = i + 2;
+      const identificacionCruda = limpiar(fila.Identificacion);
       if (!identificacionCruda) {
         inconsistencias.push(`Fila ${filaNum}: sin "identificacion", se omite.`);
         return;
       }
-      const nombre = limpiar(fila.Nombre_Agente);
+      const nombre = limpiar(fila['Nombre Completo']);
       if (!nombre) {
-        inconsistencias.push(`Fila ${filaNum} (identificacion ${identificacionCruda}): sin "Nombre_Agente", se omite.`);
+        inconsistencias.push(`Fila ${filaNum} (identificacion ${identificacionCruda}): sin nombre, se omite.`);
         return;
       }
       const estadoLaboral = parseEstadoLaboral(fila.Estado);
       if (!estadoLaboral) {
-        inconsistencias.push(
-          `Fila ${filaNum} (identificacion ${identificacionCruda}): valor de "Estado" no reconocido ("${limpiar(fila.Estado)}"), se omite.`,
-        );
+        inconsistencias.push(`Fila ${filaNum} (identificacion ${identificacionCruda}): estado no reconocido ("${limpiar(fila.Estado)}"), se omite.`);
         return;
       }
-
       const clave = normalizarIdentificacion(identificacionCruda);
-      if (vistasEnArchivo.has(clave)) {
-        inconsistencias.push(`Identificacion ${identificacionCruda} aparece más de una vez en el archivo; se usa la última fila.`);
-      }
+      if (vistasEnArchivo.has(clave)) inconsistencias.push(`Identificacion ${identificacionCruda} aparece más de una vez; se usa la última fila.`);
       vistasEnArchivo.add(clave);
-
       registros.push({
         identificacion: identificacionCruda,
         nombre,
-        campana: limpiarONull(fila.campana),
+        tipoDocumento: limpiarONull(fila.TipoDocumento),
+        campana: limpiarONull(fila.Area),
+        centroCosto: limpiarONull(fila['Centro Costo']),
+        lineaServicio: limpiarONull(fila['Linea Servicio']),
         estadoLaboral,
-        winuser: limpiarONull(fila.Winuser),
-        idEmployeeRequest: limpiarONull(fila.IdEmployee_Request),
-        sede: limpiarONull(fila.sede),
-        ciudad: limpiarONull(fila.ciudad),
-        fechaContratacion: parseFechaCubo(fila.Fecha_de_contratación),
+        fechaRetiro: parseFechaCubo(fila.FechaRetiro),
+        fechaContratacion: parseFechaCubo(fila.FechaIngreso),
       });
     });
 
@@ -215,7 +154,18 @@ export class ExcelEmpleadosService {
     for (const r of registros) porIdentificacion.set(normalizarIdentificacion(r.identificacion), r);
 
     const existentes = await this.prisma.empleado.findMany({
-      select: { id: true, identificacion: true, nombre: true, cargo: true, idArea: true, estadoLaboral: true, winuser: true, idEmployeeRequest: true, sede: true, ciudad: true, fechaContratacion: true },
+      select: {
+        id: true,
+        identificacion: true,
+        nombre: true,
+        tipoDocumento: true,
+        idArea: true,
+        estadoLaboral: true,
+        centroCosto: true,
+        lineaServicio: true,
+        fechaContratacion: true,
+        fechaRetiro: true,
+      },
     });
     const existentesPorClave = new Map(existentes.map((e) => [normalizarIdentificacion(e.identificacion), e]));
 
@@ -233,14 +183,14 @@ export class ExcelEmpleadosService {
         aCrear.push({
           identificacion: r.identificacion,
           nombre: r.nombre,
+          tipoDocumento: r.tipoDocumento ?? undefined,
           idArea: idArea ?? undefined,
+          centroCosto: r.centroCosto ?? undefined,
+          lineaServicio: r.lineaServicio ?? undefined,
           estadoLaboral: r.estadoLaboral,
           fechaDesactivacion: r.estadoLaboral === EstadoLaboral.INACTIVO ? new Date() : null,
+          fechaRetiro: r.fechaRetiro ?? undefined,
           ultimaSincronizacion: new Date(),
-          winuser: r.winuser ?? undefined,
-          idEmployeeRequest: r.idEmployeeRequest ?? undefined,
-          sede: r.sede ?? undefined,
-          ciudad: r.ciudad ?? undefined,
           fechaContratacion: r.fechaContratacion ?? undefined,
         });
         if (r.estadoLaboral === EstadoLaboral.INACTIVO) retirados++;
@@ -250,12 +200,12 @@ export class ExcelEmpleadosService {
       const pasaAInactivo = existente.estadoLaboral !== EstadoLaboral.INACTIVO && r.estadoLaboral === EstadoLaboral.INACTIVO;
       const huboCambio =
         existente.nombre !== r.nombre ||
+        (existente.tipoDocumento ?? null) !== r.tipoDocumento ||
         existente.idArea !== (idArea ?? null) ||
+        (existente.centroCosto ?? null) !== r.centroCosto ||
+        (existente.lineaServicio ?? null) !== r.lineaServicio ||
         existente.estadoLaboral !== r.estadoLaboral ||
-        (existente.winuser ?? null) !== r.winuser ||
-        (existente.idEmployeeRequest ?? null) !== r.idEmployeeRequest ||
-        (existente.sede ?? null) !== r.sede ||
-        (existente.ciudad ?? null) !== r.ciudad ||
+        (existente.fechaRetiro?.getTime() ?? null) !== (r.fechaRetiro?.getTime() ?? null) ||
         (existente.fechaContratacion?.getTime() ?? null) !== (r.fechaContratacion?.getTime() ?? null);
 
       if (!huboCambio) {
@@ -267,14 +217,14 @@ export class ExcelEmpleadosService {
         id: existente.id,
         data: {
           nombre: r.nombre,
+          tipoDocumento: r.tipoDocumento,
           area: idArea ? { connect: { id: idArea } } : undefined,
+          centroCosto: r.centroCosto,
+          lineaServicio: r.lineaServicio,
           estadoLaboral: r.estadoLaboral,
-          ...(pasaAInactivo ? { fechaDesactivacion: new Date() } : {}),
+          ...(pasaAInactivo ? { fechaDesactivacion: r.fechaRetiro ?? new Date() } : {}),
           ultimaSincronizacion: new Date(),
-          winuser: r.winuser,
-          idEmployeeRequest: r.idEmployeeRequest,
-          sede: r.sede,
-          ciudad: r.ciudad,
+          fechaRetiro: r.fechaRetiro,
           fechaContratacion: r.fechaContratacion,
         },
       });
@@ -292,8 +242,8 @@ export class ExcelEmpleadosService {
     }
 
     const resumen: ResumenSincronizacionCubo = {
-      archivo: filePath,
-      totalFilas: filas.length,
+      origen,
+      totalFilas,
       nuevos: aCrear.length,
       actualizados: aActualizar.length,
       retirados,
@@ -312,5 +262,14 @@ export class ExcelEmpleadosService {
     resumen.detallesDeteccion = detectados;
 
     return resumen;
+  }
+
+  async sincronizarDesdeSqlServer(): Promise<ResumenSincronizacionCubo> {
+    const filas = await this.leerCuboSqlServer();
+    return this.sincronizarRegistros(
+      filas,
+      `sqlserver://${this.config.get<string>('RRHH_SQL_SERVER')}/${this.config.get<string>('RRHH_SQL_DATABASE')}/assesflow.vw_employees_app_assesflow`,
+      filas.length,
+    );
   }
 }

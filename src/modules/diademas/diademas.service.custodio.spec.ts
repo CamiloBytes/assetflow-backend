@@ -79,7 +79,7 @@ class FakePrisma {
 }
 
 function crearService(prisma: FakePrisma) {
-  return new DiademasService(prisma as any, {} as any, {} as any, {} as any);
+  return new DiademasService(prisma as any, {} as any, {} as any);
 }
 
 describe('DiademasService — custodio actual (asignación abierta)', () => {

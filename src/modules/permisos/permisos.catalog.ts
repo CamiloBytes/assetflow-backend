@@ -26,6 +26,7 @@ export const CATALOGO_PERMISOS: CapacidadDef[] = [
   { clave: 'DIADEMAS_CREAR', grupo: 'Inventario', etiqueta: 'Crear diademas y lotes de diademas', porDefecto: [AA] },
   { clave: 'DIADEMAS_IMPORTAR', grupo: 'Inventario', etiqueta: 'Importar diademas desde Excel', porDefecto: [AA] },
   { clave: 'DIADEMAS_REPORTAR_REAPARICION', grupo: 'Inventario', etiqueta: 'Reportar reaparición de diademas', porDefecto: [T2, AA] },
+  { clave: 'DIADEMAS_CARGA_HISTORICA', grupo: 'Inventario', etiqueta: 'Ejecutar y consultar la carga histórica de diademas desde Excel', porDefecto: [AS] },
   { clave: 'CATEGORIAS_ACTIVO_CREAR', grupo: 'Inventario', etiqueta: 'Crear categorías de activo', porDefecto: [AS, AA] },
   { clave: 'TIPOS_ACTIVO_CREAR', grupo: 'Inventario', etiqueta: 'Crear tipos de activo', porDefecto: [AA] },
   { clave: 'CHECKLIST_SEDE_OPERAR', grupo: 'Inventario', etiqueta: 'Operar checklist de inventario por sede', porDefecto: [T, T2, AA, AS] },

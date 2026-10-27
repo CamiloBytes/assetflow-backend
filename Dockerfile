@@ -1,62 +1,62 @@
 # syntax=docker/dockerfile:1
 
-# ---------- build ----------
-FROM node:24-bookworm-slim AS build
+ARG NODE_IMAGE=node:24-alpine
+
+# ---------- dependencies ----------
+FROM ${NODE_IMAGE} AS dependencies
 
 WORKDIR /app
 
-RUN corepack enable
-
-# OpenSSL debe estar ANTES de `prisma generate`: sin él, Prisma detecta mal la versión de libssl
-# y genera el Query Engine para debian-openssl-1.1.x, que luego no carga en un runtime con
-# OpenSSL 3 ("Prisma Client could not locate the Query Engine").
-RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+RUN corepack enable \
+ && apk add --no-cache openssl ca-certificates
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
+# ---------- build ----------
+FROM ${NODE_IMAGE} AS build
+
+WORKDIR /app
+
+RUN corepack enable \
+ && apk add --no-cache openssl ca-certificates
+
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY --from=dependencies /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY . .
 RUN pnpm prisma generate && pnpm build
+RUN pnpm prune --prod
 
 # ---------- runtime ----------
-FROM node:24-bookworm-slim AS runtime
+FROM ${NODE_IMAGE} AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Prisma detecta que bookworm-slim no trae libssl y cae a un default (openssl-1.1.x) que puede no
-# funcionar; el motor de consultas lo pide explícitamente.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache openssl ca-certificates
 
-# En runtime no se instala ningún package manager. El CMD anterior usaba `pnpm exec prisma
-# migrate deploy`, y pnpm 12 en un node_modules copiado desde la etapa de build decide que el
-# estado no coincide e intenta un `pnpm install` completo: el contenedor se pasaba la vida
-# descargando dependencias, necesitaba red para arrancar y, con el usuario aqi, moría con EACCES
-# sobre el store. Se invoca el CLI de Prisma directamente con node.
+# En runtime no se instala ningún package manager. El entrypoint invoca el CLI de Prisma
+# directamente con node, evitando que pnpm intente modificar el store de dependencias.
 
 # El proceso antes corría como root (el usuario por defecto de la imagen node), así que un
 # RCE en la API daba control de todo el contenedor. Se crea un usuario sin privilegios y se le
 # da escritura únicamente en el directorio de actas, que es el único volumen que se monta.
-RUN groupadd --system --gid 1001 aqi \
- && useradd --system --uid 1001 --gid aqi --no-create-home --shell /usr/sbin/nologin aqi \
+RUN addgroup -S -g 1001 aqi \
+ && adduser -S -D -H -u 1001 -G aqi -s /sbin/nologin aqi \
  && mkdir -p /var/lib/aqi-assesflow/storage \
  && chown -R aqi:aqi /var/lib/aqi-assesflow/storage \
  && chmod 755 /var/lib/aqi-assesflow
 
-COPY --from=build --chown=aqi:aqi /app/package.json ./package.json
-COPY --from=build --chown=aqi:aqi /app/pnpm-lock.yaml ./pnpm-lock.yaml
-COPY --from=build --chown=aqi:aqi /app/node_modules ./node_modules
-COPY --from=build --chown=aqi:aqi /app/dist ./dist
-COPY --from=build --chown=aqi:aqi /app/prisma ./prisma
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/prisma ./prisma
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
-# Las migraciones se ejecutan con el schema engine de Prisma, que se baja aparte; el CMD ya
-# invoca `pnpm exec prisma`, y ese binario vive en node_modules/.pnpm.
 USER aqi
 
-EXPOSE 3000
+EXPOSE 4000
 
-CMD ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && exec node dist/src/main.js"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["start"]

@@ -4,13 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
-
-export interface ResultadoDeteccionContratacion {
-  asignacionId: number;
-  identificacion: string;
-  nombre: string;
-  idEmpleadoReal: number;
-}
+import { ResultadoDeteccionContratacion } from './types';
 
 @Injectable()
 export class EmpleadosService {
@@ -18,8 +12,7 @@ export class EmpleadosService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  // Alta manual: útil hoy mientras se define la conexión real al cubo de RRHH.
-  // Cuando el cubo esté conectado, esto convive con ExcelEmpleadosService (upsert por identificación).
+  // Alta manual para correcciones o registros excepcionales.
   async create(dto: CreateEmpleadoDto) {
     return this.prisma.empleado.create({
       data: {

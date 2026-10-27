@@ -23,7 +23,7 @@ export class LicenciasService {
    * tal cual (debe existir; una FK inválida falla con P2003, igual que idAreaResponsable/
    * idProveedor). Si no, y viene el string legado `campanaResponsable`, se hace find-or-create
    * por nombre — el mismo patrón que ya usa el sync de RRHH para materializar áreas
-   * (`excel-empleados.service.ts: obtenerOCrearArea`). Sin esto, el catálogo `Campana` solo
+   * (la sincronización del cubo de empleados). Sin esto, el catálogo `Campana` solo
    * podría poblarse con el backfill de la migración inicial y ninguna licencia nueva podría
    * quedar asociada a una campaña que no existiera de antes.
    */

@@ -9,7 +9,7 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 - **Framework:** NestJS 10
 - **ORM:** Prisma 5.22
 - **DB:** PostgreSQL 14+
-- **Node:** 24 (declarado en `engines`; imagen `node:24-bookworm-slim`). El proceso en Docker
+- **Node:** 24.22.0 (declarado en `engines`; imagen `node:24.22.0-bookworm-slim`). El proceso en Docker
   corre como el usuario sin privilegios `aqi` (uid 1001), no como root.
 - **Auth:** JWT cookie-based (access 15min / refresh 7d)
 - **Docs:** Swagger en `http://localhost:3001/api/docs` — **solo fuera de producción**, o con
@@ -41,7 +41,7 @@ src/
     ├── usuarios/                # CRUD usuarios del sistema
     ├── roles/                   # Catálogo de roles
     ├── areas/                   # Áreas/campañas de empleados
-    ├── empleados/               # CRUD empleados + sync desde Excel RRHH
+    ├── empleados/               # CRUD empleados + sync desde SQL Server RRHH
     ├── proveedores/             # Catálogo de proveedores
     ├── lotes-compras/           # Lotes de compra a proveedores
     ├── categorias-activo/       # Categorías (hoy solo "Diademas")
@@ -79,7 +79,12 @@ src/
 - **HistorialActivo** → log de acciones sobre activos
 - **ActaDocumento** → PDFs generados (asignación/devolución)
 - **LoteCompra** → `Proveedor` (compras formales)
-- **LoteCarga** → carga histórica desde Excel
+- **LoteCarga** → carga histórica desde Excel. Se identifica solo por `numero` (un archivo = un
+  lote, todas sus sedes juntas) y apunta a un `Proveedor` (el de carga histórica: `CARGA
+  HISTÓRICA`, NIT `900.532.450-9`, creado por find-or-create).
+- **CargaHistorica** (nuevo) → estado persistido de cada ejecución de la carga histórica
+  (`EN_ESPERA`/`EN_PROCESO`/`CARGADO`/`ERROR`) con `resumen`, `rutasReporte`, `idUsuario` y
+  fechas; es lo que consulta el polling del frontend.
 
 ### Dominio de Empleados
 - **Empleado** → `Area` (con `esTemporal` para empleados creados por asignación temporal)
@@ -230,7 +235,9 @@ lógica transaccional de alta — ver `diademas.module.ts` importando `ActivosMo
 | `/diademas/:id` | GET | Todos (lectura) | Detalle con asignación actual |
 | `/diademas` | POST | `ADMIN_ACTIVOS_TI` | Alta individual (antes `POST /activos`) |
 | `/diademas/lote` | POST | `ADMIN_ACTIVOS_TI` | Alta por lote de compra (antes `POST /activos/lote`) |
-| `/diademas/carga-historica` | POST | `ADMIN_ACTIVOS_TI` | Carga histórica desde Excel (antes `POST /activos/carga-historica`) |
+| `/diademas/importar` | POST | `ADMIN_ACTIVOS_TI` | Carga masiva de inventario NUEVO desde Excel (multipart; crea el `LoteCompra`) |
+| `/diademas/carga-historica` | POST | `ADMIN_SISTEMA` | **Carga histórica** (multipart, async): concilia ASIGNACION<->RETORNO de los Excel viejos. Responde `EN_ESPERA`; polling en `GET /diademas/carga-historica/:id`. Requiere permiso `DIADEMAS_CARGA_HISTORICA` (por defecto solo `ADMIN_SISTEMA`) |
+| `/diademas/carga-historica/:id` | GET | `ADMIN_SISTEMA` | Estado de una carga histórica (`EN_ESPERA`→`EN_PROCESO`→`CARGADO`\|`ERROR`) + resumen |
 | `/diademas/:id/reaparicion` | POST | `TECNICO`/`TECNICO_II`/`ADMIN_ACTIVOS_TI` | Reaparición de una unidad `DADO_DE_BAJA` (ver "Ciclo de Vida de Devoluciones") |
 
 ## Módulo Licencias (API Dedicada)
@@ -296,27 +303,39 @@ Strategy pattern: cada tipo de activo tiene su generador.
 | `src/common/constants/categorias-activo.constant.ts` | `CATEGORIA_DIADEMA_ID`, compartida entre `activos` y `diademas` |
 | `src/modules/asignaciones/asignaciones.service.ts` | `devolver()` = máquina de estados del ciclo de vida de devoluciones |
 | `src/modules/diademas/diademas.service.ts` | `reaparicion()` = replaqueteo de unidades dadas de baja |
+| `src/modules/diademas/carga-historica/carga-historica-diademas.service.ts` | Motor de la carga histórica (inyectable): concilia y persiste. Reutiliza `scripts/lib/conciliacion-diademas/*` |
+| `src/modules/diademas/carga-historica/carga-historica.service.ts` | Orquestación async + estado persistido (`EN_ESPERA`→`EN_PROCESO`→`CARGADO`/`ERROR`) + polling |
+| `scripts/import-historico-diademas.ts` | Wrapper CLI delgado sobre `CargaHistoricaDiademasService` (dry-run + carga real) |
 | `API_FRONTEND.md` | Documentación completa de la API (1600+ líneas) |
 
 ## Estado Actual
 
-- **Rama:** `feature/security-hardening` (desde `feature/ciclo-vida-devoluciones-diademas`)
-- **Migraciones:** Todas aplicadas (incluye `licencias_campana_proveedor`; y las 3 de
-  devoluciones: `devolucion_diademas_ciclo_vida` (enums + columnas + `ReplaqueteoActivo`),
-  `seed_rol_tecnico_ii`, `seed_estado_en_revision` — separadas porque Postgres no permite usar
-  un valor de enum recién agregado en la misma transacción en que se agregó). **Esta rama no
-  agregan migraciones**: los cambios son de runtime/configuración, no de schema.
+- **Rama:** `security/auditoria-2026-10`
+- **Migraciones:** `20261021120000_lote_carga_proveedor_y_cargas_historicas` (da a `LoteCarga` un
+  `idProveedor` FK a `proveedores`; crea el enum `EstadoCargaHistorica` + la tabla
+  `cargas_historicas` FK a `usuarios_sistema`) **ya aplicada en producción** (42 migraciones, sin
+  drift).
 - **Compilación:** verificar con `pnpm run build` antes de dar por bueno cualquier cambio —
   este archivo no debe volver a afirmar un resultado que no se corrió en el momento de editarlo
-- **Tests:** `pnpm test` — 186 tests en 20 suites (los 39 del ciclo de vida más los de
-  seguridad: rutas Excel, PNG, booleanos estrictos, saneado de errores, filtro 5xx,
-  validación de env y login)
+- **Tests:** `pnpm test` — 334 tests en 33 suites (incluye la orquestación async de la carga
+  histórica, los 39 del ciclo de vida y los de seguridad: rutas Excel, PNG, booleanos estrictos,
+  saneado de errores, filtro 5xx, validación de env y login)
 - **Docker:** `docker build` + arranque real verificados. Ojo: el runtime **no** lleva ningún
   package manager, porque `pnpm exec` en el CMD lanzaba un `pnpm install` completo; el CLI de
   Prisma se invoca con `node node_modules/prisma/build/index.js`. `openssl` se instala en build
   **antes** de `prisma generate`, si no el Query Engine se genera para la libssl equivocada.
 - **Documentación:** API_FRONTEND.md actualizada con todos los endpoints de licencias y del
   ciclo de vida de devoluciones; separación `/activos` (genérico, hoy vacío) vs `/diademas`
+- **Carga histórica (endpoint async):** desplegada y probada end-to-end en producción. Los CSV de
+  auditoría se escriben en `<ACTAS_STORAGE_PATH>/reportes/diademas` (NO en `cwd`: el contenedor
+  corre como `aqi` (uid 1001) y `/app` no es escribible) y un fallo al escribir el reporte **no**
+  aborta la carga. El permiso `DIADEMAS_CARGA_HISTORICA` es por defecto solo de `ADMIN_SISTEMA`
+  (lanzar y consultar progreso), y en producción ya se le retiró a `ADMIN_ACTIVOS_TI` (la siembra
+  de permisos solo corre con `rol_permisos` vacía; en una BD con permisos ya poblados hay que
+  ajustarlo con `PUT /permisos/roles/:nombre`).
+  OJO despliegue: el bind mount `ACTAS_STORAGE_HOST_PATH` (por defecto `/storage`) debe pertenecer
+  al uid 1001 en el host (`chown -R 1001:1001 /storage`), si no `StorageService.onModuleInit`
+  falla con EACCES y el contenedor entra en bucle de reinicio.
 
 ## Qué Falta (pendiente para siguientes iteraciones)
 
