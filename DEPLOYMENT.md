@@ -135,7 +135,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
 | `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
 | `SEED_ADMIN_PASSWORD` | Solo al ejecutar el seed | Mínimo 12 caracteres. Sin ella el seed aborta: no existe contraseña por defecto para el admin |
-| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` / `MAIL_FROM` | No | Notificaciones por correo. El transporte **exige TLS**: `MAIL_PORT=587` hace STARTTLS y `465` usa TLS implícito. Si el servidor SMTP no anuncia STARTTLS el envío falla en vez de mandar las credenciales en claro |
+| `MICROSOFT_TENANT_ID` / `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MAIL_FROM` | No | Notificaciones por correo mediante Microsoft Graph. Requiere permiso de aplicación `Mail.Send` y consentimiento administrativo. El secreto debe inyectarse como secreto del entorno, nunca versionarse |
 
 Ejemplo Linux:
 

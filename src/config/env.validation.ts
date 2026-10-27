@@ -96,6 +96,22 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  MICROSOFT_TENANT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  MICROSOFT_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  MICROSOFT_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  MAIL_FROM?: string;
+
+  @IsOptional()
+  @IsString()
   @Matches(/^(?:\d+|[a-zA-Z0-9_.\-/,\s]+)$/, {
     message:
       'TRUST_PROXY debe ser un número de saltos o una lista de CIDR/nombres separados por coma (ej. "loopback, 10.0.0.0/8")',
