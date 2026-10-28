@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -25,7 +25,7 @@ export class UsuariosService {
   async obtenerPerfil(id: number) {
     const u = await this.prisma.usuarioSistema.findUnique({
       where: { id },
-      select: { id: true, email: true, nombre: true, documento: true, rutaFirma: true, rol: { select: { nombre: true } } },
+      select: { id: true, email: true, nombre: true, documento: true, telefono: true, rutaFirma: true, rol: { select: { nombre: true } } },
     });
     if (!u) throw new NotFoundException('Usuario no encontrado');
     const { rutaFirma, rol, ...resto } = u;
@@ -33,11 +33,21 @@ export class UsuariosService {
   }
 
   async actualizarPerfil(id: number, dto: UpdateProfileDto) {
-    if (dto.documento) {
+    const actual = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { documento: true } });
+    if (!actual) throw new NotFoundException('Usuario no encontrado');
+
+    // La cédula se carga una sola vez: con una ya registrada solo la corrige ADMIN_SISTEMA.
+    let documento: string | undefined;
+    if (dto.documento && dto.documento !== actual.documento) {
+      if (actual.documento) {
+        throw new ForbiddenException('La cédula ya fue registrada y no se puede modificar. Solicita el cambio al administrador.');
+      }
       const otro = await this.prisma.usuarioSistema.findUnique({ where: { documento: dto.documento } });
       if (otro && otro.id !== id) throw new ConflictException('Ya existe un usuario con ese documento');
+      documento = dto.documento;
     }
-    await this.prisma.usuarioSistema.update({ where: { id }, data: { nombre: dto.nombre, documento: dto.documento } });
+
+    await this.prisma.usuarioSistema.update({ where: { id }, data: { documento, telefono: dto.telefono } });
     return this.obtenerPerfil(id);
   }
 

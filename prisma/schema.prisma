@@ -249,6 +249,8 @@ model UsuarioSistema {
   // que las actas (entrega/devolución) muestren el documento real de quien firma como técnico en
   // vez de inventarlo o repetir el correo — ver ActasGeneradorService.resolverIdentidadUsuario().
   documento        String?   @unique
+  // Teléfono de contacto; lo carga el propio usuario desde su perfil.
+  telefono         String?
   // Firma del perfil (técnico / administradores): ruta RELATIVA a ACTAS_STORAGE_PATH
   // ("firmas/usuarios/<id>.png"). Se estampa automáticamente en las actas que genera este usuario.
   rutaFirma        String?   @map("ruta_firma")
