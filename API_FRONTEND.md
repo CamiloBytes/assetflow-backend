@@ -25,7 +25,95 @@ de frontend pueda integrar sin tener que leer el código del backend.
   hay conversión de strings. No construyas estos valores concatenando texto: un `"false"` que llega
   como string se interpretaba como `true`. Ver el detalle en la sección de devoluciones.
 
-### 1.1. Errores
+### 1.1. Desarrollo con proxy cuando el backend no está publicado
+
+Cuando el backend corre en otro equipo de la red y el frontend sí tiene una URL pública, el
+navegador debe llamar al frontend y no a la IP o puerto interno del backend:
+
+```text
+navegador -> https://assetsflow.atlanticqi.com/api/v1/* -> backend interno
+```
+
+En Next.js, configura el proxy en `next.config.js`:
+
+```js
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  async rewrites() {
+    return [
+      {
+        source: '/api/v1/:path*',
+        destination: `${process.env.BACKEND_INTERNAL_URL}/api/v1/:path*`,
+      },
+    ];
+  },
+};
+
+module.exports = nextConfig;
+```
+
+La variable `BACKEND_INTERNAL_URL` debe existir únicamente en el entorno del servidor del
+frontend; no debe tener el prefijo `NEXT_PUBLIC_`:
+
+```env
+BACKEND_INTERNAL_URL=http://192.168.94.37:4000
+```
+
+El frontend debe consumir siempre rutas relativas:
+
+```ts
+fetch('/api/v1/auth/config', { credentials: 'include' });
+fetch('/api/v1/auth/login', {
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email, password }),
+});
+```
+
+No uses `http://192.168.94.37:4000` ni `http://localhost:4000` en el código que ejecuta el
+navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modificar la ruta.
+
+### 1.2. Proxy y SAML corporativo
+
+La URL que registraste en Microsoft Entra ID es correcta como callback público:
+
+```text
+https://assetsflow.atlanticqi.com/api/v1/auth/saml/callback
+```
+
+Debe coincidir exactamente con `SAML_CALLBACK_URL` en el `.env` del backend:
+
+```env
+SAML_CALLBACK_URL=https://assetsflow.atlanticqi.com/api/v1/auth/saml/callback
+SAML_FRONTEND_URL=https://assetsflow.atlanticqi.com
+```
+
+El proxy debe reenviar estas rutas al backend interno y conservar el método HTTP:
+
+```text
+GET  /api/v1/auth/saml/login    -> GET  http://192.168.94.37:4000/api/v1/auth/saml/login
+POST /api/v1/auth/saml/callback -> POST http://192.168.94.37:4000/api/v1/auth/saml/callback
+GET  /api/v1/auth/saml/metadata -> GET  http://192.168.94.37:4000/api/v1/auth/saml/metadata
+```
+
+El frontend inicia SAML navegando a `/api/v1/auth/saml/login`; no debe usar `fetch`. Microsoft
+publica el formulario de respuesta mediante `POST` al callback público, el proxy lo entrega al
+backend, y el backend crea las cookies `HttpOnly` antes de redirigir a
+`https://assetsflow.atlanticqi.com/dashboard`.
+
+El proveedor de identidad y el backend deben usar la misma URL pública. No configures
+`SAML_CALLBACK_URL=https://localhost:3000/...` si Microsoft no puede acceder a ese equipo.
+
+### 1.3. Socket.IO y WebSocket
+
+El rewrite REST anterior no siempre transporta correctamente WebSocket/Socket.IO. Para que las
+notificaciones en tiempo real funcionen, el proxy público debe soportar `Upgrade` y `Connection`
+para el namespace `/notificaciones`. Si no se habilita WebSocket, REST y SAML pueden funcionar,
+pero el frontend no recibirá eventos en tiempo real; deberá consultar periódicamente
+`GET /api/v1/notificaciones`.
+
+### 1.4. Errores
 
 Todos los errores (sin excepción) tienen esta forma, y **nunca** incluyen stack traces ni detalle
 interno de SQL/Prisma:
@@ -203,7 +291,7 @@ para eso.
 |---|---|---|---|
 | GET | `/usuarios` | — | Lista todos (incluye `documento`) |
 | POST | `/usuarios` | `{ email, nombre?, documento (≥5), password (≥8), idRol }` | Crea un usuario del sistema |
-| PATCH | `/usuarios/:id` | `{ nombre?, email?, documento? }` | Actualiza datos básicos |
+| PATCH | `/usuarios/:id` | `{ nombre?, email?, documento?, idRol? }` | Actualiza datos básicos y rol |
 | PATCH | `/usuarios/:id/desactivar` | — | Desactiva el usuario (no puede loguear) |
 | PATCH | `/usuarios/:id/activar` | — | Reactiva un usuario desactivado |
 

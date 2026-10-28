@@ -120,9 +120,14 @@ export class UsuariosService {
       if (existenteDocumento && existenteDocumento.id !== id) throw new ConflictException('Ya existe un usuario con ese documento');
     }
 
+    if (dto.idRol !== undefined) {
+      const rol = await this.prisma.rol.findUnique({ where: { id: dto.idRol } });
+      if (!rol) throw new NotFoundException('El rol indicado no existe');
+    }
+
     return this.prisma.usuarioSistema.update({
       where: { id },
-      data: { nombre: dto.nombre, email: dto.email, documento: dto.documento },
+      data: { nombre: dto.nombre, email: dto.email, documento: dto.documento, idRol: dto.idRol },
       select: { id: true, email: true, nombre: true, documento: true, idRol: true, estado: true },
     });
   }
