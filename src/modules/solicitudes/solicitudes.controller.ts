@@ -7,11 +7,23 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
+import { ReporteBajasSemanalService } from './reporte-bajas-semanal.service';
 import { SolicitudesService } from './solicitudes.service';
 
 @Controller({ path: 'solicitudes', version: '1' })
 export class SolicitudesController {
-  constructor(private readonly solicitudesService: SolicitudesService) {}
+  constructor(
+    private readonly solicitudesService: SolicitudesService,
+    private readonly reporteBajas: ReporteBajasSemanalService,
+  ) {}
+
+  // Dispara ahora el mismo reporte que sale solo los viernes (semana en curso): sirve para probar
+  // la configuración del correo sin esperar al cron.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
+  @Post('reporte-bajas/enviar')
+  enviarReporteBajas() {
+    return this.reporteBajas.enviarReporteSemanal();
+  }
 
   // Técnicos crean solicitudes de baja/descuento
   @Roles(RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)

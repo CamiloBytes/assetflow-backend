@@ -9,6 +9,7 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      TZ: America/Bogota
       PORT: 4000
       MIGRAR_AL_ARRANCAR: ${MIGRAR_AL_ARRANCAR:-false}
       ACTAS_STORAGE_PATH: /var/lib/aqi-assesflow/storage

@@ -32,8 +32,10 @@ FROM ${NODE_IMAGE} AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
+# Hora de Colombia para logs y fechas locales del proceso (las columnas de la BD siguen en UTC).
+ENV TZ=America/Bogota
 
-RUN apk add --no-cache openssl ca-certificates
+RUN apk add --no-cache openssl ca-certificates tzdata
 
 # En runtime no se instala ningún package manager. El entrypoint invoca el CLI de Prisma
 # directamente con node, evitando que pnpm intente modificar el store de dependencias.
