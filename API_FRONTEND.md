@@ -31,7 +31,7 @@ Cuando el backend corre en otro equipo de la red y el frontend sí tiene una URL
 navegador debe llamar al frontend y no a la IP o puerto interno del backend:
 
 ```text
-navegador -> https://assetsflow.atlanticqi.com/api/v1/* -> backend interno
+navegador -> https://assetflow.atlanticqi.com/api/v1/* -> backend interno
 ```
 
 En Next.js, configura el proxy en `next.config.js`:
@@ -79,14 +79,14 @@ navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modi
 La URL que registraste en Microsoft Entra ID es correcta como callback público:
 
 ```text
-https://assetsflow.atlanticqi.com/api/v1/auth/saml/callback
+https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
 ```
 
 Debe coincidir exactamente con `SAML_CALLBACK_URL` en el `.env` del backend:
 
 ```env
-SAML_CALLBACK_URL=https://assetsflow.atlanticqi.com/api/v1/auth/saml/callback
-SAML_FRONTEND_URL=https://assetsflow.atlanticqi.com
+SAML_CALLBACK_URL=https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
+SAML_FRONTEND_URL=https://assetflow.atlanticqi.com
 ```
 
 El proxy debe reenviar estas rutas al backend interno y conservar el método HTTP:
@@ -100,7 +100,7 @@ GET  /api/v1/auth/saml/metadata -> GET  http://192.168.94.37:4000/api/v1/auth/sa
 El frontend inicia SAML navegando a `/api/v1/auth/saml/login`; no debe usar `fetch`. Microsoft
 publica el formulario de respuesta mediante `POST` al callback público, el proxy lo entrega al
 backend, y el backend crea las cookies `HttpOnly` antes de redirigir a
-`https://assetsflow.atlanticqi.com/dashboard`.
+`https://assetflow.atlanticqi.com/dashboard`.
 
 El proveedor de identidad y el backend deben usar la misma URL pública. No configures
 `SAML_CALLBACK_URL=https://localhost:3000/...` si Microsoft no puede acceder a ese equipo.
@@ -216,7 +216,7 @@ El backend admite cuenta local **y** SAML a la vez. `GET /auth/config` (público
 mostrar u ocultar los botones del login. Flujo SAML: el frontend navega (no `fetch`) a `GET /api/v1/auth/saml/login`;
 el IdP vuelve a `POST /auth/saml/callback`, el backend pone las **mismas cookies de sesión** y redirige a
 `<SAML_FRONTEND_URL>/dashboard` (o a `/login?error=saml` si falló). El usuario debe existir con el mismo correo (se vincula
-en el primer ingreso) salvo que se active `SAML_AUTO_PROVISION`, que lo crea como `INVITADO`. Las cuentas solo-SAML no
+en el primer ingreso) salvo que se active `SAML_AUTO_PROVISION=true`, que lo crea al primer ingreso con el correo y nombre que trae el IdP y el rol de `SAML_DEFAULT_ROLE` (por defecto `INVITADO`; un `ADMIN_SISTEMA` lo sube después con `PATCH /usuarios/:id`). Las cuentas solo-SAML no
 tienen contraseña y no pueden usar `POST /auth/login`. Metadata del SP: `GET /auth/saml/metadata`. Variables en `.env.example`.
 
 ### `POST /auth/login` — público
@@ -233,8 +233,16 @@ El backend pone dos cookies en la respuesta:
 
 | Cookie | Vida | `Path` | Uso |
 |---|---|---|---|
-| `aqi_access_token` | `JWT_ACCESS_EXPIRES_IN` (15 min) | `/` | Se envía en cada request a la API |
-| `aqi_refresh_token` | `JWT_REFRESH_EXPIRES_IN` (7 días) | `/api/v1/auth` | Solo viaja hacia `/auth/*` |
+| `aqi_access_token` | `JWT_REFRESH_EXPIRES_IN` (10 min; el JWT interno vence en `JWT_ACCESS_EXPIRES_IN`, 1 min) | `/` | Se envía en cada request a la API |
+| `aqi_refresh_token` | `JWT_REFRESH_EXPIRES_IN` (10 min) | `/api/v1/auth` | Solo viaja hacia `/auth/*` |
+
+**Cierre por inactividad (ventana deslizante).** El JWT de access es corto (`1m`) y el refresh es la
+ventana de inactividad (`10m`). La cookie de access dura lo mismo que el refresh para que el
+navegador la siga enviando con el JWT vencido y el frontend lo renueve con `POST /auth/refresh`;
+cada refresh reemplaza ambas cookies y reinicia los 10 minutos. Si pasan 10 minutos sin ninguna
+renovación, las cookies vencen y la sesión termina. Con `JWT_ACCESS_EXPIRES_IN=1m` el cierre
+real queda entre 9 y 10 minutos desde la última actividad (el frontend lo ajusta a 10 exactos con
+su propio temporizador). Regla de configuración: el access debe ser mucho menor que el refresh.
 
 Ambas son `HttpOnly` (inaccesibles desde JS) y `SameSite=Lax`. Son `Secure` en producción por
 defecto; `COOKIE_SECURE=false` permite una instalación HTTP interna, pero no debe usarse fuera de
@@ -255,7 +263,11 @@ inválida/expirada — en ese caso, a `/login`.
 
 Estrategia recomendada: interceptor HTTP que, ante un `401`, llama a `/auth/refresh` una vez
 (con `credentials: 'include'`) y reintenta la request original; si el refresh también falla,
-redirigir a login.
+redirigir a `/login?motivo=sesion-expirada`. Para que el cierre sea por inactividad **del usuario**
+(y no por peticiones automáticas como notificaciones o refetch, que mantendrían viva la sesión
+para siempre), el frontend cuenta la actividad real (ratón/teclado/scroll/touch), llama a
+`GET /auth/me` (renovando si hace falta) como máximo una vez por minuto mientras hay actividad, y
+a los 10 minutos sin actividad hace `POST /auth/logout` y va a `/login?motivo=inactividad`.
 
 ### `POST /auth/logout` — requiere sesión
 
@@ -295,7 +307,8 @@ para eso.
 | PATCH | `/usuarios/:id/desactivar` | — | Desactiva el usuario (no puede loguear) |
 | PATCH | `/usuarios/:id/activar` | — | Reactiva un usuario desactivado |
 
-Todo el controller exige `ADMIN_SISTEMA`.
+Todo el controller exige `ADMIN_SISTEMA`. `idRol` en el `PATCH` cambia el rol (`404` si el rol no existe) y
+sirve también para cuentas SAML; aplica en el siguiente refresh o inicio de sesión del usuario.
 
 **`documento` (cédula) es obligatorio al crear un usuario nuevo** — agregar este campo al formulario
 de "crear usuario". Es el documento real que luego aparece en las actas (entrega/devolución)
@@ -303,6 +316,24 @@ cuando ese usuario firma como técnico; antes de este campo, el acta repetía el
 ir la cédula. `409 Conflict` si ya existe un usuario con ese documento (mismo criterio que el
 correo duplicado). Los usuarios creados antes de este campo quedan con `documento: null` hasta que
 alguien se los complete con `PATCH /usuarios/:id`.
+
+### Perfil propio — `/profile` (cualquier usuario autenticado)
+
+Siempre opera sobre el usuario de la sesión; nunca se envía un id.
+
+| Método | Ruta | Body | Notas |
+|---|---|---|---|
+| GET | `/profile` | — | `{ id, email, nombre, documento, telefono, rol, tieneFirma }` |
+| PATCH | `/profile` | `{ documento?, telefono? }` | Ver reglas abajo |
+| PUT / GET / DELETE | `/profile/firma` | `{ firma }` (dataURL PNG/JPEG) | Solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` con `PERFIL_FIRMA` |
+
+Reglas de `PATCH /profile`:
+- **`nombre` no se puede editar** (viene del IdP o lo gestiona `ADMIN_SISTEMA`); enviarlo responde `400`
+  (`property nombre should not exist`).
+- **`documento` (cédula) se carga una sola vez** (≥5 caracteres). Con una cédula ya registrada, intentar
+  cambiarla responde `403` (*"La cédula ya fue registrada y no se puede modificar…"*); reenviar la misma se
+  ignora. `409` si la usa otro usuario. Solo `ADMIN_SISTEMA` la corrige con `PATCH /usuarios/:id`.
+- **`telefono`**: entre 7 y 15 dígitos, puede iniciar con `+` (`400` si no cumple). Editable las veces que quiera.
 
 ---
 
