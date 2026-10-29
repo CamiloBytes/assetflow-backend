@@ -1190,6 +1190,19 @@ Activos. Envía correo al solicitante.
 
 ---
 
+### Reporte semanal de bajas (correo automático)
+
+Cada **viernes a las 5:00 pm (hora de Bogotá)** el backend envía un correo con la tabla de los activos
+dados de baja esa semana (lunes 00:00 hasta el momento del envío) a todos los usuarios **activos** con rol
+`TECNICO_II` o `ADMIN_ACTIVOS_TI`. Columnas: **Tipo** (categoría: CPU, Pantalla, Diadema…), **Serial**,
+**Placa** y **Observación**. Cuenta una baja si el activo sigue `DADO_DE_BAJA` y se aprobó una solicitud
+`BAJA` o se cambió su estado directamente esa semana (la carga histórica no cuenta). Sin bajas, igual se
+envía un aviso de "sin bajas". Requiere el correo configurado (`MICROSOFT_*` y `MAIL_FROM`); sin eso se omite.
+
+`POST /solicitudes/reporte-bajas/enviar` (`ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, sin body) dispara ahora el mismo
+reporte de la semana en curso y responde `{ desde, hasta, totalBajas, destinatarios, enviados }`. Sirve para
+probar el correo sin esperar al viernes.
+
 ## 14. Historial de activos
 
 ### `GET /historial-activos/activo/:idActivo` — cualquiera autenticado
