@@ -37,10 +37,14 @@ export function setearCookiesSesion(
 ): void {
   const base = cookieOptionsBase(esProduccion);
 
+  // La cookie vive lo que el refresh (ventana de inactividad), no lo que el JWT: así el navegador
+  // sigue mandándola con el access ya vencido y el frontend lo renueva con `/auth/refresh`. Cada
+  // refresh vuelve a fijar ambas cookies, por eso la ventana es deslizante: se cierra solo tras
+  // `refreshExpiresIn` sin ninguna renovación.
   res.cookie(ACCESS_TOKEN_COOKIE, tokens.accessToken, {
     ...base,
     path: '/',
-    maxAge: duracionAMs(duraciones.accessExpiresIn),
+    maxAge: duracionAMs(duraciones.refreshExpiresIn),
   });
 
   // Alcance reducido a propósito: el refreshToken solo se necesita en /auth/*, así que el
