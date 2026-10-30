@@ -878,7 +878,7 @@ se le explica qué le falta.
 | Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
 | No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
-| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Se completa con `PATCH /asignaciones/:id/replaquetear` (atajo de `ADMIN_ACTIVOS_TI`, que deja una solicitud `REPLAQUETEO` ya aprobada) o con una solicitud `REPLAQUETEO` (sección 13). |
+| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Abre una solicitud **`REPLAQUETEO`** `PENDIENTE` (viene en `solicitudesGeneradas`; sin nivel 1: la aprueba `ADMIN_ACTIVOS_TI` con la placa, sección 13). `PATCH /asignaciones/:id/replaquetear` es el atajo del administrador y **aprueba esa misma solicitud**. |
 | Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
 | Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
@@ -1170,6 +1170,11 @@ Cuando el área entrega la placa, `ADMIN_ACTIVOS_TI` **aprueba** enviando `placa
   revierte una baja, solo por esta aprobación. Queda `REPLAQUETEO` en el historial con
   `placaAnterior`, `placaNueva`, `conservaPlaca` y `reactivadaDeBaja`.
 - **Rechazar** no toca la unidad: sigue `EN_REVISION` (o `DADO_DE_BAJA`) con la observación.
+- **Si nació de una devolución sin placa** (`idAsignacionOrigen != null`): se crea sola al registrar
+  la devolución, **no pasa por nivel 1** (no aparece en `GET /solicitudes/pendientes-nivel1`; sale en
+  `GET /solicitudes/pendientes` del administrador desde el primer momento, y `aprobar-nivel1` responde
+  `400`). Al aprobarla se cierra el pendiente de esa devolución: `placaAnterior`/`placaNueva` y quién
+  la registró quedan en la asignación, y el informe pasa a `DISPONIBLE` sin `accionesPendientes`.
 
 - `400` si la solicitud ya fue resuelta antes.
 - `403` si la solicitud tiene `idAsignacionOrigen` y todavía está `PENDIENTE` (le falta el nivel

@@ -35,6 +35,7 @@ import {
   informeDesdeAsignacion,
 } from './devolucion/informe-devolucion';
 import { PREGUNTAS_DEVOLUCION } from './devolucion/preguntas-devolucion';
+import { cerrarPendienteDeReplaqueteo } from './devolucion/replaqueteo-devolucion';
 import { RespuestasDevolucion, normalizarRespuestasDevolucion, paraPersistir } from './devolucion/respuestas-devolucion';
 
 /** Largo mínimo de la observación del técnico cuando entregan una unidad distinta a la asignada. */
@@ -845,6 +846,15 @@ export class AsignacionesService {
         // (PATCH /asignaciones/:id/replaquetear). No genera Solicitudes: no hay baja ni descuento.
         const estadoEnRevision = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.EN_REVISION } });
         await tx.activo.update({ where: { id: activoOriginal.id }, data: { idEstado: estadoEnRevision.id } });
+        // La espera de la placa del área queda como una solicitud REPLAQUETEO, igual que la baja:
+        // ADMIN_ACTIVOS_TI la aprueba con la placa (nueva o la misma) cuando el área la entregue.
+        const solicitudReplaqueteo = await this.solicitudesService.crearReplaqueteoPendienteTx(tx, {
+          idActivo: activoOriginal.id,
+          idUsuario: usuarioId,
+          placaAnterior: activoOriginal.numeroActivo,
+          motivo: `Devuelta sin placa, identidad confirmada (${respuestas.metodoConfirmacion}) y funcional: queda pendiente la placa del área encargada.`,
+          idAsignacionOrigen: asignacion.id,
+        });
         await tx.historialActivo.create({
           data: {
             idActivo: activoOriginal.id,
@@ -857,12 +867,13 @@ export class AsignacionesService {
               motivo: 'Sin placa visible, identidad confirmada y unidad funcional: queda pendiente que ADMIN_ACTIVOS_TI registre la nueva placa.',
               metodoConfirmacion: respuestas.metodoConfirmacion,
               accionesPendientes: [AccionPendiente.REGISTRAR_NUEVA_PLACA],
+              idSolicitudReplaqueteo: solicitudReplaqueteo.id,
             },
           },
         });
         return {
           clasificacion: ClasificacionMovimiento.SIN_PLACA_CONFIRMADA,
-          solicitudesGeneradas: [],
+          solicitudesGeneradas: [solicitudReplaqueteo],
           estadoFinal: EstadoActivo.EN_REVISION,
           accionesPendientes: [AccionPendiente.REGISTRAR_NUEVA_PLACA],
           placaCambiada: null,
@@ -1048,43 +1059,32 @@ export class AsignacionesService {
       throw new BadRequestException('La devolución no tiene el registro de inspección esperado; no se puede completar el replaquetado.');
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      // Se reclama la devolución con un update condicional: dos administradores registrando placas
-      // distintas a la vez no pueden ganar los dos.
-      const reclamada = await tx.asignacion.updateMany({
-        where: { id: asignacionId, placaNueva: null },
-        data: { placaAnterior: asignacion.activo.numeroActivo, placaNueva: placa, idUsuarioPlaca: usuarioId, fechaCambioPlaca: new Date() },
+    // Si la devolución ya abrió su solicitud REPLAQUETEO (lo normal), el atajo del administrador la
+    // aprueba: así no queda una solicitud pendiente de una unidad que ya tiene placa.
+    const pendiente = await this.solicitudesService.buscarReplaqueteoPendienteDeAsignacion(asignacionId);
+    if (pendiente) {
+      await this.solicitudesService.aprobar(pendiente.id, usuarioId, {
+        placa,
+        observacionesRespuesta: 'Placa registrada desde la devolución.',
       });
-      if (reclamada.count === 0) throw new BadRequestException('Esta devolución ya fue replaquetada.');
+      return this.obtenerInformeDevolucion(asignacionId);
+    }
 
+    // Devoluciones anteriores a la solicitud automática: no hay solicitud abierta, se registra y se
+    // aplica directo (el atajo deja igualmente una solicitud ya aprobada).
+    await this.prisma.$transaction(async (tx) => {
       await this.aplicarReplaqueteoEnLaMismaFila(tx, asignacion.activo, asignacion.activo.estado.nombreEstado, placa, usuarioId, {
         idAsignacion: asignacionId,
         tipoMovimiento: TipoMovimiento.DEVOLUCION,
         codigoOperacion: asignacion.codigoOperacion,
       });
-
-      const decisionBase = {
-        resultado: checklist.decision.resultado,
-        estadoFinal: EstadoActivo.DISPONIBLE,
-        accionesPendientes: [] as AccionPendiente[],
-      };
-      const decision: DecisionDevolucion = {
-        ...decisionBase,
-        observacionesGeneradas: generarObservaciones(checklist.respuestas, {
-          placaEsperada: asignacion.activo.numeroActivo,
-          placaRecibida: checklist.respuestas.numeroPlaca,
-          placaCoincide: false,
-          placaNueva: placa,
-          decision: decisionBase,
-        }),
-      };
-      await tx.asignacion.update({
-        where: { id: asignacionId },
-        data: {
-          checklistDevolucion: { ...checklist, decision } as unknown as Prisma.InputJsonValue,
-          observacionesDevolucion: decision.observacionesGeneradas,
-        },
+      const cerrada = await cerrarPendienteDeReplaqueteo(tx, {
+        asignacionId,
+        placaAnterior: asignacion.activo.numeroActivo,
+        placa,
+        usuarioId,
       });
+      if (!cerrada) throw new BadRequestException('Esta devolución ya fue replaquetada.');
     });
 
     return this.obtenerInformeDevolucion(asignacionId);

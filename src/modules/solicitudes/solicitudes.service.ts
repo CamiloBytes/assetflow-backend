@@ -8,6 +8,7 @@ import { NotificacionesService } from '../notificaciones/notificaciones.service'
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
+import { cerrarPendienteDeReplaqueteo } from '../asignaciones/devolucion/replaqueteo-devolucion';
 import { aplicarReplaqueteoEnFila } from './replaqueteo.util';
 
 // En Etapa 1 el aprobador es siempre el Administrador de Activos de TI.
@@ -24,6 +25,15 @@ const ROLES_ADMIN_ACTIVO = [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA]
  * se apruebe la solicitud a sí mismo. */
 function requiereAprobacionNivel1(rol: RolNombre): boolean {
   return rol === RolNombre.TECNICO;
+}
+
+/**
+ * ¿Esta solicitud pasa por el visto bueno de TECNICO_II antes de llegar al administrador? Las que
+ * genera una devolución irregular sí; el REPLAQUETEO no: es esperar la placa del área y solo
+ * ADMIN_ACTIVOS_TI la entrega al aprobar, aunque nazca de una devolución.
+ */
+function requiereNivel1(s: { idAsignacionOrigen: number | null; tipoSolicitud: TipoSolicitud }): boolean {
+  return s.idAsignacionOrigen !== null && s.tipoSolicitud !== TipoSolicitud.REPLAQUETEO;
 }
 
 function esAdminActivo(rol: RolNombre): boolean {
@@ -144,6 +154,42 @@ export class SolicitudesService {
         placaNueva: data.placaNueva,
         idAsignacionOrigen: data.idAsignacionOrigen,
       },
+    });
+  }
+
+  /**
+   * Abre, dentro de la transacción del llamador, el REPLAQUETEO que nace de una devolución sin placa
+   * (identidad confirmada y funcional). Siempre nace PENDIENTE y sin nivel 1, sea cual sea el rol de
+   * quien registró la devolución: la placa es del área encargada y solo la entrega al aprobar
+   * ADMIN_ACTIVOS_TI. Queda atada a la asignación para poder cerrar el pendiente de la devolución.
+   */
+  async crearReplaqueteoPendienteTx(
+    tx: Prisma.TransactionClient,
+    data: { idActivo: number; idUsuario: number; placaAnterior: string; motivo: string; idAsignacionOrigen: number },
+  ) {
+    const solicitud = await tx.solicitud.create({
+      data: {
+        idActivo: data.idActivo,
+        idUsuarioSolicita: data.idUsuario,
+        tipoSolicitud: TipoSolicitud.REPLAQUETEO,
+        motivo: data.motivo,
+        placaAnterior: data.placaAnterior,
+        idAsignacionOrigen: data.idAsignacionOrigen,
+      },
+    });
+    await this.notificaciones.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, {
+      tipo: 'SOLICITUD_PENDIENTE_FINAL',
+      titulo: 'Replaqueteo pendiente: falta registrar una placa',
+      mensaje: data.motivo,
+      datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: TipoSolicitud.REPLAQUETEO },
+    });
+    return solicitud;
+  }
+
+  /** El REPLAQUETEO pendiente que abrió una devolución, si lo hay (devoluciones viejas no lo tienen). */
+  buscarReplaqueteoPendienteDeAsignacion(idAsignacion: number) {
+    return this.prisma.solicitud.findFirst({
+      where: { idAsignacionOrigen: idAsignacion, tipoSolicitud: TipoSolicitud.REPLAQUETEO, estadoSolicitud: EstadoSolicitud.PENDIENTE },
     });
   }
 
@@ -287,7 +333,7 @@ export class SolicitudesService {
   async aprobarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto) {
     const solicitud = await this.prisma.solicitud.findUnique({ where: { id: solicitudId } });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
-    if (!solicitud.idAsignacionOrigen) {
+    if (!requiereNivel1(solicitud)) {
       throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
     }
     if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
@@ -325,7 +371,7 @@ export class SolicitudesService {
       include: { activo: true, usuarioSolicita: true },
     });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
-    if (!solicitud.idAsignacionOrigen) {
+    if (!requiereNivel1(solicitud)) {
       throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
     }
     if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
@@ -399,12 +445,12 @@ export class SolicitudesService {
     // Las solicitudes generadas por una devolución (idAsignacionOrigen != null) exigen que
     // TECNICO_II ya haya dado el visto bueno de primer nivel antes de que el Administrador de
     // Activos pueda resolverlas de forma final.
-    if (solicitud.idAsignacionOrigen && solicitud.estadoSolicitud === EstadoSolicitud.PENDIENTE) {
+    if (requiereNivel1(solicitud) && solicitud.estadoSolicitud === EstadoSolicitud.PENDIENTE) {
       throw new ForbiddenException(
         'Esta solicitud requiere primero la aprobación de primer nivel (TECNICO_II) — ver PATCH /solicitudes/:id/aprobar-nivel1',
       );
     }
-    const estadoResoluble = solicitud.idAsignacionOrigen ? EstadoSolicitud.APROBADA_NIVEL_1 : EstadoSolicitud.PENDIENTE;
+    const estadoResoluble = requiereNivel1(solicitud) ? EstadoSolicitud.APROBADA_NIVEL_1 : EstadoSolicitud.PENDIENTE;
     if (solicitud.estadoSolicitud !== estadoResoluble) {
       throw new BadRequestException('Esta solicitud ya fue resuelta anteriormente');
     }
@@ -433,6 +479,15 @@ export class SolicitudesService {
           usuarioId: usuarioAprobadorId,
           idSolicitud: solicitud.id,
         });
+        // Si nació de una devolución sin placa, el informe de esa devolución deja de decir "pendiente".
+        if (solicitud.idAsignacionOrigen) {
+          await cerrarPendienteDeReplaqueteo(tx, {
+            asignacionId: solicitud.idAsignacionOrigen,
+            placaAnterior: solicitud.activo.numeroActivo,
+            placa: placa!,
+            usuarioId: usuarioAprobadorId,
+          });
+        }
       } else if (decision === EstadoSolicitud.APROBADA) {
         await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, solicitud.idActivo);
       }
@@ -475,6 +530,7 @@ export class SolicitudesService {
     const where: Prisma.SolicitudWhereInput = {
       OR: [
         { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
+        { estadoSolicitud: EstadoSolicitud.PENDIENTE, tipoSolicitud: TipoSolicitud.REPLAQUETEO },
         { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
       ],
     };
@@ -493,7 +549,11 @@ export class SolicitudesService {
 
   /** Cola accionable por TECNICO_II: solicitudes generadas por una devolución, sin resolver aún. */
   findPendientesNivel1(q?: PaginacionQuery) {
-    const where: Prisma.SolicitudWhereInput = { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: { not: null } };
+    const where: Prisma.SolicitudWhereInput = {
+      estadoSolicitud: EstadoSolicitud.PENDIENTE,
+      idAsignacionOrigen: { not: null },
+      tipoSolicitud: { not: TipoSolicitud.REPLAQUETEO },
+    };
     return paginarConsulta(
       q,
       () => this.prisma.solicitud.count({ where }),

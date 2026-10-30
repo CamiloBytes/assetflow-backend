@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { asignacionDevueltaConCuestionario } from '../asignaciones/devolucion/informe-devolucion.test-util';
 import { SolicitudesService } from './solicitudes.service';
 
 /** Fake Prisma en memoria: solo el subconjunto que usan aprobar/rechazar (los dos niveles). */
@@ -16,6 +17,21 @@ class FakePrisma {
   );
 
   private nextSolicitudId = 100;
+  asignaciones = new Map<number, any>();
+
+  asignacion = {
+    findUnique: async ({ where }: any) => this.asignaciones.get(where.id) ?? null,
+    updateMany: async ({ where, data }: any) => {
+      const a = this.asignaciones.get(where.id);
+      if (!a || (where.placaNueva === null && a.placaNueva)) return { count: 0 };
+      Object.assign(a, data);
+      return { count: 1 };
+    },
+    update: async ({ where, data }: any) => {
+      Object.assign(this.asignaciones.get(where.id), data);
+      return this.asignaciones.get(where.id);
+    },
+  };
 
   private conEstado(activo: any) {
     if (!activo) return null;
@@ -326,5 +342,92 @@ describe('SolicitudesService — REPLAQUETEO (la unidad espera una placa del ár
     expect(r.estadoSolicitud).toBe('RECHAZADA');
     expect(prisma.estadoDe(1)).toBe('EN_REVISION');
     expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+  });
+});
+
+
+describe('SolicitudesService — REPLAQUETEO que nace de una devolución sin placa', () => {
+  const devolucionPendiente = (prisma: FakePrisma) =>
+    prisma.asignaciones.set(
+      10,
+      asignacionDevueltaConCuestionario(
+        { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any },
+        { resultado: 'SIN_PLACA_CONFIRMADA' as any, estadoFinal: 'EN_REVISION' as any },
+      ),
+    );
+
+  it('se crea PENDIENTE, atada a la devolución y avisando al administrador', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    const notificaciones = { notificarUsuario: jest.fn(), notificarRol: jest.fn() };
+    const service = new SolicitudesService(prisma as any, { enviar: jest.fn() } as any, notificaciones as any);
+
+    const s = await service.crearReplaqueteoPendienteTx(prisma as any, {
+      idActivo: 1,
+      idUsuario: 7,
+      placaAnterior: 'DIA-001',
+      motivo: 'Sin placa, falta la del área',
+      idAsignacionOrigen: 10,
+    });
+
+    expect(s).toMatchObject({ tipoSolicitud: 'REPLAQUETEO', estadoSolicitud: 'PENDIENTE', idAsignacionOrigen: 10, placaAnterior: 'DIA-001' });
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.objectContaining({ tipo: 'SOLICITUD_PENDIENTE_FINAL' }));
+  });
+
+  it('NO pasa por nivel 1: el administrador la aprueba directo, y TECNICO_II no la ve ni la aprueba', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    devolucionPendiente(prisma);
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', idAsignacionOrigen: 10, placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await expect(service.aprobarNivel1(1, 50, {})).rejects.toThrow(/no requiere aprobación de primer nivel/);
+    await expect(service.rechazarNivel1(1, 50, {})).rejects.toThrow(BadRequestException);
+
+    await expect(service.aprobar(1, 9, { placa: 'DIA-200' })).resolves.toMatchObject({ estadoSolicitud: 'APROBADA' });
+  });
+
+  it('al aprobarla, cierra el pendiente de la devolución: el informe deja de decir "pendiente"', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    devolucionPendiente(prisma);
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', idAsignacionOrigen: 10, placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await service.aprobar(1, 9, { placa: 'DIA-200' });
+
+    const asignacion = prisma.asignaciones.get(10);
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-200');
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+    expect(asignacion).toMatchObject({ placaAnterior: 'DIA-001', placaNueva: 'DIA-200', idUsuarioPlaca: 9 });
+    expect(asignacion.checklistDevolucion.decision).toMatchObject({ estadoFinal: 'DISPONIBLE', accionesPendientes: [] });
+    expect(asignacion.observacionesDevolucion).toContain('nueva placa DIA-200');
+  });
+
+  it('conservar la misma placa también cierra el pendiente', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    devolucionPendiente(prisma);
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', idAsignacionOrigen: 10, placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await service.aprobar(1, 9, { placa: 'DIA-001' });
+
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+    expect(prisma.asignaciones.get(10).placaNueva).toBe('DIA-001');
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+  });
+
+  it('rechazarla deja la unidad EN_REVISION y la devolución pendiente', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    devolucionPendiente(prisma);
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', idAsignacionOrigen: 10, placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await service.rechazar(1, 9, { observacionesRespuesta: 'el área aún no tiene placas' });
+
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+    expect(prisma.asignaciones.get(10).placaNueva).toBeNull();
   });
 });

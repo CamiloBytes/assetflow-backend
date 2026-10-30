@@ -140,6 +140,9 @@ class FakePrisma {
 function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
   const solicitudesServiceMock = {
     registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
+    crearReplaqueteoPendienteTx: jest.fn(async (_tx: any, data: any) => ({ id: 901, tipoSolicitud: 'REPLAQUETEO', idActivo: data.idActivo })),
+    buscarReplaqueteoPendienteDeAsignacion: jest.fn(async () => null as any),
+    aprobar: jest.fn(async () => ({})),
     crearParaTx: jest.fn(async (_tx: any, data: any) => {
       const solicitud = { id: solicitudesCreadas.length + 1, estadoSolicitud: 'PENDIENTE', ...data };
       solicitudesCreadas.push(solicitud);
@@ -321,9 +324,34 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       expect(prisma.estadoDe(1)).not.toBe('DISPONIBLE');
       expect(r.accionesPendientes).toEqual(['REGISTRAR_NUEVA_PLACA']);
       expect(r.permisosRequeridos).toEqual({ REGISTRAR_NUEVA_PLACA: ['ADMIN_ACTIVOS_TI'] });
-      expect(solicitudes).toHaveLength(0);
+      expect(solicitudes).toHaveLength(0); // ni baja ni descuento
       expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001'); // la placa no se tocó
       expect(prisma.historial.some((h) => h.accion === 'DEVOLUCION_PENDIENTE_REPLAQUETADO')).toBe(true);
+    });
+
+    it('5b. ...y abre una solicitud REPLAQUETEO atada a la devolución (sin nivel 1), que se informa en la respuesta', async () => {
+      const { prisma, service, solicitudesServiceMock } = armar();
+
+      const r = await service.devolver(10, sinPlaca(CONFIRMADA_POR_SERIAL), 7, RolNombre.TECNICO);
+
+      expect(solicitudesServiceMock.crearReplaqueteoPendienteTx).toHaveBeenCalledTimes(1);
+      expect(solicitudesServiceMock.crearReplaqueteoPendienteTx.mock.calls[0][1]).toMatchObject({
+        idActivo: 1,
+        idUsuario: 7,
+        placaAnterior: 'DIA-001',
+        idAsignacionOrigen: 10,
+      });
+      expect(r.solicitudesGeneradas).toEqual([{ id: 901, tipoSolicitud: 'REPLAQUETEO', idActivo: 1 }]);
+      expect(prisma.historial.find((h) => h.accion === 'DEVOLUCION_PENDIENTE_REPLAQUETADO').detalles.idSolicitudReplaqueteo).toBe(901);
+    });
+
+    it('5c. con ADMIN_ACTIVOS_TI y nuevaPlaca NO se abre la solicitud pendiente (se registra ya aprobada)', async () => {
+      const { service, solicitudesServiceMock } = armar();
+
+      await service.devolver(10, sinPlaca({ ...CONFIRMADA_POR_SERIAL, nuevaPlaca: 'DIA-100' }), 5, RolNombre.ADMIN_ACTIVOS_TI);
+
+      expect(solicitudesServiceMock.crearReplaqueteoPendienteTx).not.toHaveBeenCalled();
+      expect(solicitudesServiceMock.registrarReplaqueteoAprobadoTx).toHaveBeenCalledTimes(1);
     });
 
     it('sin placa + identidad confirmada pero NO funcional -> baja/descuento, sin replaquetado pendiente', async () => {
@@ -461,6 +489,18 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
         expect(informe.placa.cambiadaPor).toEqual({ id: 5, nombre: 'Admin Activos' });
         expect(informe.placa.fechaCambio).toBeInstanceOf(Date);
         expect(informe.observacionesGeneradas).toContain('nueva placa DIA-200');
+      });
+
+      it('si la devolución abrió su solicitud REPLAQUETEO, el atajo la APRUEBA (no deja una pendiente ni crea otra)', async () => {
+        const { prisma, service, solicitudesServiceMock } = await devolucionPendiente();
+        solicitudesServiceMock.buscarReplaqueteoPendienteDeAsignacion.mockResolvedValueOnce({ id: 77 });
+
+        await service.registrarNuevaPlaca(10, ' DIA-200 ', 5, RolNombre.ADMIN_ACTIVOS_TI);
+
+        expect(solicitudesServiceMock.aprobar).toHaveBeenCalledWith(77, 5, expect.objectContaining({ placa: 'DIA-200' }));
+        expect(solicitudesServiceMock.registrarReplaqueteoAprobadoTx).not.toHaveBeenCalled();
+        // La aprobación (SolicitudesService) es quien aplica la placa; aquí no se renombra por su cuenta.
+        expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
       });
 
       it.each([RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_SISTEMA, RolNombre.INVITADO])(

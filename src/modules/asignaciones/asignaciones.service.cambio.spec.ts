@@ -158,6 +158,8 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
   };
   const solicitudesMock = {
     registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
+    crearReplaqueteoPendienteTx: jest.fn(async (_tx: any, data: any) => ({ id: 901, tipoSolicitud: 'REPLAQUETEO', idActivo: data.idActivo })),
+    buscarReplaqueteoPendienteDeAsignacion: jest.fn(async () => null),
     crearParaTx: jest.fn(async (_tx: any, data: any) => {
       const solicitud = { id: solicitudesCreadas.length + 1, estadoSolicitud: 'PENDIENTE', ...data };
       solicitudesCreadas.push(solicitud);
