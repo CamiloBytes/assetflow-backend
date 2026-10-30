@@ -118,6 +118,51 @@ export class SolicitudesService {
     }
   }
 
+  /**
+   * Efecto de aprobar un REPLAQUETEO: la unidad queda DISPONIBLE con la placa que entregó el área
+   * (`placa`), que puede ser una nueva o la misma que ya tenía. Es siempre la MISMA fila: es la
+   * misma unidad física y conserva todo su historial. Si estaba DADO_DE_BAJA se reactiva; esta es
+   * la única vía que revierte una baja, y exige un ADMIN_ACTIVOS_TI y deja rastro completo.
+   */
+  private async aplicarReplaqueteo(
+    tx: Prisma.TransactionClient,
+    solicitud: { id: number; idActivo: number },
+    activo: { numeroActivo: string; estado: { nombreEstado: EstadoActivo } },
+    placa: string,
+    usuarioId: number,
+  ): Promise<void> {
+    if (activo.estado.nombreEstado === EstadoActivo.ASIGNADO) {
+      throw new BadRequestException('El activo está asignado a un empleado: no se puede replaquetear mientras lo tenga.');
+    }
+    const cambiaPlaca = placa !== activo.numeroActivo;
+    if (cambiaPlaca) {
+      const enUso = await tx.activo.findUnique({ where: { numeroActivo: placa } });
+      if (enUso) throw new BadRequestException(`La placa "${placa}" ya está en uso por otro activo.`);
+    }
+
+    const reactivada = activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA;
+    const estadoDisponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
+    await tx.activo.update({
+      where: { id: solicitud.idActivo },
+      data: { idEstado: estadoDisponible.id, ...(cambiaPlaca ? { numeroActivo: placa } : {}) },
+    });
+
+    await tx.historialActivo.create({
+      data: {
+        idActivo: solicitud.idActivo,
+        idUsuario: usuarioId,
+        accion: 'REPLAQUETEO',
+        detalles: {
+          idSolicitud: solicitud.id,
+          placaAnterior: activo.numeroActivo,
+          placaNueva: placa,
+          conservaPlaca: !cambiaPlaca,
+          reactivadaDeBaja: reactivada,
+        },
+      },
+    });
+  }
+
   async create(dto: CreateSolicitudDto, usuarioId: number) {
     const activo = await this.prisma.activo.findUnique({
       where: { id: dto.idActivo },
@@ -125,15 +170,29 @@ export class SolicitudesService {
     });
     if (!activo) throw new NotFoundException('Activo no encontrado');
 
-    if (activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
+    const esReplaqueteo = dto.tipoSolicitud === TipoSolicitud.REPLAQUETEO;
+    // Una unidad dada de baja que reaparece es justamente el caso del replaqueteo: es la única
+    // solicitud que admite sobre ella.
+    if (activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA && !esReplaqueteo) {
       throw new BadRequestException('El activo ya está dado de baja, no admite nuevas solicitudes');
     }
+    if (esReplaqueteo && activo.estado.nombreEstado === EstadoActivo.ASIGNADO) {
+      throw new BadRequestException('El activo está asignado a un empleado: devuélvelo antes de pedir su replaqueteo.');
+    }
 
+    // El replaqueteo convive con otras solicitudes (p. ej. la baja de la misma unidad): solo se
+    // impide duplicarlo con otro replaqueteo pendiente.
     const solicitudExistente = await this.prisma.solicitud.findFirst({
-      where: { idActivo: dto.idActivo, estadoSolicitud: EstadoSolicitud.PENDIENTE },
+      where: {
+        idActivo: dto.idActivo,
+        estadoSolicitud: EstadoSolicitud.PENDIENTE,
+        tipoSolicitud: esReplaqueteo ? TipoSolicitud.REPLAQUETEO : { not: TipoSolicitud.REPLAQUETEO },
+      },
     });
     if (solicitudExistente) {
-      throw new BadRequestException('Ya existe una solicitud pendiente para este activo');
+      throw new BadRequestException(
+        esReplaqueteo ? 'Ya existe una solicitud de replaqueteo pendiente para este activo' : 'Ya existe una solicitud pendiente para este activo',
+      );
     }
 
     const solicitud = await this.prisma.$transaction(async (tx) => {
@@ -143,15 +202,23 @@ export class SolicitudesService {
           idUsuarioSolicita: usuarioId,
           tipoSolicitud: dto.tipoSolicitud,
           motivo: dto.motivo,
+          placaAnterior: esReplaqueteo ? activo.numeroActivo : undefined,
         },
       });
+
+      // Mientras espera la placa la unidad no puede asignarse: queda en revisión. Una dada de baja
+      // se deja como está hasta que se apruebe.
+      if (esReplaqueteo && activo.estado.nombreEstado === EstadoActivo.DISPONIBLE) {
+        const estadoRevision = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.EN_REVISION } });
+        await tx.activo.update({ where: { id: dto.idActivo }, data: { idEstado: estadoRevision.id } });
+      }
 
       await tx.historialActivo.create({
         data: {
           idActivo: dto.idActivo,
           idUsuario: usuarioId,
           accion: `SOLICITUD_${dto.tipoSolicitud}`,
-          detalles: { idSolicitud: nueva.id, motivo: dto.motivo },
+          detalles: { idSolicitud: nueva.id, motivo: dto.motivo, ...(esReplaqueteo ? { placaActual: activo.numeroActivo } : {}) },
         },
       });
 
@@ -293,9 +360,16 @@ export class SolicitudesService {
   ) {
     const solicitud = await this.prisma.solicitud.findUnique({
       where: { id: solicitudId },
-      include: { activo: true, usuarioSolicita: true },
+      include: { activo: { include: { estado: true } }, usuarioSolicita: true },
     });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+
+    // Aprobar un replaqueteo es entregar la placa: sin ella no hay nada que aplicar.
+    const placa = dto.placa?.trim();
+    const aprobandoReplaqueteo = solicitud.tipoSolicitud === TipoSolicitud.REPLAQUETEO && decision === EstadoSolicitud.APROBADA;
+    if (aprobandoReplaqueteo && !placa) {
+      throw new BadRequestException('Para aprobar un replaqueteo envía "placa": la nueva, o la misma si el área confirma que la conserva.');
+    }
 
     // Las solicitudes generadas por una devolución (idAsignacionOrigen != null) exigen que
     // TECNICO_II ya haya dado el visto bueno de primer nivel antes de que el Administrador de
@@ -318,12 +392,16 @@ export class SolicitudesService {
           idUsuarioAprueba: usuarioAprobadorId,
           fechaRespuesta: new Date(),
           observacionesRespuesta: dto.observacionesRespuesta,
+          ...(aprobandoReplaqueteo ? { placaNueva: placa } : {}),
         },
       });
 
       // Si se aprueba BAJA -> DADO_DE_BAJA; si se aprueba REVISION -> vuelve a DISPONIBLE
       // (ver aplicarEfectoAprobacion, compartido con la auto-aprobación de crearParaTx()).
-      if (decision === EstadoSolicitud.APROBADA) {
+      // Un REPLAQUETEO rechazado no toca la unidad: sigue donde estaba (EN_REVISION) con la observación.
+      if (aprobandoReplaqueteo) {
+        await this.aplicarReplaqueteo(tx, solicitud, solicitud.activo, placa!, usuarioAprobadorId);
+      } else if (decision === EstadoSolicitud.APROBADA) {
         await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, solicitud.idActivo);
       }
 

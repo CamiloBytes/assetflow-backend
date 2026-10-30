@@ -15,7 +15,20 @@ class FakePrisma {
     ]),
   );
 
+  private nextSolicitudId = 100;
+
+  private conEstado(activo: any) {
+    if (!activo) return null;
+    return { ...activo, estado: [...this.estadosPorNombre.values()].find((e) => e.id === activo.idEstado) };
+  }
+
   activo = {
+    findUnique: async ({ where }: any) =>
+      this.conEstado(
+        where.id !== undefined
+          ? this.activos.get(where.id)
+          : [...this.activos.values()].find((a) => a.numeroActivo === where.numeroActivo),
+      ),
     update: async ({ where, data }: any) => {
       const activo = this.activos.get(where.id);
       Object.assign(activo, data);
@@ -38,11 +51,23 @@ class FakePrisma {
       if (include?.activo || include?.usuarioSolicita) {
         return {
           ...solicitud,
-          activo: this.activos.get(solicitud.idActivo),
+          activo: this.conEstado(this.activos.get(solicitud.idActivo)),
           usuarioSolicita: { id: solicitud.idUsuarioSolicita, email: 'tecnico@test.com' },
         };
       }
       return solicitud;
+    },
+    findFirst: async ({ where }: any) =>
+      [...this.solicitudes.values()].find(
+        (x) =>
+          x.idActivo === where.idActivo &&
+          x.estadoSolicitud === where.estadoSolicitud &&
+          (where.tipoSolicitud?.not ? x.tipoSolicitud !== where.tipoSolicitud.not : x.tipoSolicitud === where.tipoSolicitud),
+      ) ?? null,
+    create: async ({ data }: any) => {
+      const nueva = { id: this.nextSolicitudId++, estadoSolicitud: 'PENDIENTE', idAsignacionOrigen: null, ...data };
+      this.solicitudes.set(nueva.id, nueva);
+      return nueva;
     },
     update: async ({ where, data }: any) => {
       const solicitud = this.solicitudes.get(where.id);
@@ -175,5 +200,131 @@ describe('SolicitudesService — aprobación en dos niveles (Solicitudes generad
     const service = crearService(prisma);
 
     await expect(service.aprobarNivel1(1, 50, {})).rejects.toThrow(BadRequestException);
+  });
+});
+
+
+describe('SolicitudesService — REPLAQUETEO (la unidad espera una placa del área)', () => {
+  const pedir = (service: SolicitudesService, idActivo: number) =>
+    service.create({ idActivo, tipoSolicitud: 'REPLAQUETEO' as any, motivo: 'Sin placa, el área debe entregar una' }, 7);
+
+  it('al pedirlo, una unidad DISPONIBLE pasa a EN_REVISION y se guarda la placa actual', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 1 });
+    const service = crearService(prisma);
+
+    const s = await pedir(service, 1);
+
+    expect(s).toMatchObject({ tipoSolicitud: 'REPLAQUETEO', estadoSolicitud: 'PENDIENTE', placaAnterior: 'DIA-001' });
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+  });
+
+  it('se puede pedir sobre una unidad DADO_DE_BAJA (reaparición), que sigue dada de baja mientras espera', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 4 });
+    const service = crearService(prisma);
+
+    await pedir(service, 1);
+
+    expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
+  });
+
+  it('no se pide sobre una unidad ASIGNADA ni se duplica con otro replaqueteo pendiente', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 2 });
+    prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', idEstado: 5 });
+    const service = crearService(prisma);
+
+    await expect(pedir(service, 1)).rejects.toThrow(/asignado/);
+    await pedir(service, 2);
+    await expect(pedir(service, 2)).rejects.toThrow(/replaqueteo pendiente/);
+  });
+
+  it('convive con una BAJA pendiente de la misma unidad', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 5 });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'BAJA' });
+    const service = crearService(prisma);
+
+    await expect(pedir(service, 1)).resolves.toMatchObject({ tipoSolicitud: 'REPLAQUETEO' });
+  });
+
+  it('aprobar exige la placa', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO' });
+    const service = crearService(prisma);
+
+    await expect(service.aprobar(1, 9, {})).rejects.toThrow(/placa/);
+    await expect(service.aprobar(1, 9, { placa: '   ' })).rejects.toThrow(BadRequestException);
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+  });
+
+  it('aprobar con una placa NUEVA renombra la misma fila y la deja DISPONIBLE', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    const r = await service.aprobar(1, 9, { placa: ' DIA-900 ' });
+
+    expect(r).toMatchObject({ estadoSolicitud: 'APROBADA', placaNueva: 'DIA-900' });
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-900');
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+    expect(prisma.historial.find((h) => h.accion === 'REPLAQUETEO').detalles).toMatchObject({
+      placaAnterior: 'DIA-001',
+      placaNueva: 'DIA-900',
+      conservaPlaca: false,
+      reactivadaDeBaja: false,
+    });
+  });
+
+  it('aprobar con la MISMA placa no la cambia y deja la unidad DISPONIBLE', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await service.aprobar(1, 9, { placa: 'DIA-001' });
+
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+    expect(prisma.historial.find((h) => h.accion === 'REPLAQUETEO').detalles.conservaPlaca).toBe(true);
+  });
+
+  it('aprobar sobre una unidad DADO_DE_BAJA la reactiva (misma fila, con su historial)', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 4 });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await service.aprobar(1, 9, { placa: 'DIA-001' });
+
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+    expect(prisma.historial.find((h) => h.accion === 'REPLAQUETEO').detalles.reactivadaDeBaja).toBe(true);
+  });
+
+  it('una placa que ya usa otro activo se rechaza y no cambia nada', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.seedActivo({ id: 2, numeroActivo: 'DIA-050', idEstado: 1 });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    await expect(service.aprobar(1, 9, { placa: 'DIA-050' })).rejects.toThrow(/ya está en uso/);
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+  });
+
+  it('rechazar el replaqueteo deja la unidad EN_REVISION, con la observación', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'REPLAQUETEO', placaAnterior: 'DIA-001' });
+    const service = crearService(prisma);
+
+    const r = await service.rechazar(1, 9, { observacionesRespuesta: 'el área aún no tiene placas' });
+
+    expect(r.estadoSolicitud).toBe('RECHAZADA');
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
   });
 });

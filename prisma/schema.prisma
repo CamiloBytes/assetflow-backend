@@ -30,6 +30,7 @@ enum TipoSolicitud {
   BAJA
   DESCUENTO
   REVISION // decide si un activo EN_REVISION vuelve a DISPONIBLE o se maneja de otra forma
+  REPLAQUETEO // la unidad espera una placa del área encargada; al aprobarla ADMIN_ACTIVOS_TI registra la placa (nueva o la misma)
 }
 
 enum EstadoSolicitud {
@@ -608,6 +609,12 @@ model Solicitud {
   fechaSolicitud         DateTime        @default(now()) @map("fecha_solicitud")
   fechaRespuesta         DateTime?       @map("fecha_respuesta") // decisión FINAL (nivel único, o nivel 2 si hubo nivel 1)
   observacionesRespuesta String?         @map("observaciones_respuesta")
+
+  // Solo REPLAQUETEO: placa que tenía la unidad al pedirlo y placa con la que quedó al aprobarlo
+  // (iguales cuando el área confirma que conserva la misma). Null en los demás tipos o mientras
+  // está pendiente.
+  placaAnterior          String?         @map("placa_anterior")
+  placaNueva             String?         @map("placa_nueva")
 
   // --- Aprobación en dos niveles (solo cuando idAsignacionOrigen != null) ---
   // Si esta Solicitud fue generada automáticamente por una devolución irregular

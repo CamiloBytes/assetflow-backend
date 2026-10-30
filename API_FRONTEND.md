@@ -1122,9 +1122,11 @@ PENDIENTE ──(TECNICO_II aprueba)──> APROBADA_NIVEL_1 ──(ADMIN_ACTIVO
 ```json
 { "idActivo": 7854, "tipoSolicitud": "BAJA", "motivo": "Diadema con daño físico irreparable" }
 ```
-`tipoSolicitud`: `"BAJA"`, `"DESCUENTO"` o `"REVISION"` (este último, en la práctica, solo lo
-genera automáticamente una devolución — ver sección 12). `motivo` mínimo 10 caracteres. `400` si
-el activo ya está `DADO_DE_BAJA`, o si ya existe una solicitud `PENDIENTE` para ese activo. Envía
+`tipoSolicitud`: `"BAJA"`, `"DESCUENTO"`, `"REVISION"` (este último, en la práctica, solo lo
+genera automáticamente una devolución — ver sección 12) o `"REPLAQUETEO"` (ver abajo). `motivo`
+mínimo 10 caracteres. `400` si el activo ya está `DADO_DE_BAJA` (salvo `REPLAQUETEO`), o si ya
+existe una solicitud `PENDIENTE` para ese activo (el `REPLAQUETEO` solo choca con otro
+`REPLAQUETEO` pendiente; convive con una `BAJA`). Envía
 un correo de notificación al administrador de activos TI. Las solicitudes creadas aquí siempre
 son de un solo nivel (`idAsignacionOrigen` queda `null`).
 
@@ -1145,6 +1147,29 @@ reaparece después, ver `POST /diademas/:id/reaparicion` en la sección 20, que 
 nueva en vez de revivir esta). Si se **aprueba** una `REVISION`, el activo pasa a `DISPONIBLE`.
 Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
 
+#### `REPLAQUETEO` — la unidad espera una placa del área encargada
+
+Se pide con `POST /solicitudes` (`tipoSolicitud: "REPLAQUETEO"`) cuando una unidad necesita
+placa: la placa no se puede leer, o una unidad ya dada de baja reapareció. Se admite sobre
+unidades `DISPONIBLE`, `EN_REVISION` o `DADO_DE_BAJA` (`400` si está `ASIGNADA`). Una `DISPONIBLE`
+pasa a `EN_REVISION` mientras espera, para que no se pueda asignar; una `DADO_DE_BAJA` sigue así
+hasta que se apruebe. La solicitud guarda `placaAnterior` (la que tiene al pedirlo).
+
+Cuando el área entrega la placa, `ADMIN_ACTIVOS_TI` **aprueba** enviando `placa`, que puede ser
+**una nueva o la misma** que ya tenía:
+
+```json
+{ "placa": "DIA-900", "observacionesRespuesta": "Placa entregada por Compras" }
+```
+
+- `placa` es obligatoria al aprobar (`400` si falta). Si es distinta de la actual, no puede estar
+  en uso por otro activo (`400`).
+- Efecto: la **misma fila** queda `DISPONIBLE` con esa placa (conserva todo su historial) y la
+  solicitud guarda `placaNueva`. Si estaba `DADO_DE_BAJA`, **se reactiva**: es la única vía que
+  revierte una baja, solo por esta aprobación. Queda `REPLAQUETEO` en el historial con
+  `placaAnterior`, `placaNueva`, `conservaPlaca` y `reactivadaDeBaja`.
+- **Rechazar** no toca la unidad: sigue `EN_REVISION` (o `DADO_DE_BAJA`) con la observación.
+
 - `400` si la solicitud ya fue resuelta antes.
 - `403` si la solicitud tiene `idAsignacionOrigen` y todavía está `PENDIENTE` (le falta el nivel
   1) — usar primero `PATCH /solicitudes/:id/aprobar-nivel1`.
@@ -1158,7 +1183,7 @@ Solicitudes ya resueltas (`APROBADA` o `RECHAZADA`, también las rechazadas en n
 | Filtro | Ejemplo | Efecto |
 |---|---|---|
 | `estado` | `APROBADA` | Solo aprobadas o solo rechazadas (sin filtro, ambas) |
-| `tipo` | `BAJA`, `DESCUENTO`, `REVISION` | Tipo de solicitud |
+| `tipo` | `BAJA`, `DESCUENTO`, `REVISION`, `REPLAQUETEO` | Tipo de solicitud |
 | `desde` / `hasta` | `2026-09-01` | Rango de la fecha de resolución (`hasta` inclusive) |
 | `q` | `15281001-1873` | Número de activo, nombre o documento del colaborador |
 
@@ -1614,7 +1639,7 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA`, `EN_REVISION` |
 | `EstadoLaboral` | `ACTIVO`, `INACTIVO` |
 | `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
-| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION` |
+| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION`, `REPLAQUETEO` |
 | `EstadoSolicitud` | `PENDIENTE`, `APROBADA_NIVEL_1`, `APROBADA`, `RECHAZADA` |
 | `TipoMovimiento` | `ASIGNACION` (en la UI se rotula "Entrega"), `DEVOLUCION`, `CAMBIO` |
 | `TipoAfectacion` (tipos de daño físico, `tiposDanio`) | `CARCASA_ROTA`, `DIADEMA_ROTA`, `CABLE_DETERIORADO`, `ALMOHADILLAS_DETERIORADAS`, `MICROFONO_DANADO`, `CONECTOR_DANADO`, `OTRO` |
