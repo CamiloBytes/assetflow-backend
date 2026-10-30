@@ -27,6 +27,7 @@ import { ActasModule } from './modules/actas/actas.module';
 import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
 import { CasosUnidadAjenaModule } from './modules/casos-unidad-ajena/casos-unidad-ajena.module';
+import { IdentificacionesPendientesModule } from './modules/identificaciones-pendientes/identificaciones-pendientes.module';
 import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
 import { DiademasModule } from './modules/diademas/diademas.module';
@@ -69,6 +70,7 @@ import { MailModule } from './shared/mail/mail.module';
     ActasGeneradorModule,
     SolicitudesModule,
     CasosUnidadAjenaModule,
+    IdentificacionesPendientesModule,
     HistorialActivosModule,
     EstadisticasModule,
     DiademasModule,

@@ -820,8 +820,10 @@ funcional (siempre, obligatoria)
 placaVisible (siempre, obligatoria)
 ├─ true  → numeroPlaca (obligatoria)
 └─ false → identidadConfirmada (obligatoria)
-            └─ true → metodoConfirmacion (obligatoria; si OTRO_METODO → observacionMetodo)
-                      └─ solo si la unidad es funcional → nuevaPlaca (opcional, SOLO ADMIN_ACTIVOS_TI)
+            ├─ true → metodoConfirmacion (obligatoria; si OTRO_METODO → observacionMetodo)
+            │         ├─ si SERIAL → serialRecibido (obligatoria: se COMPARA con el registrado)
+            │         └─ solo si la unidad es funcional → nuevaPlaca (opcional, SOLO ADMIN_ACTIVOS_TI)
+            └─ false → descripcionUnidadRecibida (obligatoria) + serialObservado (opcional)
 
 observacionesDevolucion (opcional, complemento libre: nunca cambia el resultado)
 ```
@@ -853,6 +855,9 @@ observacionesDevolucion (opcional, complemento libre: nunca cambia el resultado)
 | `identidadConfirmada` | boolean | solo con `placaVisible=false` |
 | `metodoConfirmacion` | string | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
 | `observacionMetodo` | string | obligatoria con `OTRO_METODO` |
+| `serialRecibido` | string | obligatoria con `metodoConfirmacion=SERIAL`: se compara con el serial registrado (ver abajo) |
+| `descripcionUnidadRecibida` | string | obligatoria con `identidadConfirmada=false`: marca, modelo, color, señas. Es lo que luego permite comparar la unidad |
+| `serialObservado` | string | opcional con `identidadConfirmada=false`: el serial que se alcance a ver |
 | `nuevaPlaca` | string | **solo `ADMIN_ACTIVOS_TI`** (`403` para los demás) |
 | `observacionesDevolucion` | string | opcional |
 
@@ -879,7 +884,7 @@ se le explica qué le falta.
 | No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
 | Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Abre una solicitud **`REPLAQUETEO`** `PENDIENTE` (viene en `solicitudesGeneradas`; sin nivel 1: la aprueba `ADMIN_ACTIVOS_TI` con la placa, sección 13). `PATCH /asignaciones/:id/replaquetear` es el atajo del administrador y **aprueba esa misma solicitud**. |
-| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
+| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | **Sin baja ni descuento automáticos** (no hay evidencia de pérdida, solo de que no se sabe). Abre una **identificación pendiente** (sección 13) y `accionesPendientes: ["VALIDAR_IDENTIDAD"]`. La baja y el descuento solo proceden si la validación descarta que sea la unidad asignada. |
 | Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | Abre un **caso de revisión** (sección 13): la baja y el descuento esperan a que se resuelva. La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia, **salvo que siga asignada a otro empleado**, caso en que no se toca (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
 **Response 200:**
@@ -1305,6 +1310,78 @@ descuento pendientes se rechazan con una nota, y se abre una solicitud `REVISION
 asignada para que alguien defina dónde está y en qué estado queda. **El sistema no reasigna las
 unidades** (p. ej. en un intercambio): eso se hace con los flujos de asignación habituales.
 
+### Confirmar por SERIAL se verifica contra el inventario
+
+Cuando se confirma la identidad de una unidad sin placa con `metodoConfirmacion: "SERIAL"`, el
+backend **compara** `serialRecibido` con el serial registrado (sin distinguir mayúsculas). Ya no
+basta con declararlo:
+
+| El serial leído… | Resultado |
+|---|---|
+| es el de la unidad asignada | Identidad **verificada** (`verificacionSerial: "COINCIDE"` en el historial) |
+| la unidad asignada **no tiene serial** cargado | Se acepta lo declarado y queda anotado `NO_VERIFICABLE` (no había con qué contrastarlo) |
+| es el de **otra unidad registrada** | La unidad recibida es esa: `DIADEMA_DIFERENTE`, con su caso de revisión y la observación obligatoria |
+| no es de nadie y la asignada tiene **otro** serial | **No se confirma**: queda sin identificar, con `evidencia: "SERIAL_NO_COINCIDE"` |
+
+`INSPECCION` y `OTRO_METODO` siguen siendo una declaración del técnico. El serial de un activo es
+único: crear un activo (o un lote) con un serial repetido responde `400` indicando en cuál ya está.
+
+### Identificaciones pendientes: llegó una unidad sin placa y no se pudo identificar
+
+Si una unidad llega sin placa y el técnico no puede confirmar cuál es, **no se asume nada por el
+modelo**. El backend deja constancia de lo observado para compararla después:
+
+- La unidad asignada queda `EN_REVISION`, **sin** baja ni descuento automáticos.
+- Se guarda la descripción, el serial que se alcanzó a ver, la observación del técnico, quién la
+  entregó y el plazo (`fechaLimite`: 15 días). Se notifica (`IDENTIFICACION_PENDIENTE`) a
+  `ADMIN_ACTIVOS_TI` y `TECNICO_II`.
+- Pasado el plazo, un aviso diario (8:00 am, Bogotá) les recuerda las vencidas
+  (`IDENTIFICACION_VENCIDA`). **No genera baja ni descuento por sí solo**: lo decide una persona.
+
+#### `GET /identificaciones-pendientes` — `TECNICO_II`, `ADMIN_ACTIVOS_TI`, `ADMIN_SISTEMA` (permiso `IDENTIFICACIONES_VER`)
+
+Paginado. Filtros: `estado` (`PENDIENTE`, `CONFIRMADA`, `DESCARTADA`), `vencidas=true` (pendientes con el
+plazo vencido) y `q` (placa esperada, o nombre/documento de quien la entregó). Las más próximas a
+vencer primero.
+
+#### `GET /identificaciones-pendientes/:id` — mismos roles
+
+```json
+{
+  "id": 4, "estado": "PENDIENTE", "evidencia": "NO_CONCLUYENTE",
+  "fechaRecepcion": "2026-10-30T15:20:00.000Z", "fechaLimite": "2026-11-14T15:20:00.000Z", "vencida": false,
+  "unidadEsperada": { "id": 7854, "placa": "DIA-001", "marca": "Jabra", "modelo": "Evolve 20", "serial": null, "estadoActual": "EN_REVISION" },
+  "entregadaPor": { "id": 100, "nombre": "Empleado 1", "identificacion": "1001" },
+  "descripcionDeLaUnidadRecibida": "Diadema negra, sin placa ni serial visible",
+  "serialObservado": null,
+  "observacionDelTecnico": "No se alcanza a leer",
+  "candidatos": [
+    { "tipoCoincidencia": "ASIGNACION_ESPERADA", "coincideSerial": null, "unidad": { "placa": "DIA-001", "...": "..." } },
+    { "tipoCoincidencia": "SERIAL_EXACTO", "coincideSerial": true, "unidad": { "placa": "DIA-002", "...": "..." } },
+    { "tipoCoincidencia": "SOLO_MODELO", "coincideSerial": null, "unidad": { "placa": "DIA-003", "...": "..." } }
+  ],
+  "advertencia": "Coincidir por modelo NO confirma que sea la misma unidad: solo el serial exacto o una inspección documentada lo hacen.",
+  "resolucion": null
+}
+```
+Los `candidatos` son **sugerencias para comparar**, nunca una asociación: `SERIAL_EXACTO` es lo que se
+sabe; `SOLO_MODELO` (otras unidades del mismo modelo en `DISPONIBLE`/`EN_REVISION`) solo se parece.
+
+#### `PATCH /identificaciones-pendientes/:id/confirmar` y `/descartar` — `TECNICO_II`, `ADMIN_ACTIVOS_TI` (permiso `IDENTIFICACIONES_RESOLVER`)
+
+```json
+{ "observaciones": "Se comparó con el inventario: es la DIA-001" }
+```
+`observaciones`: mínimo 10 caracteres (constancia). `400` si ya fue resuelta.
+
+| Acción | Qué significa | Qué sigue |
+|---|---|---|
+| `confirmar` | La unidad que llegó **es** la que tenía asignada | Si **funciona**: solicitud `REPLAQUETEO` (necesita su placa). Si **no funciona**: `BAJA` + `DESCUENTO` |
+| `descartar` | **No** es la asignada: esa no fue devuelta | `BAJA` + `DESCUENTO` de la unidad asignada |
+
+La baja y el descuento nacen en la cola del administrador **sin aprobarse** (como "primer nivel
+automático"): la decisión final sigue siendo de `ADMIN_ACTIVOS_TI`.
+
 ## 14. Historial de activos
 
 ### `GET /historial-activos/activo/:idActivo` — cualquiera autenticado
@@ -1724,7 +1801,9 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `MetodoConfirmacionIdentidad` (`metodoConfirmacion`) | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
 | `EstadoCasoUnidadAjena` | `ABIERTO`, `RESUELTO` |
 | `ResolucionCasoUnidadAjena` | `DEVOLUCION_INCORRECTA_CONFIRMADA`, `INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`, `DATO_INCONSISTENTE` |
-| `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`) |
+| `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`), `VALIDAR_IDENTIDAD` (`TECNICO_II`, `ADMIN_ACTIVOS_TI`) |
+| `EstadoIdentificacion` | `PENDIENTE`, `CONFIRMADA`, `DESCARTADA` |
+| `EvidenciaIdentificacion` | `NO_CONCLUYENTE`, `SERIAL_NO_COINCIDE` |
 | `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
 | `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |

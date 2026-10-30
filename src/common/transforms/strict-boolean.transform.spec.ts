@@ -104,6 +104,8 @@ describe('ValidaciónPipe sin enableImplicitConversion', () => {
         danioFisico: 'false',
         placaVisible: 'false',
         identidadConfirmada: 'false',
+        // Sin confirmar, lo único que se pide es describir la unidad (no el método de confirmación).
+        descripcionUnidadRecibida: 'Diadema negra sin placa',
       });
       expect(r).toBeUndefined();
     });

@@ -358,7 +358,7 @@ describe('SolicitudesService — REPLAQUETEO que nace de una devolución sin pla
     prisma.asignaciones.set(
       10,
       asignacionDevueltaConCuestionario(
-        { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any },
+        { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any, serialRecibido: 'SN-001' },
         { resultado: 'SIN_PLACA_CONFIRMADA' as any, estadoFinal: 'EN_REVISION' as any },
       ),
     );

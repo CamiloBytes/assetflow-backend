@@ -8,6 +8,7 @@ import {
   EstadoActivo,
   EstadoAsignacion,
   EstadoLaboral,
+  EvidenciaIdentificacion,
   LoteCompra,
   Prisma,
   TipoAsignacion,
@@ -21,11 +22,12 @@ import { EmpleadosService } from '../empleados/empleados.service';
 import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
 import { aplicarReplaqueteoEnFila } from '../solicitudes/replaqueteo.util';
 import { CasosUnidadAjenaService } from '../casos-unidad-ajena/casos-unidad-ajena.service';
+import { IdentificacionesPendientesService } from '../identificaciones-pendientes/identificaciones-pendientes.service';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
 import { CambioDiademaDto } from './dto/cambio-diadema.dto';
 import { DevolucionDto } from './dto/devolucion.dto';
-import { AccionPendiente, ROLES_PLACA, permisosRequeridos } from './devolucion/devolucion.enums';
+import { AccionPendiente, MetodoConfirmacionIdentidad, ROLES_PLACA, permisosRequeridos } from './devolucion/devolucion.enums';
 import {
   AsignacionParaInforme,
   ChecklistDevolucionPersistido,
@@ -49,6 +51,16 @@ interface IdentidadRecibida {
   // Solo tiene sentido cuando se devolvió sin placa: true = se confirmó que es la misma unidad,
   // false = no se pudo confirmar, null = no aplica (se entregó con placa).
   diademaIdentificada: boolean | null;
+  /**
+   * Solo cuando se confirmó por SERIAL: qué resultó de compararlo con el registrado. Es la diferencia
+   * entre una identidad VERIFICADA y una simplemente DECLARADA por el técnico.
+   *  - COINCIDE: el serial es el de la unidad asignada (identidad verificada).
+   *  - NO_VERIFICABLE: la unidad asignada no tiene serial cargado; se acepta lo declarado, y queda
+   *    anotado que no hubo con qué contrastarlo.
+   *  - OTRA_UNIDAD: el serial es el de otro activo registrado (la unidad recibida es esa).
+   *  - NO_COINCIDE: el registrado es otro y este serial no pertenece a nadie: no es la asignada.
+   */
+  verificacionSerial?: 'COINCIDE' | 'NO_VERIFICABLE' | 'OTRA_UNIDAD' | 'NO_COINCIDE';
 }
 
 /** Activo con las relaciones que asignar() necesita para validar y delegar. */
@@ -85,6 +97,7 @@ export class AsignacionesService {
     private readonly solicitudesService: SolicitudesService,
     private readonly consecutivoOperacion: ConsecutivoOperacionService,
     private readonly casosUnidadAjena: CasosUnidadAjenaService,
+    private readonly identificaciones: IdentificacionesPendientesService,
   ) {}
 
   // =========================================================================
@@ -438,6 +451,7 @@ export class AsignacionesService {
             clasificacion,
             estadoFinal: decision.estadoFinal,
             placaCoincide: identidad.placaCoincide,
+            verificacionSerial: identidad.verificacionSerial ?? null,
             idActivoRecibido: identidad.activoRecibido?.id ?? null,
             numeroActivoRecibido: identidad.activoRecibido?.numeroActivo ?? respuestas.numeroPlaca,
             funcional: respuestas.funcionalEfectivo,
@@ -609,6 +623,7 @@ export class AsignacionesService {
             clasificacion,
             estadoFinal: decision.estadoFinal,
             placaCoincide: identidad.placaCoincide,
+            verificacionSerial: identidad.verificacionSerial ?? null,
             idActivoRecibido: identidad.activoRecibido?.id ?? null,
             numeroActivoRecibido: identidad.activoRecibido?.numeroActivo ?? respuestas.numeroPlaca,
             funcional: respuestas.funcionalEfectivo,
@@ -747,6 +762,50 @@ export class AsignacionesService {
    * nada: solo lee. La coincidencia la decide SIEMPRE el backend comparando el identificador
    * recibido contra el activo asignado; ninguna respuesta del cliente puede alterarla.
    */
+  /**
+   * Reglas que valen siempre que la unidad recibida es de OTRO activo (se haya sabido por la placa o
+   * por el serial): la misma categoría, y la observación del técnico como constancia.
+   */
+  private validarUnidadAjena(activoRecibido: Activo, activoOriginal: Activo, respuestas: RespuestasDevolucion) {
+    if (activoRecibido.id === activoOriginal.id) return;
+    // Una unidad de otra categoría (p. ej. un monitor) no es una "diadema diferente": es un dato
+    // equivocado, y tratarlo como devolución irregular generaría descuento y baja injustos.
+    if (activoRecibido.idCategoriaActivo !== activoOriginal.idCategoriaActivo) {
+      throw new BadRequestException(
+        `La unidad recibida (${activoRecibido.numeroActivo}) pertenece a un activo de otra categoría; no puede entregarse en lugar de "${activoOriginal.numeroActivo}". Verifica los datos.`,
+      );
+    }
+    // La entrega de una unidad ajena genera descuento y baja: debe quedar escrito por qué.
+    if ((respuestas.observacionesDevolucion?.length ?? 0) < OBSERVACION_MINIMA_UNIDAD_AJENA) {
+      throw new BadRequestException(
+        `La unidad recibida (${activoRecibido.numeroActivo}) no es la asignada (${activoOriginal.numeroActivo}): ` +
+          `"observacionesDevolucion" es obligatoria (mínimo ${OBSERVACION_MINIMA_UNIDAD_AJENA} caracteres) para dejar constancia.`,
+      );
+    }
+  }
+
+  /** Compara el serial leído con el inventario (sin distinguir mayúsculas ni espacios de los bordes). */
+  private async verificarPorSerial(activoOriginal: Activo, respuestas: RespuestasDevolucion): Promise<IdentidadRecibida> {
+    const serial = (respuestas.serialRecibido ?? '').trim();
+    const dueno = serial
+      ? await this.prisma.activo.findFirst({ where: { serial: { equals: serial, mode: 'insensitive' } } })
+      : null;
+
+    if (dueno && dueno.id === activoOriginal.id) {
+      return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true, verificacionSerial: 'COINCIDE' };
+    }
+    if (dueno) {
+      // El serial es de otro activo registrado: la unidad que llegó es esa, no la asignada.
+      this.validarUnidadAjena(dueno, activoOriginal, respuestas);
+      return { activoRecibido: dueno, placaCoincide: false, diademaIdentificada: null, verificacionSerial: 'OTRA_UNIDAD' };
+    }
+    if (activoOriginal.serial) {
+      // La asignada tiene otro serial y este no es de nadie: contradice lo que el técnico confirmó.
+      return { activoRecibido: null, placaCoincide: false, diademaIdentificada: false, verificacionSerial: 'NO_COINCIDE' };
+    }
+    return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true, verificacionSerial: 'NO_VERIFICABLE' };
+  }
+
   private async identificarUnidadRecibida(
     activoOriginal: Activo,
     respuestas: RespuestasDevolucion,
@@ -756,6 +815,10 @@ export class AsignacionesService {
       // explícitamente por un método declarado (serial, inspección u otro autorizado) — la
       // marca/modelo por sí solos NUNCA son suficientes.
       if (respuestas.identidadConfirmada) {
+        // Confirmar "por serial" no es una afirmación: se contrasta con el inventario.
+        if (respuestas.metodoConfirmacion === MetodoConfirmacionIdentidad.SERIAL) {
+          return this.verificarPorSerial(activoOriginal, respuestas);
+        }
         return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true };
       }
       return { activoRecibido: null, placaCoincide: false, diademaIdentificada: false };
@@ -773,22 +836,7 @@ export class AsignacionesService {
       throw new BadRequestException(`No existe ningún activo registrado con la placa "${respuestas.numeroPlaca}".`);
     }
 
-    if (activoRecibido.id !== activoOriginal.id) {
-      // Una placa de otra categoría (p. ej. un monitor) no es una "diadema diferente": es un
-      // dato equivocado, y tratarlo como devolución irregular generaría descuento y baja injustos.
-      if (activoRecibido.idCategoriaActivo !== activoOriginal.idCategoriaActivo) {
-        throw new BadRequestException(
-          `La placa "${activoRecibido.numeroActivo}" pertenece a un activo de otra categoría; no puede entregarse en lugar de "${activoOriginal.numeroActivo}". Verifica la placa recibida.`,
-        );
-      }
-      // La entrega de una unidad ajena genera descuento y baja: debe quedar escrito por qué.
-      if ((respuestas.observacionesDevolucion?.length ?? 0) < OBSERVACION_MINIMA_UNIDAD_AJENA) {
-        throw new BadRequestException(
-          `La unidad recibida (${activoRecibido.numeroActivo}) no es la asignada (${activoOriginal.numeroActivo}): ` +
-            `"observacionesDevolucion" es obligatoria (mínimo ${OBSERVACION_MINIMA_UNIDAD_AJENA} caracteres) para dejar constancia.`,
-        );
-      }
-    }
+    this.validarUnidadAjena(activoRecibido, activoOriginal, respuestas);
 
     return {
       activoRecibido,
@@ -949,6 +997,47 @@ export class AsignacionesService {
     } else {
       // Con placa, mismo modelo o no, pero de OTRA unidad: EL caso más importante.
       clasificacion = ClasificacionMovimiento.DIADEMA_DIFERENTE;
+    }
+
+    // Llegó sin placa y no se pudo confirmar cuál es: no hay evidencia de pérdida ni de culpa, solo de
+    // que no se sabe. Se deja la identificación pendiente (con lo observado, para compararla después)
+    // y la unidad asignada en revisión; la baja y el descuento solo proceden si la validación
+    // descarta que sea la asignada. Antes se generaban solos.
+    if (clasificacion === ClasificacionMovimiento.SIN_PLACA_NO_IDENTIFICADA) {
+      const identificacion = await this.identificaciones.abrirTx(tx, {
+        idAsignacionOrigen: asignacion.id,
+        activoEsperado: activoOriginal,
+        idEmpleadoEntrega: asignacion.idEmpleado,
+        descripcion: respuestas.descripcionUnidadRecibida ?? null,
+        serialObservado: respuestas.serialRecibido ?? null,
+        observacionTecnico: respuestas.observacionesDevolucion,
+        evidencia:
+          identidad.verificacionSerial === 'NO_COINCIDE' ? EvidenciaIdentificacion.SERIAL_NO_COINCIDE : EvidenciaIdentificacion.NO_CONCLUYENTE,
+        usuarioId,
+        codigoOperacion: operacion.codigoOperacion,
+      });
+      await tx.historialActivo.create({
+        data: {
+          idActivo: activoOriginal.id,
+          idUsuario: usuarioId,
+          accion: 'DEVOLUCION_IRREGULAR_EN_REVISION',
+          tipoMovimiento,
+          codigoOperacion: operacion.codigoOperacion,
+          detalles: {
+            codigoOperacion: operacion.codigoOperacion,
+            clasificacion,
+            idIdentificacion: identificacion.id,
+            verificacionSerial: identidad.verificacionSerial ?? null,
+          },
+        },
+      });
+      return {
+        clasificacion,
+        solicitudesGeneradas: [],
+        estadoFinal: EstadoActivo.EN_REVISION,
+        accionesPendientes: [AccionPendiente.VALIDAR_IDENTIDAD],
+        placaCambiada: null,
+      };
     }
 
     // El motivo de las Solicitudes es la misma observación que verá el acta: sale de las respuestas.

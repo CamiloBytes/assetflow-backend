@@ -10,6 +10,8 @@ class FakePrisma {
   private nextHistorialId = 1;
 
   activo = {
+    findFirst: async ({ where }: any) =>
+      [...this.activos.values()].find((a) => a.serial && a.serial.toLowerCase() === where.serial.equals.toLowerCase()) ?? null,
     findUnique: async ({ where }: any) => {
       if (where.numeroActivo !== undefined) {
         return [...this.activos.values()].find((a) => a.numeroActivo === where.numeroActivo) ?? null;
@@ -86,5 +88,30 @@ describe('ActivosService.create — no reutilizar placas (puntos 9 y 20 del cicl
     );
 
     expect(activo.numeroActivo).toBe('PC-001');
+  });
+});
+
+describe('ActivosService — serial único (con él se identifica una unidad sin placa)', () => {
+  const dtoCon = (numeroActivo: string, serial?: string) =>
+    ({ numeroActivo, serial, idCategoriaActivo: 2, idTipoActivo: 1, fechaIngreso: '2026-01-01' }) as any;
+
+  it('rechaza con 400 legible un serial ya usado (sin distinguir mayúsculas), y dice en qué activo', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedTipoActivo({ id: 1, idCategoriaActivo: 2 });
+    prisma.seedActivo({ id: 99, numeroActivo: 'DIA-001', serial: 'SN-AAA' });
+    const service = new ActivosService(prisma as any);
+
+    await expect(service.create(dtoCon('DIA-002', 'sn-aaa'), 1)).rejects.toThrow(/DIA-001/);
+    expect(prisma.activos.size).toBe(1);
+  });
+
+  it('un activo sin serial no choca con nadie, y un serial nuevo se acepta', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedTipoActivo({ id: 1, idCategoriaActivo: 2 });
+    prisma.seedActivo({ id: 99, numeroActivo: 'DIA-001', serial: 'SN-AAA' });
+    const service = new ActivosService(prisma as any);
+
+    await expect(service.create(dtoCon('DIA-002'), 1)).resolves.toMatchObject({ numeroActivo: 'DIA-002' });
+    await expect(service.create(dtoCon('DIA-003', 'SN-NUEVO'), 1)).resolves.toMatchObject({ serial: 'SN-NUEVO' });
   });
 });

@@ -30,6 +30,10 @@ export interface RespuestasDevolucion {
   identidadConfirmada: boolean | null;
   metodoConfirmacion: MetodoConfirmacionIdentidad | null;
   observacionMetodo: string | null;
+  /** Serial leído en la unidad recibida (el que confirma por serial, o el que se alcanzó a ver). */
+  serialRecibido?: string | null;
+  /** Solo cuando llegó sin placa y sin confirmar: cómo es la unidad. */
+  descripcionUnidadRecibida?: string | null;
   /** Solo la puede traer ADMIN_ACTIVOS_TI. */
   nuevaPlaca: string | null;
 
@@ -114,6 +118,8 @@ export function normalizarRespuestasDevolucion(dto: DevolucionDto, rolUsuario: R
     identidadConfirmada: dto.placaVisible ? null : (dto.identidadConfirmada ?? null),
     metodoConfirmacion: dto.placaVisible ? null : (dto.metodoConfirmacion ?? null),
     observacionMetodo: texto(dto.observacionMetodo),
+    serialRecibido: texto(dto.serialRecibido) ?? texto(dto.serialObservado),
+    descripcionUnidadRecibida: texto(dto.descripcionUnidadRecibida),
     nuevaPlaca: texto(dto.nuevaPlaca),
     observacionesDevolucion: texto(dto.observacionesDevolucion),
     funcionalEfectivo,

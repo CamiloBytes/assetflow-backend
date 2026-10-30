@@ -5,9 +5,10 @@ import { EmpleadosModule } from '../empleados/empleados.module';
 import { ActasGeneradorModule } from '../actas-generador/actas-generador.module';
 import { SolicitudesModule } from '../solicitudes/solicitudes.module';
 import { CasosUnidadAjenaModule } from '../casos-unidad-ajena/casos-unidad-ajena.module';
+import { IdentificacionesPendientesModule } from '../identificaciones-pendientes/identificaciones-pendientes.module';
 
 @Module({
-  imports: [EmpleadosModule, ActasGeneradorModule, SolicitudesModule, CasosUnidadAjenaModule],
+  imports: [EmpleadosModule, ActasGeneradorModule, SolicitudesModule, CasosUnidadAjenaModule, IdentificacionesPendientesModule],
   controllers: [AsignacionesController],
   providers: [AsignacionesService],
 })

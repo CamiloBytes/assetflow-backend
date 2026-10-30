@@ -223,10 +223,25 @@ export class ActivosService {
     }
   }
 
+  /**
+   * El serial también es @unique (y es con lo que se identifica una unidad sin placa): sin este
+   * chequeo previo, repetirlo llega como un P2002 crudo -> 500. Se compara sin distinguir
+   * mayúsculas, igual que la verificación de una devolución sin placa.
+   */
+  private async validarSerialDisponible(serial?: string | null) {
+    const valor = serial?.trim();
+    if (!valor) return;
+    const existente = await this.prisma.activo.findFirst({ where: { serial: { equals: valor, mode: 'insensitive' } } });
+    if (existente) {
+      throw new BadRequestException(`El serial "${valor}" ya está registrado en otro activo (${existente.numeroActivo}).`);
+    }
+  }
+
   async create(dto: CreateActivoDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
     await this.validarPlacaDisponible(dto.numeroActivo);
+    await this.validarSerialDisponible(dto.serial);
 
     return this.prisma.$transaction(async (tx) => {
       const activo = await tx.activo.create({
@@ -265,8 +280,15 @@ export class ActivosService {
   async createLote(dto: CreateLoteActivosDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
+    const vistos = new Set<string>();
     for (const unidad of dto.unidades) {
       await this.validarPlacaDisponible(unidad.numeroActivo);
+      await this.validarSerialDisponible(unidad.serial);
+      const serial = unidad.serial?.trim().toLowerCase();
+      if (serial) {
+        if (vistos.has(serial)) throw new BadRequestException(`El serial "${unidad.serial}" está repetido dentro del lote.`);
+        vistos.add(serial);
+      }
     }
 
     return this.prisma.$transaction(async (tx) => {

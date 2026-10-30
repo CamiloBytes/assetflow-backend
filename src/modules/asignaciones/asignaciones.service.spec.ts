@@ -26,6 +26,8 @@ class FakePrisma {
   );
 
   activo = {
+    findFirst: async ({ where }: any) =>
+      [...this.activos.values()].find((x) => x.serial && x.serial.toLowerCase() === where.serial.equals.toLowerCase()) ?? null,
     findUnique: async ({ where }: any) => {
       if (where.id !== undefined) return this.activos.get(where.id) ?? null;
       if (where.numeroActivo !== undefined) {
@@ -138,6 +140,7 @@ class FakePrisma {
 }
 
 function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
+  const identificacionesMock = { abrirTx: jest.fn(async (_tx?: any, _params?: any) => ({ id: 700 })) };
   const casosUnidadAjenaMock = { abrirTx: jest.fn(async (_tx?: any, _params?: any) => ({ id: 500 })) };
   const solicitudesServiceMock = {
     registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
@@ -172,9 +175,10 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     solicitudesServiceMock as any,
     consecutivoOperacionMock as any,
     casosUnidadAjenaMock as any,
+    identificacionesMock as any,
   );
 
-  return { service, solicitudesServiceMock, consecutivoOperacionMock, casosUnidadAjenaMock, codigosEmitidos };
+  return { service, solicitudesServiceMock, consecutivoOperacionMock, casosUnidadAjenaMock, identificacionesMock, codigosEmitidos };
 }
 
 // --- Respuestas válidas del cuestionario, una por rama ---
@@ -194,7 +198,8 @@ function sinPlaca(extra: Partial<DevolucionDto> = {}): DevolucionDto {
   return { funcional: true, danioFisico: false, placaVisible: false, ...extra };
 }
 
-const CONFIRMADA_POR_SERIAL = { identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any };
+const CONFIRMADA_POR_SERIAL = { identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any, serialRecibido: 'SN-001' };
+const NO_CONFIRMADA = { identidadConfirmada: false, descripcionUnidadRecibida: 'Diadema negra, sin placa ni serial visible' };
 
 function armar(opciones: { activos?: Array<Partial<any> & { id: number; numeroActivo: string }> } = {}) {
   const prisma = new FakePrisma();
@@ -291,15 +296,91 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
   // ---------------------------------------------------------------- escenarios 4, 5, 6
   describe('sin placa visible', () => {
-    it('4/6. sin placa y sin poder confirmar la identidad -> SIN_PLACA_NO_IDENTIFICADA, EN_REVISION, BAJA + DESCUENTO, NO Disponible', async () => {
-      const { prisma, solicitudes, service } = armar();
+    it('4/6. sin placa y sin poder confirmar la identidad -> SIN_PLACA_NO_IDENTIFICADA, EN_REVISION, SIN baja ni descuento, con identificación pendiente', async () => {
+      const { prisma, solicitudes, identificacionesMock, service } = armar();
 
-      const r = await service.devolver(10, sinPlaca({ identidadConfirmada: false }), 1, RolNombre.TECNICO);
+      const r = await service.devolver(10, sinPlaca({ ...NO_CONFIRMADA, serialObservado: 'SN-777', observacionesDevolucion: 'No se alcanza a leer' }), 7, RolNombre.TECNICO);
 
       expect(r.resultado).toBe('SIN_PLACA_NO_IDENTIFICADA');
       expect(prisma.estadoDe(1)).toBe('EN_REVISION');
-      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA', 'DESCUENTO']);
+      expect(solicitudes).toHaveLength(0); // no hay evidencia de pérdida: solo de que no se sabe
+      expect(r.solicitudesGeneradas).toEqual([]);
+      expect(r.accionesPendientes).toEqual(['VALIDAR_IDENTIDAD']);
+      expect(r.permisosRequeridos).toEqual({ VALIDAR_IDENTIDAD: ['TECNICO_II', 'ADMIN_ACTIVOS_TI'] });
       expect(prisma.asignaciones.get(10).diademaIdentificada).toBe(false);
+      expect(identificacionesMock.abrirTx.mock.calls[0][1]).toMatchObject({
+        idAsignacionOrigen: 10,
+        activoEsperado: { id: 1, numeroActivo: 'DIA-001' },
+        descripcion: 'Diadema negra, sin placa ni serial visible',
+        serialObservado: 'SN-777',
+        observacionTecnico: 'No se alcanza a leer',
+        evidencia: 'NO_CONCLUYENTE',
+        usuarioId: 7,
+      });
+    });
+
+    describe('confirmar por SERIAL se contrasta con el inventario (no basta con declararlo)', () => {
+      const porSerial = (serial: string) => sinPlaca({ identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any, serialRecibido: serial });
+
+      it('el serial coincide con el de la unidad asignada -> identidad VERIFICADA (sin importar mayúsculas)', async () => {
+        const { service, prisma } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001', serial: 'sn-001' }] });
+
+        const r = await service.devolver(10, porSerial(' SN-001 '), 1, RolNombre.TECNICO);
+
+        expect(r.resultado).toBe('SIN_PLACA_CONFIRMADA');
+        expect(prisma.historial.find((h) => h.accion === 'DEVOLUCION').detalles.verificacionSerial).toBe('COINCIDE');
+      });
+
+      it('la unidad asignada no tiene serial cargado -> se acepta lo declarado, y queda anotado que NO era verificable', async () => {
+        const { service, prisma } = armar();
+
+        const r = await service.devolver(10, porSerial('SN-001'), 1, RolNombre.TECNICO);
+
+        expect(r.resultado).toBe('SIN_PLACA_CONFIRMADA');
+        expect(prisma.historial.find((h) => h.accion === 'DEVOLUCION').detalles.verificacionSerial).toBe('NO_VERIFICABLE');
+      });
+
+      it('el serial es el de OTRA unidad registrada -> DIADEMA_DIFERENTE (con su caso), exige la observación', async () => {
+        const { service, casosUnidadAjenaMock } = armar({
+          activos: [{ id: 1, numeroActivo: 'DIA-001', serial: 'SN-AAA' }, { id: 2, numeroActivo: 'DIA-025', serial: 'SN-BBB' }],
+        });
+
+        await expect(service.devolver(10, porSerial('SN-BBB'), 1, RolNombre.TECNICO)).rejects.toThrow(/observacionesDevolucion/);
+
+        const r = await service.devolver(10, { ...porSerial('SN-BBB'), observacionesDevolucion: 'El serial es de otra diadema' }, 1, RolNombre.TECNICO);
+
+        expect(r.resultado).toBe('DIADEMA_DIFERENTE');
+        expect(r.activoRecibido).toMatchObject({ id: 2, numeroActivo: 'DIA-025' });
+        expect(casosUnidadAjenaMock.abrirTx).toHaveBeenCalledTimes(1);
+      });
+
+      it('la asignada tiene OTRO serial y el leído no es de nadie -> NO se confirma: queda sin identificar, con evidencia en contra', async () => {
+        const { service, prisma, identificacionesMock } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001', serial: 'SN-AAA' }] });
+
+        const r = await service.devolver(10, porSerial('SN-ZZZ'), 1, RolNombre.TECNICO);
+
+        expect(r.resultado).toBe('SIN_PLACA_NO_IDENTIFICADA');
+        expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+        expect(identificacionesMock.abrirTx.mock.calls[0][1]).toMatchObject({ evidencia: 'SERIAL_NO_COINCIDE', serialObservado: 'SN-ZZZ' });
+      });
+
+      it('confirmar por inspección u otro método sigue siendo una declaración del técnico (sin comparar serial)', async () => {
+        const { service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001', serial: 'SN-AAA' }] });
+
+        const r = await service.devolver(10, sinPlaca({ identidadConfirmada: true, metodoConfirmacion: 'INSPECCION' as any }), 1, RolNombre.TECNICO);
+
+        expect(r.resultado).toBe('SIN_PLACA_CONFIRMADA');
+      });
+    });
+
+    it('el cuestionario exige el serial al confirmar por SERIAL, y la descripción al no poder confirmar', async () => {
+      const { service } = armar();
+      const rechazo = (dto: DevolucionDto) => service.devolver(10, dto, 1, RolNombre.TECNICO).then(() => null, (e) => e.getResponse());
+
+      expect((await rechazo(sinPlaca({ identidadConfirmada: true, metodoConfirmacion: 'SERIAL' as any })))?.faltantes).toEqual(['serialRecibido']);
+      expect((await rechazo(sinPlaca({ identidadConfirmada: false })))?.faltantes).toEqual(['descripcionUnidadRecibida']);
+      // Y rechaza lo que no aplica: describir una unidad que sí se confirmó.
+      expect((await rechazo(sinPlaca({ ...CONFIRMADA_POR_SERIAL, descripcionUnidadRecibida: 'negra' })))?.noAplican).toEqual(['descripcionUnidadRecibida']);
     });
 
     it('4. sin placa, no identificable y además no funcional -> misma clasificación', async () => {
@@ -307,7 +388,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
       const r = await service.devolver(
         10,
-        { funcional: false, fallasPrincipales: ['NO_ENCIENDE_NO_DETECTADA' as any], placaVisible: false, identidadConfirmada: false },
+        { funcional: false, fallasPrincipales: ['NO_ENCIENDE_NO_DETECTADA' as any], placaVisible: false, ...NO_CONFIRMADA },
         1,
         RolNombre.TECNICO,
       );

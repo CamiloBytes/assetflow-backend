@@ -92,6 +92,23 @@ export class DevolucionDto {
   @IsString()
   observacionMetodo?: string;
 
+  // Serial leído en la unidad recibida. Obligatorio si el método de confirmación es SERIAL (el
+  // backend lo compara con el registrado); opcional, como `serialObservado`, si no se confirmó.
+  @IsOptional()
+  @IsString()
+  serialRecibido?: string;
+
+  // Sin placa y sin confirmar: el serial que se alcance a ver, si lo hay.
+  @IsOptional()
+  @IsString()
+  serialObservado?: string;
+
+  // Sin placa y sin confirmar: cómo es la unidad (marca, modelo, color, señas). Es lo único con lo
+  // que luego se la podrá comparar contra el inventario.
+  @IsOptional()
+  @IsString()
+  descripcionUnidadRecibida?: string;
+
   // Solo ADMIN_ACTIVOS_TI (403 para cualquier otro rol).
   @IsOptional()
   @IsString()
