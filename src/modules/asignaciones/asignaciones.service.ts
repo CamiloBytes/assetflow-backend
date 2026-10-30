@@ -36,6 +36,9 @@ import {
 import { PREGUNTAS_DEVOLUCION } from './devolucion/preguntas-devolucion';
 import { RespuestasDevolucion, normalizarRespuestasDevolucion, paraPersistir } from './devolucion/respuestas-devolucion';
 
+/** Largo mínimo de la observación del técnico cuando entregan una unidad distinta a la asignada. */
+const OBSERVACION_MINIMA_UNIDAD_AJENA = 10;
+
 /** Resultado de identificar qué unidad fue físicamente entregada en una devolución. */
 interface IdentidadRecibida {
   activoRecibido: Activo | null;
@@ -766,6 +769,23 @@ export class AsignacionesService {
       throw new BadRequestException(`No existe ningún activo registrado con la placa "${respuestas.numeroPlaca}".`);
     }
 
+    if (activoRecibido.id !== activoOriginal.id) {
+      // Una placa de otra categoría (p. ej. un monitor) no es una "diadema diferente": es un
+      // dato equivocado, y tratarlo como devolución irregular generaría descuento y baja injustos.
+      if (activoRecibido.idCategoriaActivo !== activoOriginal.idCategoriaActivo) {
+        throw new BadRequestException(
+          `La placa "${activoRecibido.numeroActivo}" pertenece a un activo de otra categoría; no puede entregarse en lugar de "${activoOriginal.numeroActivo}". Verifica la placa recibida.`,
+        );
+      }
+      // La entrega de una unidad ajena genera descuento y baja: debe quedar escrito por qué.
+      if ((respuestas.observacionesDevolucion?.length ?? 0) < OBSERVACION_MINIMA_UNIDAD_AJENA) {
+        throw new BadRequestException(
+          `La unidad recibida (${activoRecibido.numeroActivo}) no es la asignada (${activoOriginal.numeroActivo}): ` +
+            `"observacionesDevolucion" es obligatoria (mínimo ${OBSERVACION_MINIMA_UNIDAD_AJENA} caracteres) para dejar constancia.`,
+        );
+      }
+    }
+
     return {
       activoRecibido,
       placaCoincide: activoRecibido.id === activoOriginal.id,
@@ -1132,12 +1152,31 @@ export class AsignacionesService {
 
     const asignacionAbiertaAjena = await tx.asignacion.findFirst({
       where: { idActivo: activoRecibido.id, fechaDevolucion: null },
+      include: { empleado: true },
     });
     if (asignacionAbiertaAjena) {
-      throw new BadRequestException(
-        `La placa "${activoRecibido.numeroActivo}" entregada corresponde a un activo con una asignación abierta ` +
-          `(asignación #${asignacionAbiertaAjena.id}). Esto es una anomalía que requiere revisión manual antes de continuar.`,
-      );
+      // La unidad sigue asignada a otro empleado: su asignación y su estado NO se tocan (el titular
+      // se conserva hasta que una persona autorizada decida). Antes esto lanzaba un 400 y revertía
+      // la devolución completa, dejando sin evidencia la entrega equivocada.
+      await tx.historialActivo.create({
+        data: {
+          idActivo: activoRecibido.id,
+          idUsuario: usuarioId,
+          accion: 'RECIBIDA_EN_DEVOLUCION_AJENA',
+          tipoMovimiento,
+          codigoOperacion,
+          detalles: {
+            idAsignacionOrigen,
+            codigoOperacion,
+            sigueAsignada: true,
+            idAsignacionTitular: asignacionAbiertaAjena.id,
+            idEmpleadoTitular: asignacionAbiertaAjena.idEmpleado,
+            nombreEmpleadoTitular: asignacionAbiertaAjena.empleado?.nombre ?? null,
+            nota: 'Unidad entregada por otro empleado mientras sigue asignada a su titular; requiere revisión.',
+          },
+        },
+      });
+      return;
     }
 
     const estadoEnRevision = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.EN_REVISION } });

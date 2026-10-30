@@ -336,7 +336,7 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     // El empleado devuelve DIA-003, que no es la asignada, pero es funcional.
     const res = await service.cambiar(
       10,
-      dto({ idActivoNuevo: 2, devolucion: { ...SALIDA_OK, numeroPlaca: 'DIA-003' } as any }),
+      dto({ idActivoNuevo: 2, devolucion: { ...SALIDA_OK, numeroPlaca: 'DIA-003', observacionesDevolucion: 'Entregó una diadema distinta a la asignada' } as any }),
       7,
       ROL,
     );

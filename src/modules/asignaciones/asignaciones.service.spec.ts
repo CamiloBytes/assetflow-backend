@@ -351,7 +351,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       ],
     });
 
-    const r = await service.devolver(10, okConPlaca('DIA-025'), 1, RolNombre.TECNICO);
+    const r = await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
     expect(r.placaCoincide).toBe(false);
@@ -370,7 +370,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
   it('diadema diferente y además no funcional -> clasifica por la identidad, no por el daño', async () => {
     const { solicitudes, service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025' }] });
 
-    const r = await service.devolver(10, noFuncionalConPlaca('DIA-025'), 1, RolNombre.TECNICO);
+    const r = await service.devolver(10, noFuncionalConPlaca('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
     expect(solicitudes).toHaveLength(3);
@@ -749,20 +749,45 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
   });
 
   // ---------------------------------------------------------------- reglas que ya existían
-  it('la unidad recibida con una asignación abierta ajena bloquea la devolución (anomalía, no se resuelve sola)', async () => {
+  it('la unidad recibida con una asignación abierta ajena NO bloquea la devolución: se registra y el titular se conserva', async () => {
     const { prisma, service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025', idEstado: 2 }] });
     prisma.seedAsignacion({ id: 11, idActivo: 2, idEmpleado: 999 }); // asignación abierta ajena
 
-    await expect(service.devolver(10, okConPlaca('DIA-025'), 1, RolNombre.TECNICO)).rejects.toThrow(BadRequestException);
-    // En la BD real esto corre dentro de $transaction, así que el throw también revierte las
-    // Solicitudes ya insertadas; este fake no emula rollback, por eso solo se afirma lo siguiente.
+    const r = await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó la diadema de otro compañero' }), 1, RolNombre.TECNICO);
+
+    expect(r.resultado).toBe('DIADEMA_DIFERENTE');
+    // La devolución del empleado queda registrada y la original en revisión...
+    expect(prisma.asignaciones.get(10).fechaDevolucion).not.toBeNull();
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+    // ...y la unidad ajena conserva su titular, su asignación y su estado.
+    expect(prisma.asignaciones.get(11).fechaDevolucion).toBeNull();
+    expect(prisma.activos.get(2).idEstado).toBe(2);
+    const entrada = prisma.historial.find((h) => h.accion === 'RECIBIDA_EN_DEVOLUCION_AJENA');
+    expect(entrada).toMatchObject({ idActivo: 2, detalles: { sigueAsignada: true, idEmpleadoTitular: 999, idAsignacionTitular: 11 } });
+  });
+
+  it('entregar una unidad ajena exige la observación del técnico (mínimo 10 caracteres)', async () => {
+    const { prisma, service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025' }] });
+
+    await expect(service.devolver(10, okConPlaca('DIA-025'), 1, RolNombre.TECNICO)).rejects.toThrow(/observacionesDevolucion/);
+    await expect(service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'corta' }), 1, RolNombre.TECNICO)).rejects.toThrow(BadRequestException);
     expect(prisma.asignaciones.get(10).fechaDevolucion).toBeNull();
+  });
+
+  it('la placa de otra categoría se rechaza (error de captura), no genera baja ni descuento', async () => {
+    const { prisma, solicitudes, service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'MON-001', idCategoriaActivo: 2 }] });
+
+    await expect(
+      service.devolver(10, okConPlaca('MON-001', { observacionesDevolucion: 'Entregó otra cosa distinta' }), 1, RolNombre.TECNICO),
+    ).rejects.toThrow(/otra categoría/);
+    expect(solicitudes).toHaveLength(0);
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
   });
 
   it('la unidad recibida ya DADO_DE_BAJA no se modifica (irreversible) y no genera Solicitud propia', async () => {
     const { prisma, solicitudes, service } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025', idEstado: 4 }] });
 
-    const r = await service.devolver(10, okConPlaca('DIA-025'), 1, RolNombre.TECNICO);
+    const r = await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
     expect(prisma.estadoDe(2)).toBe('DADO_DE_BAJA'); // sin cambios
@@ -831,8 +856,8 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       fechaFinGarantia: new Date('2027-01-01'),
     };
 
-    const defectoDeFabrica = (numeroPlaca = 'DIA-001') =>
-      noFuncionalConPlaca(numeroPlaca, { defectoFabricante: true });
+    const defectoDeFabrica = (numeroPlaca = 'DIA-001', extra: Partial<DevolucionDto> = {}) =>
+      noFuncionalConPlaca(numeroPlaca, { defectoFabricante: true, ...extra });
 
     it('G1: defecto de fabricante con garantía vigente -> EN_GARANTIA, sin Solicitudes', async () => {
       const { prisma, solicitudes, service } = armar({
@@ -903,7 +928,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
         ],
       });
 
-      const r = await service.devolver(10, defectoDeFabrica('DIA-025'), 1, RolNombre.TECNICO);
+      const r = await service.devolver(10, defectoDeFabrica('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
 
       expect(r.resultado).toBe('DIADEMA_DIFERENTE');
       expect(prisma.estadoDe(1)).toBe('EN_REVISION');
