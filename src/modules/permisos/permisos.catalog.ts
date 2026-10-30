@@ -37,6 +37,8 @@ export const CATALOGO_PERMISOS: CapacidadDef[] = [
   { clave: 'SOLICITUDES_APROBAR_NIVEL1', grupo: 'Bajas y descuentos', etiqueta: 'Revisar solicitudes (Nivel 1)', porDefecto: [T2] },
   { clave: 'SOLICITUDES_APROBAR_FINAL', grupo: 'Bajas y descuentos', etiqueta: 'Aprobar/rechazar solicitudes (decisión final)', porDefecto: [AA] },
   { clave: 'SOLICITUDES_VER_HISTORIAL', grupo: 'Bajas y descuentos', etiqueta: 'Ver el historial de solicitudes resueltas', porDefecto: [AA, AS] },
+  { clave: 'CASOS_UNIDAD_AJENA_VER', grupo: 'Bajas y descuentos', etiqueta: 'Ver los casos de unidad distinta a la asignada', porDefecto: [T2, AA, AS] },
+  { clave: 'CASOS_UNIDAD_AJENA_RESOLVER', grupo: 'Bajas y descuentos', etiqueta: 'Resolver los casos de unidad distinta a la asignada', porDefecto: [AA] },
   { clave: 'DESCUENTOS_VER_ANALISIS', grupo: 'Bajas y descuentos', etiqueta: 'Ver el análisis de descuentos', porDefecto: [AA, AS] },
   { clave: 'EMPLEADOS_INACTIVOS_VER_DETALLE', grupo: 'Bajas y descuentos', etiqueta: 'Ver retirados con activos pendientes', porDefecto: [AA, AS] },
 

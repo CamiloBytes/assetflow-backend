@@ -138,12 +138,13 @@ class FakePrisma {
 }
 
 function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
+  const casosUnidadAjenaMock = { abrirTx: jest.fn(async (_tx?: any, _params?: any) => ({ id: 500 })) };
   const solicitudesServiceMock = {
     registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
     crearReplaqueteoPendienteTx: jest.fn(async (_tx: any, data: any) => ({ id: 901, tipoSolicitud: 'REPLAQUETEO', idActivo: data.idActivo })),
     buscarReplaqueteoPendienteDeAsignacion: jest.fn(async () => null as any),
     aprobar: jest.fn(async () => ({})),
-    crearParaTx: jest.fn(async (_tx: any, data: any) => {
+    crearParaTx: jest.fn(async (_tx: any, data: any, _rol?: any, _opciones?: any) => {
       const solicitud = { id: solicitudesCreadas.length + 1, estadoSolicitud: 'PENDIENTE', ...data };
       solicitudesCreadas.push(solicitud);
       return solicitud;
@@ -170,9 +171,10 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     {} as any, // ActasGeneradorService: no lo usa devolver()
     solicitudesServiceMock as any,
     consecutivoOperacionMock as any,
+    casosUnidadAjenaMock as any,
   );
 
-  return { service, solicitudesServiceMock, consecutivoOperacionMock, codigosEmitidos };
+  return { service, solicitudesServiceMock, consecutivoOperacionMock, casosUnidadAjenaMock, codigosEmitidos };
 }
 
 // --- Respuestas válidas del cuestionario, una por rama ---
@@ -823,6 +825,52 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     ).rejects.toThrow(/otra categoría/);
     expect(solicitudes).toHaveLength(0);
     expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+  });
+
+  it('entregar una unidad ajena abre el caso de revisión con su observación y espera su resolución para la baja y el descuento', async () => {
+    const { prisma, service, casosUnidadAjenaMock, solicitudesServiceMock } = armar({
+      activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025', idEstado: 2 }],
+    });
+    prisma.seedAsignacion({ id: 11, idActivo: 2, idEmpleado: 999 });
+
+    await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó la diadema de otro compañero' }), 7, RolNombre.TECNICO);
+
+    expect(casosUnidadAjenaMock.abrirTx).toHaveBeenCalledTimes(1);
+    expect(casosUnidadAjenaMock.abrirTx.mock.calls[0][1]).toMatchObject({
+      idAsignacionOrigen: 10,
+      activoAsignado: { id: 1, numeroActivo: 'DIA-001' },
+      activoRecibido: { id: 2, numeroActivo: 'DIA-025' },
+      usuarioId: 7,
+      observacion: 'Entregó la diadema de otro compañero',
+      codigoOperacion: 'MOV-2026-000001',
+    });
+    // La baja y el descuento nacen "esperando al caso".
+    const opciones = solicitudesServiceMock.crearParaTx.mock.calls.map((c) => c[3]);
+    expect(opciones).toEqual([{ esperarCaso: true }, { esperarCaso: true }, undefined]);
+  });
+
+  it('el caso se abre ANTES de pasar la unidad ajena a revisión: guarda su estado tal como llegó', async () => {
+    const { prisma, service, casosUnidadAjenaMock } = armar({ activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025', idEstado: 1 }] });
+    let estadoAlAbrir: string | undefined;
+    casosUnidadAjenaMock.abrirTx.mockImplementationOnce(async () => {
+      estadoAlAbrir = prisma.estadoDe(2);
+      return { id: 500 };
+    });
+
+    await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó otra diadema distinta' }), 1, RolNombre.TECNICO);
+
+    expect(estadoAlAbrir).toBe('DISPONIBLE');
+    expect(prisma.estadoDe(2)).toBe('EN_REVISION');
+  });
+
+  it('una devolución normal, sin placa ajena, NO abre caso', async () => {
+    const { service, casosUnidadAjenaMock, solicitudesServiceMock } = armar();
+
+    await service.devolver(10, noFuncionalConPlaca('DIA-001'), 1, RolNombre.TECNICO);
+
+    expect(casosUnidadAjenaMock.abrirTx).not.toHaveBeenCalled();
+    // Genera baja y descuento como siempre, pero sin esperar a ningún caso.
+    expect(solicitudesServiceMock.crearParaTx.mock.calls.map((c) => c[3])).toEqual([{ esperarCaso: false }, { esperarCaso: false }]);
   });
 
   it('la unidad recibida ya DADO_DE_BAJA no se modifica (irreversible) y no genera Solicitud propia', async () => {

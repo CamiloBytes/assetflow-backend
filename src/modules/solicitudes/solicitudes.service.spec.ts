@@ -17,6 +17,13 @@ class FakePrisma {
   );
 
   private nextSolicitudId = 100;
+  casos: any[] = [];
+
+  casoUnidadAjena = {
+    findFirst: async ({ where }: any) =>
+      this.casos.find((c) => c.idAsignacionOrigen === where.idAsignacionOrigen && c.estado === where.estado) ?? null,
+  };
+
   asignaciones = new Map<number, any>();
 
   asignacion = {
@@ -429,5 +436,72 @@ describe('SolicitudesService — REPLAQUETEO que nace de una devolución sin pla
 
     expect(prisma.estadoDe(1)).toBe('EN_REVISION');
     expect(prisma.asignaciones.get(10).placaNueva).toBeNull();
+  });
+});
+
+
+describe('SolicitudesService — la baja y el descuento esperan al caso de unidad ajena', () => {
+  const conCaso = (estado: 'ABIERTO' | 'RESUELTO') => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+    prisma.casos.push({ id: 5, idAsignacionOrigen: 10, estado });
+    return { prisma, service: crearService(prisma) };
+  };
+
+  it.each(['BAJA', 'DESCUENTO'])('%s: con el caso ABIERTO no se aprueba ni en nivel 1 ni en la decisión final', async (tipo) => {
+    const { prisma, service } = conCaso('ABIERTO');
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: tipo, idAsignacionOrigen: 10 });
+
+    await expect(service.aprobarNivel1(1, 50, {})).rejects.toThrow(/caso de revisión #5/);
+
+    prisma.solicitudes.get(1).estadoSolicitud = 'APROBADA_NIVEL_1';
+    await expect(service.aprobar(1, 9, {})).rejects.toThrow(/caso de revisión #5/);
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION'); // la baja no se aplicó
+  });
+
+  it('rechazar SÍ se permite con el caso abierto (es negarse a aplicarlos)', async () => {
+    const { prisma, service } = conCaso('ABIERTO');
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'BAJA', idAsignacionOrigen: 10, estadoSolicitud: 'APROBADA_NIVEL_1' });
+
+    await expect(service.rechazar(1, 9, {})).resolves.toMatchObject({ estadoSolicitud: 'RECHAZADA' });
+  });
+
+  it('con el caso RESUELTO se aprueban con normalidad', async () => {
+    const { prisma, service } = conCaso('RESUELTO');
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'BAJA', idAsignacionOrigen: 10, estadoSolicitud: 'APROBADA_NIVEL_1' });
+
+    await service.aprobar(1, 9, {});
+
+    expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
+  });
+
+  it('el bloqueo no alcanza a una solicitud de otra devolución', async () => {
+    const { prisma, service } = conCaso('ABIERTO');
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'BAJA', idAsignacionOrigen: 99, estadoSolicitud: 'APROBADA_NIVEL_1' });
+
+    await expect(service.aprobar(1, 9, {})).resolves.toMatchObject({ estadoSolicitud: 'APROBADA' });
+  });
+
+  it('un ADMIN_ACTIVOS_TI que registra la devolución NO deja la baja aprobada de entrada si hay caso', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 5 });
+    const service = crearService(prisma);
+
+    const conCaso = await service.crearParaTx(
+      prisma as any,
+      { idActivo: 1, idUsuarioSolicita: 5, tipoSolicitud: 'BAJA' as any, motivo: 'm', idAsignacionOrigen: 10 },
+      'ADMIN_ACTIVOS_TI' as any,
+      { esperarCaso: true },
+    );
+    expect(conCaso.estadoSolicitud).toBe('APROBADA_NIVEL_1');
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+
+    const sinCaso = await service.crearParaTx(
+      prisma as any,
+      { idActivo: 1, idUsuarioSolicita: 5, tipoSolicitud: 'BAJA' as any, motivo: 'm', idAsignacionOrigen: 10 },
+      'ADMIN_ACTIVOS_TI' as any,
+    );
+    expect(sinCaso.estadoSolicitud).toBe('APROBADA'); // sin caso, el comportamiento de siempre
+    expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
   });
 });

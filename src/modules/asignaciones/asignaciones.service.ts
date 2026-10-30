@@ -20,6 +20,7 @@ import { ConsecutivoOperacionService } from '../common/services/consecutivo-oper
 import { EmpleadosService } from '../empleados/empleados.service';
 import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
 import { aplicarReplaqueteoEnFila } from '../solicitudes/replaqueteo.util';
+import { CasosUnidadAjenaService } from '../casos-unidad-ajena/casos-unidad-ajena.service';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
 import { CambioDiademaDto } from './dto/cambio-diadema.dto';
@@ -83,6 +84,7 @@ export class AsignacionesService {
     private readonly actasGeneradorService: ActasGeneradorService,
     private readonly solicitudesService: SolicitudesService,
     private readonly consecutivoOperacion: ConsecutivoOperacionService,
+    private readonly casosUnidadAjena: CasosUnidadAjenaService,
   ) {}
 
   // =========================================================================
@@ -958,6 +960,10 @@ export class AsignacionesService {
       decision: { resultado: clasificacion, estadoFinal: EstadoActivo.EN_REVISION, accionesPendientes: [] },
     });
 
+    // Si entregó la unidad de otro, el caso de revisión debe resolverse antes de que la baja y el
+    // descuento puedan aprobarse; por eso ni siquiera un administrador las deja aprobadas de entrada.
+    const esUnidadAjena = Boolean(activoRecibido && !placaCoincide && diademaIdentificada !== true);
+
     const solicitudBaja = await this.solicitudesService.crearParaTx(
       tx,
       {
@@ -968,6 +974,7 @@ export class AsignacionesService {
         idAsignacionOrigen: asignacion.id,
       },
       rolUsuario,
+      { esperarCaso: esUnidadAjena },
     );
     const solicitudDescuento = await this.solicitudesService.crearParaTx(
       tx,
@@ -979,6 +986,7 @@ export class AsignacionesService {
         idAsignacionOrigen: asignacion.id,
       },
       rolUsuario,
+      { esperarCaso: esUnidadAjena },
     );
     const solicitudesGeneradas = [solicitudBaja, solicitudDescuento];
 
@@ -1005,6 +1013,17 @@ export class AsignacionesService {
     // a la original en la trazabilidad), salvo que ya esté dada de baja (irreversible: no se toca)
     // o que tenga otra asignación abierta (anomalía que exige revisión manual).
     if (activoRecibido && !placaCoincide && diademaIdentificada !== true) {
+      // Primero el caso: guarda el estado y el titular de la unidad recibida tal como llegó, antes
+      // de que registrarActivoRecibidoDiferente() la pase a revisión.
+      await this.casosUnidadAjena.abrirTx(tx, {
+        idAsignacionOrigen: asignacion.id,
+        idEmpleadoEntrega: asignacion.idEmpleado,
+        activoAsignado: activoOriginal,
+        activoRecibido,
+        usuarioId,
+        observacion: respuestas.observacionesDevolucion ?? '',
+        codigoOperacion: operacion.codigoOperacion,
+      });
       await this.registrarActivoRecibidoDiferente(
         tx,
         activoRecibido,

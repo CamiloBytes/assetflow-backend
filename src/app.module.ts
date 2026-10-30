@@ -26,6 +26,7 @@ import { AsignacionesTemporalesModule } from './modules/asignaciones-temporales/
 import { ActasModule } from './modules/actas/actas.module';
 import { ActasGeneradorModule } from './modules/actas-generador/actas-generador.module';
 import { SolicitudesModule } from './modules/solicitudes/solicitudes.module';
+import { CasosUnidadAjenaModule } from './modules/casos-unidad-ajena/casos-unidad-ajena.module';
 import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
 import { DiademasModule } from './modules/diademas/diademas.module';
@@ -67,6 +68,7 @@ import { MailModule } from './shared/mail/mail.module';
     ActasModule,
     ActasGeneradorModule,
     SolicitudesModule,
+    CasosUnidadAjenaModule,
     HistorialActivosModule,
     EstadisticasModule,
     DiademasModule,

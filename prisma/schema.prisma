@@ -33,6 +33,23 @@ enum TipoSolicitud {
   REPLAQUETEO // la unidad espera una placa del área encargada; al aprobarla ADMIN_ACTIVOS_TI registra la placa (nueva o la misma)
 }
 
+// Caso de revisión que abre una devolución en la que el empleado entrega una unidad distinta a la
+// asignada (ver CasoUnidadAjena).
+enum EstadoCasoUnidadAjena {
+  ABIERTO
+  RESUELTO
+}
+
+// Cómo se cerró el caso. Es un conjunto cerrado a propósito: cada valor tiene un efecto distinto
+// sobre la baja y el descuento de la unidad asignada (ver CasosUnidadAjenaService.resolver()).
+enum ResolucionCasoUnidadAjena {
+  DEVOLUCION_INCORRECTA_CONFIRMADA // sí entregó otra: la baja y el descuento siguen su curso
+  INTERCAMBIO_ENTRE_EMPLEADOS // dos empleados se intercambiaron las unidades: se anulan ambos efectos
+  PRESTAMO_AUTORIZADO // la unidad se prestó con autorización: se anulan baja y descuento
+  ERROR_DE_CAPTURA // la placa se registró mal: se anulan baja y descuento
+  DATO_INCONSISTENTE // el historial del activo no cuadra: se libera el caso, decide la cola normal
+}
+
 enum EstadoSolicitud {
   PENDIENTE
   APROBADA_NIVEL_1 // solo para solicitudes con idAsignacionOrigen: aprobada por TECNICO_II,
@@ -242,36 +259,36 @@ model UsuarioPermisoDenegado {
 }
 
 model UsuarioSistema {
-  id               Int       @id @default(autoincrement())
-  email            String    @unique
+  id               Int           @id @default(autoincrement())
+  email            String        @unique
   nombre           String?
   // Cédula del usuario del sistema. Nullable por los usuarios ya existentes antes de este campo
   // (seed, cuentas históricas); el DTO de creación de usuarios nuevos sí la exige. Se usa para
   // que las actas (entrega/devolución) muestren el documento real de quien firma como técnico en
   // vez de inventarlo o repetir el correo — ver ActasGeneradorService.resolverIdentidadUsuario().
-  documento        String?   @unique
+  documento        String?       @unique
   // Teléfono de contacto; lo carga el propio usuario desde su perfil.
   telefono         String?
   // Firma del perfil (técnico / administradores): ruta RELATIVA a ACTAS_STORAGE_PATH
   // ("firmas/usuarios/<id>.png"). Se estampa automáticamente en las actas que genera este usuario.
-  rutaFirma        String?   @map("ruta_firma")
+  rutaFirma        String?       @map("ruta_firma")
   // null = cuenta que solo entra por SAML (no tiene contraseña local).
-  passwordHash     String?   @map("password_hash")
+  passwordHash     String?       @map("password_hash")
   // Cómo se autentica: LOCAL (correo + contraseña) o SAML (SSO corporativo). Una cuenta LOCAL
   // puede vincularse a SAML la primera vez que entra por SSO con el mismo correo.
   proveedorAuth    ProveedorAuth @default(LOCAL) @map("proveedor_auth")
   // NameID que el IdP SAML asignó a este usuario (estable; el correo puede cambiar).
-  samlNameId       String?   @unique @map("saml_name_id")
-  idRol            Int       @map("id_rol")
-  rol              Rol       @relation(fields: [idRol], references: [id])
-  estado           Boolean   @default(true)
-  refreshTokenHash String?   @map("refresh_token_hash")
-  intentosFallidos Int       @default(0) @map("intentos_fallidos")
-  bloqueadoHasta   DateTime? @map("bloqueado_hasta")
-  createdAt        DateTime  @default(now()) @map("create_up")
-  updatedAt        DateTime  @updatedAt @map("update_up")
+  samlNameId       String?       @unique @map("saml_name_id")
+  idRol            Int           @map("id_rol")
+  rol              Rol           @relation(fields: [idRol], references: [id])
+  estado           Boolean       @default(true)
+  refreshTokenHash String?       @map("refresh_token_hash")
+  intentosFallidos Int           @default(0) @map("intentos_fallidos")
+  bloqueadoHasta   DateTime?     @map("bloqueado_hasta")
+  createdAt        DateTime      @default(now()) @map("create_up")
+  updatedAt        DateTime      @updatedAt @map("update_up")
 
-  permisosDenegados          UsuarioPermisoDenegado[]
+  permisosDenegados UsuarioPermisoDenegado[]
 
   solicitudesCreadas         Solicitud[]          @relation("solicitante")
   solicitudesResueltas       Solicitud[]          @relation("aprobador")
@@ -283,6 +300,8 @@ model UsuarioSistema {
   cargasTemporales           CargaTemporal[]
   asignacionesAprobadas      Asignacion[]         @relation("AsignacionesAprobador")
   asignacionesPlacaCambiada  Asignacion[]         @relation("AsignacionesCambioPlaca")
+  casosUnidadAjenaRecibidos  CasoUnidadAjena[]    @relation("CasoUsuarioRecibe")
+  casosUnidadAjenaResueltos  CasoUnidadAjena[]    @relation("CasoUsuarioResuelve")
   renovacionesRegistradas    RenovacionLicencia[]
   replaqueteosRealizados     ReplaqueteoActivo[]
   notificaciones             Notificacion[]
@@ -330,6 +349,8 @@ model Empleado {
   ciudad               String?
   fechaContratacion    DateTime?         @map("fecha_contratacion")
   asignaciones         Asignacion[]
+  casosComoEntrega     CasoUnidadAjena[] @relation("CasoEmpleadoEntrega")
+  casosComoTitular     CasoUnidadAjena[] @relation("CasoEmpleadoTitular")
   esTemporal           Boolean           @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
   consumoLicencias     ConsumoLicencia[]
 
@@ -350,9 +371,9 @@ model Proveedor {
   createdAt DateTime @default(now()) @map("create_up")
   updatedAt DateTime @updatedAt @map("update_up")
 
-  lotes     LoteCompra[]
+  lotes      LoteCompra[]
   lotesCarga LoteCarga[]
-  licencias Licencia[]
+  licencias  Licencia[]
 
   @@map("proveedores")
 }
@@ -444,19 +465,19 @@ model LoteCarga {
 // pantalla, más el resumen final y el detalle del error si algo falla. El archivo Excel en sí
 // nunca se persiste: solo se guarda su nombre original para trazabilidad.
 model CargaHistorica {
-  id              Int                  @id @default(autoincrement())
-  numeroLote      Int                  @map("numero_lote")
-  nombreArchivo   String?              @map("nombre_archivo")
-  estado          EstadoCargaHistorica @default(EN_ESPERA)
-  mensajeError    String?              @map("mensaje_error")
+  id            Int                  @id @default(autoincrement())
+  numeroLote    Int                  @map("numero_lote")
+  nombreArchivo String?              @map("nombre_archivo")
+  estado        EstadoCargaHistorica @default(EN_ESPERA)
+  mensajeError  String?              @map("mensaje_error")
   // Resumen final (conteos de activos/asignaciones/devoluciones, inconsistencias, etc.).
-  resumen         Json?
+  resumen       Json?
   // Rutas de los CSV de conciliación escritos como auditoría (ver reporte.ts).
-  rutasReporte    Json?                @map("rutas_reporte")
-  idUsuario       Int?                 @map("id_usuario")
-  usuario         UsuarioSistema?      @relation("CargasHistoricasUsuario", fields: [idUsuario], references: [id])
-  fechaInicio     DateTime             @default(now()) @map("fecha_inicio")
-  fechaFin        DateTime?            @map("fecha_fin")
+  rutasReporte  Json?                @map("rutas_reporte")
+  idUsuario     Int?                 @map("id_usuario")
+  usuario       UsuarioSistema?      @relation("CargasHistoricasUsuario", fields: [idUsuario], references: [id])
+  fechaInicio   DateTime             @default(now()) @map("fecha_inicio")
+  fechaFin      DateTime?            @map("fecha_fin")
 
   @@map("cargas_historicas")
 }
@@ -495,6 +516,8 @@ model Activo {
   // o la nueva (creada al reaparecer y evaluarse la anterior) — ver ReplaqueteoActivo.
   replaqueteosComoAnterior ReplaqueteoActivo[] @relation("ReplaqueteoAnterior")
   replaqueteosComoNuevo    ReplaqueteoActivo[] @relation("ReplaqueteoNuevo")
+  casosComoAsignado        CasoUnidadAjena[]   @relation("CasoActivoAsignado")
+  casosComoRecibido        CasoUnidadAjena[]   @relation("CasoActivoRecibido")
 
   @@index([idTipoActivo, idEstado])
   @@index([idLoteCarga, idTipoActivo])
@@ -524,7 +547,6 @@ model Asignacion {
   idCargaTemporal          Int?                     @map("id_carga_temporal")
   cargaTemporal            CargaTemporal?           @relation(fields: [idCargaTemporal], references: [id])
 
-
   idActivoRecibido    Int?     @map("id_activo_recibido")
   activoRecibido      Activo?  @relation("AsignacionActivoRecibido", fields: [idActivoRecibido], references: [id])
   placaCoincide       Boolean? @map("placa_coincide") // null = todavía no procesada
@@ -550,11 +572,12 @@ model Asignacion {
   // --- Auditoría del replaquetado de la devolución ---
   // Solo ADMIN_ACTIVOS_TI puede registrar una placa nueva (ver AsignacionesService.registrarNuevaPlaca
   // y el replaqueteo inmediato de devolver()). Quedan null cuando la devolución no implicó cambio de placa.
-  placaAnterior    String?         @map("placa_anterior")
-  placaNueva       String?         @map("placa_nueva")
-  idUsuarioPlaca   Int?            @map("id_usuario_placa")
-  usuarioPlaca     UsuarioSistema? @relation("AsignacionesCambioPlaca", fields: [idUsuarioPlaca], references: [id])
-  fechaCambioPlaca DateTime?       @map("fecha_cambio_placa")
+  placaAnterior    String?          @map("placa_anterior")
+  placaNueva       String?          @map("placa_nueva")
+  idUsuarioPlaca   Int?             @map("id_usuario_placa")
+  usuarioPlaca     UsuarioSistema?  @relation("AsignacionesCambioPlaca", fields: [idUsuarioPlaca], references: [id])
+  casoUnidadAjena  CasoUnidadAjena?
+  fechaCambioPlaca DateTime?        @map("fecha_cambio_placa")
 
   // Asignaciones temporales: seguimiento del ciclo de vida
   estadoAsignacion              EstadoAsignacion @default(ASIGNADO) @map("estado_asignacion")
@@ -613,8 +636,8 @@ model Solicitud {
   // Solo REPLAQUETEO: placa que tenía la unidad al pedirlo y placa con la que quedó al aprobarlo
   // (iguales cuando el área confirma que conserva la misma). Null en los demás tipos o mientras
   // está pendiente.
-  placaAnterior          String?         @map("placa_anterior")
-  placaNueva             String?         @map("placa_nueva")
+  placaAnterior String? @map("placa_anterior")
+  placaNueva    String? @map("placa_nueva")
 
   // --- Aprobación en dos niveles (solo cuando idAsignacionOrigen != null) ---
   // Si esta Solicitud fue generada automáticamente por una devolución irregular
@@ -631,6 +654,57 @@ model Solicitud {
 
   @@index([idAsignacionOrigen])
   @@map("solicitudes")
+}
+
+// ==========================================================
+// CASO DE UNIDAD AJENA (el empleado entrega una unidad que no era la asignada)
+// ==========================================================
+
+// Lo abre devolver()/cambiar() cuando la placa recibida es de OTRO activo. Es lo que los usuarios
+// de validación revisan: qué unidad llegó, a quién pertenece, quién la entregó, la observación
+// del técnico y el historial. Mientras está ABIERTO, la baja y el descuento de la unidad asignada
+// (Solicitudes con el mismo idAsignacionOrigen) no se pueden aprobar. NO modifica la asignación de
+// la unidad ajena: su titular se conserva hasta que una persona autorizada decida.
+model CasoUnidadAjena {
+  id                   Int            @id @default(autoincrement())
+  idAsignacionOrigen   Int            @unique @map("id_asignacion_origen")
+  asignacionOrigen     Asignacion     @relation(fields: [idAsignacionOrigen], references: [id])
+  // La unidad que debía devolver y la que entregó de verdad.
+  idActivoAsignado     Int            @map("id_activo_asignado")
+  activoAsignado       Activo         @relation("CasoActivoAsignado", fields: [idActivoAsignado], references: [id])
+  idActivoRecibido     Int            @map("id_activo_recibido")
+  activoRecibido       Activo         @relation("CasoActivoRecibido", fields: [idActivoRecibido], references: [id])
+  idEmpleadoEntrega    Int            @map("id_empleado_entrega")
+  empleadoEntrega      Empleado       @relation("CasoEmpleadoEntrega", fields: [idEmpleadoEntrega], references: [id])
+  // Titular de la unidad recibida al momento de la entrega, si seguía asignada a alguien.
+  idEmpleadoTitular    Int?           @map("id_empleado_titular")
+  empleadoTitular      Empleado?      @relation("CasoEmpleadoTitular", fields: [idEmpleadoTitular], references: [id])
+  idAsignacionTitular  Int?           @map("id_asignacion_titular")
+  // Estado de la unidad recibida ANTES de esta devolución (el actual se consulta en vivo).
+  estadoActivoRecibido String         @map("estado_activo_recibido")
+  observacionTecnico   String         @map("observacion_tecnico")
+  idUsuarioRecibe      Int            @map("id_usuario_recibe")
+  usuarioRecibe        UsuarioSistema @relation("CasoUsuarioRecibe", fields: [idUsuarioRecibe], references: [id])
+  fechaRecepcion       DateTime       @default(now()) @map("fecha_recepcion")
+  codigoOperacion      String?        @map("codigo_operacion")
+
+  // Caso "espejo": el de otro empleado que entregó la unidad que este tenía asignada (intercambio).
+  // Se guarda solo en el segundo caso en abrirse; el otro lado se encuentra por esta misma columna.
+  idCasoRelacionado Int?             @unique @map("id_caso_relacionado")
+  casoRelacionado   CasoUnidadAjena? @relation("CasoEspejo", fields: [idCasoRelacionado], references: [id])
+  casoEspejoDe      CasoUnidadAjena? @relation("CasoEspejo")
+
+  estado                  EstadoCasoUnidadAjena      @default(ABIERTO)
+  resolucion              ResolucionCasoUnidadAjena?
+  observacionesResolucion String?                    @map("observaciones_resolucion")
+  idUsuarioResuelve       Int?                       @map("id_usuario_resuelve")
+  usuarioResuelve         UsuarioSistema?            @relation("CasoUsuarioResuelve", fields: [idUsuarioResuelve], references: [id])
+  fechaResolucion         DateTime?                  @map("fecha_resolucion")
+
+  @@index([estado])
+  @@index([idActivoAsignado])
+  @@index([idActivoRecibido])
+  @@map("casos_unidad_ajena")
 }
 
 // ==========================================================

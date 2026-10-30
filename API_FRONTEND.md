@@ -880,7 +880,7 @@ se le explica qué le falta.
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
 | Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Abre una solicitud **`REPLAQUETEO`** `PENDIENTE` (viene en `solicitudesGeneradas`; sin nivel 1: la aprueba `ADMIN_ACTIVOS_TI` con la placa, sección 13). `PATCH /asignaciones/:id/replaquetear` es el atajo del administrador y **aprueba esa misma solicitud**. |
 | Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
-| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
+| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | Abre un **caso de revisión** (sección 13): la baja y el descuento esperan a que se resuelva. La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia, **salvo que siga asignada a otro empleado**, caso en que no se toca (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
 **Response 200:**
 ```json
@@ -1233,6 +1233,77 @@ envía un aviso de "sin bajas". Requiere el correo configurado (`MICROSOFT_*` y 
 `POST /solicitudes/reporte-bajas/enviar` (`ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, sin body) dispara ahora el mismo
 reporte de la semana en curso y responde `{ desde, hasta, totalBajas, destinatarios, enviados }`. Sirve para
 probar el correo sin esperar al viernes.
+
+### Casos de revisión: el empleado entregó una unidad distinta a la asignada
+
+Cuando una devolución o un cambio recibe una placa que pertenece a **otro** activo
+(`resultado: "DIADEMA_DIFERENTE"`), el backend abre un **caso de revisión** además de las
+solicitudes de siempre. Es lo que consultan los usuarios de validación.
+
+- La **unidad asignada** (la que debía devolver) queda `EN_REVISION` con su `BAJA` y su `DESCUENTO`.
+- La **unidad recibida** no se da por recibida como del empleado: **su asignación y su estado no se
+  tocan**. Si seguía asignada a otro empleado, ese titular se conserva y la devolución se registra
+  igual (antes respondía `400` y no quedaba evidencia).
+- La observación del técnico (`observacionesDevolucion`) es **obligatoria** en este caso (mínimo 10
+  caracteres). Una placa de otra categoría se rechaza con `400` (error de captura).
+- **Mientras el caso está `ABIERTO`, la baja y el descuento no se pueden aprobar** (ni
+  `aprobar-nivel1` ni `aprobar`: `400` con el número del caso). Rechazarlas sí se puede. Si quien
+  registró la devolución es `ADMIN_ACTIVOS_TI`, tampoco quedan aprobadas de entrada: pasan a su cola
+  final como `APROBADA_NIVEL_1` y esperan igual.
+- Se avisa por notificación (`CASO_UNIDAD_AJENA`) a `ADMIN_ACTIVOS_TI` y `TECNICO_II`.
+
+#### `GET /casos-unidad-ajena` — `TECNICO_II`, `ADMIN_ACTIVOS_TI`, `ADMIN_SISTEMA` (permiso `CASOS_UNIDAD_AJENA_VER`)
+
+Paginado (`pagina`, `limite`). Filtros: `estado` (`ABIERTO` | `RESUELTO`) y `q` (placa de cualquiera de
+las dos unidades, o nombre/documento de quien la entregó o del titular). Más reciente primero.
+
+#### `GET /casos-unidad-ajena/:id` — mismos roles
+
+Todo lo que necesita quien valida, en una respuesta:
+
+```json
+{
+  "id": 3,
+  "estado": "ABIERTO",
+  "fechaRecepcion": "2026-10-30T15:20:00.000Z",
+  "codigoOperacion": "MOV-2026-000118",
+  "unidadAsignada": { "id": 7854, "placa": "DIA-001", "marca": "Jabra", "modelo": "Evolve 20", "serial": null, "estadoActual": "EN_REVISION" },
+  "unidadRecibida": { "id": 7860, "placa": "DIA-025", "marca": "Jabra", "modelo": "Evolve 20", "serial": "SN123", "estadoActual": "ASIGNADO", "estadoAlRecibirla": "ASIGNADO" },
+  "entregadaPor": { "id": 100, "nombre": "Empleado 1", "identificacion": "1001" },
+  "titularDeLaUnidadRecibida": { "id": 200, "nombre": "Empleado 2", "identificacion": "2002" },
+  "sigueAsignadaAlTitular": true,
+  "recibidaPor": { "id": 7, "nombre": "Técnico" },
+  "observacionDelTecnico": "Trajo la diadema de un compañero",
+  "casoEspejo": null,
+  "solicitudesAsociadas": [{ "id": 61, "tipoSolicitud": "BAJA", "estadoSolicitud": "PENDIENTE", "idActivo": 7854 }],
+  "resolucion": null,
+  "historialUnidadRecibida": [ { "accion": "CASO_UNIDAD_AJENA_ABIERTO", "fechaAccion": "..." } ]
+}
+```
+`estadoAlRecibirla` es el estado de la unidad recibida **antes** de esta devolución (`estadoActual` se
+consulta en vivo). `titularDeLaUnidadRecibida` es `null` si estaba retirada (`DISPONIBLE`,
+`DADO_DE_BAJA`, `EN_REVISION`…). `casoEspejo` aparece cuando hay un posible **intercambio**: el otro
+empleado ya entregó la unidad que este tenía asignada, y este entregó la suya.
+
+#### `PATCH /casos-unidad-ajena/:id/resolver` — solo `ADMIN_ACTIVOS_TI` (permiso `CASOS_UNIDAD_AJENA_RESOLVER`)
+
+```json
+{ "resolucion": "PRESTAMO_AUTORIZADO", "observaciones": "El jefe del área autorizó el préstamo" }
+```
+`observaciones`: mínimo 10 caracteres (queda como constancia). `400` si el caso ya fue resuelto.
+
+| `resolucion` | Efecto |
+|---|---|
+| `DEVOLUCION_INCORRECTA_CONFIRMADA` | Sí entregó una unidad distinta. Cierra el caso y la baja y el descuento **siguen su curso** normal |
+| `INTERCAMBIO_ENTRE_EMPLEADOS` | Dos empleados se intercambiaron las unidades. Exige el caso espejo (`400` si no existe) y **cierra los dos casos**, anulando la baja y el descuento de ambos |
+| `PRESTAMO_AUTORIZADO` | Se anulan la baja y el descuento |
+| `ERROR_DE_CAPTURA` | Se anulan la baja y el descuento |
+| `DATO_INCONSISTENTE` | Solo libera el caso: decide la cola normal de solicitudes |
+
+Al **anular** (`INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`) la baja y el
+descuento pendientes se rechazan con una nota, y se abre una solicitud `REVISION` de la unidad
+asignada para que alguien defina dónde está y en qué estado queda. **El sistema no reasigna las
+unidades** (p. ej. en un intercambio): eso se hace con los flujos de asignación habituales.
 
 ## 14. Historial de activos
 
@@ -1651,6 +1722,8 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `TipoAfectacion` (tipos de daño físico, `tiposDanio`) | `CARCASA_ROTA`, `DIADEMA_ROTA`, `CABLE_DETERIORADO`, `ALMOHADILLAS_DETERIORADAS`, `MICROFONO_DANADO`, `CONECTOR_DANADO`, `OTRO` |
 | `FallaFuncional` (`fallasPrincipales`) | `NO_REPRODUCE_AUDIO`, `NO_FUNCIONA_MICROFONO`, `SIN_CONEXION`, `AUDIO_INTERMITENTE`, `MICROFONO_INTERMITENTE`, `CABLE_CONECTOR_DEFECTUOSO`, `NO_ENCIENDE_NO_DETECTADA`, `DANO_FISICO`, `OTRA_FALLA` |
 | `MetodoConfirmacionIdentidad` (`metodoConfirmacion`) | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
+| `EstadoCasoUnidadAjena` | `ABIERTO`, `RESUELTO` |
+| `ResolucionCasoUnidadAjena` | `DEVOLUCION_INCORRECTA_CONFIRMADA`, `INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`, `DATO_INCONSISTENTE` |
 | `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`) |
 | `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
 | `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |

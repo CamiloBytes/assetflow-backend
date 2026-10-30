@@ -173,6 +173,7 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     {} as any, // ActasGeneradorService
     solicitudesMock as any,
     consecutivoMock as any,
+    { abrirTx: jest.fn(async () => ({ id: 500 })) } as any, // CasosUnidadAjenaService
   );
 
   return { service, solicitudesMock, codigosEmitidos };

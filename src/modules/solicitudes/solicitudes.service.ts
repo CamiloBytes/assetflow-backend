@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
-import { EstadoActivo, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
+import { EstadoActivo, EstadoCasoUnidadAjena, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../shared/mail/mail.service';
 import { RolNombre } from '../../common/enums/rol.enum';
@@ -69,11 +69,15 @@ export class SolicitudesService {
       idAsignacionOrigen: number;
     },
     rolSolicitante: RolNombre,
+    opciones: { esperarCaso?: boolean } = {},
   ) {
     const ahora = new Date();
     const datosCreacion: Prisma.SolicitudUncheckedCreateInput = { ...data };
+    // Con un caso de revisión abierto, nadie deja la solicitud aprobada de entrada: un administrador
+    // entra directo a su cola final (nivel 1 implícito), pero la decisión espera al caso.
+    const autoAprobarFinal = esAdminActivo(rolSolicitante) && !opciones.esperarCaso;
 
-    if (esAdminActivo(rolSolicitante)) {
+    if (autoAprobarFinal) {
       datosCreacion.estadoSolicitud = EstadoSolicitud.APROBADA;
       datosCreacion.idUsuarioApruebaNivel1 = data.idUsuarioSolicita;
       datosCreacion.fechaAprobacionNivel1 = ahora;
@@ -85,13 +89,15 @@ export class SolicitudesService {
       datosCreacion.estadoSolicitud = EstadoSolicitud.APROBADA_NIVEL_1;
       datosCreacion.idUsuarioApruebaNivel1 = data.idUsuarioSolicita;
       datosCreacion.fechaAprobacionNivel1 = ahora;
-      datosCreacion.observacionesNivel1 = 'Aprobación de primer nivel automática: la devolución la registró un técnico nivel 2.';
+      datosCreacion.observacionesNivel1 = esAdminActivo(rolSolicitante)
+        ? 'Primer nivel automático: la devolución la registró el Administrador de Activos; la decisión final espera el caso de revisión.'
+        : 'Aprobación de primer nivel automática: la devolución la registró un técnico nivel 2.';
     }
     // Si requiere nivel 1 (TECNICO), no se toca nada: nace PENDIENTE (default del schema).
 
     const solicitud = await tx.solicitud.create({ data: datosCreacion });
 
-    if (esAdminActivo(rolSolicitante)) {
+    if (autoAprobarFinal) {
       await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, data.idActivo);
     }
 
@@ -102,7 +108,7 @@ export class SolicitudesService {
         mensaje: data.motivo,
         datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: data.tipoSolicitud },
       });
-    } else if (!esAdminActivo(rolSolicitante)) {
+    } else if (!autoAprobarFinal) {
       for (const rolAdmin of ROLES_ADMIN_ACTIVO) {
         await this.notificaciones.notificarRol(rolAdmin, {
           tipo: 'SOLICITUD_PENDIENTE_FINAL',
@@ -155,6 +161,24 @@ export class SolicitudesService {
         idAsignacionOrigen: data.idAsignacionOrigen,
       },
     });
+  }
+
+  /**
+   * La baja y el descuento de una devolución en la que entregaron la unidad de otro esperan al caso
+   * de revisión: aprobarlos antes sería decidir sin saber si fue un préstamo, un intercambio o un
+   * error de captura. Rechazar sí se permite (es negarse a aplicarlos).
+   */
+  private async exigirCasoResuelto(solicitud: { id: number; tipoSolicitud: TipoSolicitud; idAsignacionOrigen: number | null }) {
+    const aplica = solicitud.tipoSolicitud === TipoSolicitud.BAJA || solicitud.tipoSolicitud === TipoSolicitud.DESCUENTO;
+    if (!aplica || solicitud.idAsignacionOrigen === null) return;
+    const caso = await this.prisma.casoUnidadAjena.findFirst({
+      where: { idAsignacionOrigen: solicitud.idAsignacionOrigen, estado: EstadoCasoUnidadAjena.ABIERTO },
+    });
+    if (caso) {
+      throw new BadRequestException(
+        `Esta solicitud espera la resolución del caso de revisión #${caso.id} (el empleado entregó una unidad distinta a la asignada). Resuélvelo primero.`,
+      );
+    }
   }
 
   /**
@@ -339,6 +363,7 @@ export class SolicitudesService {
     if (solicitud.estadoSolicitud !== EstadoSolicitud.PENDIENTE) {
       throw new BadRequestException('Esta solicitud ya no está pendiente de aprobación de primer nivel');
     }
+    await this.exigirCasoResuelto(solicitud);
 
     const actualizada = await this.prisma.solicitud.update({
       where: { id: solicitudId },
@@ -454,6 +479,7 @@ export class SolicitudesService {
     if (solicitud.estadoSolicitud !== estadoResoluble) {
       throw new BadRequestException('Esta solicitud ya fue resuelta anteriormente');
     }
+    if (decision === EstadoSolicitud.APROBADA) await this.exigirCasoResuelto(solicitud);
 
     const resultado = await this.prisma.$transaction(async (tx) => {
       const solicitudActualizada = await tx.solicitud.update({
