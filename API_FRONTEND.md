@@ -878,7 +878,7 @@ se le explica qué le falta.
 | Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
 | No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
-| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes. |
+| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Se completa con `PATCH /asignaciones/:id/replaquetear` (atajo de `ADMIN_ACTIVOS_TI`, que deja una solicitud `REPLAQUETEO` ya aprobada) o con una solicitud `REPLAQUETEO` (sección 13). |
 | Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
 | Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
@@ -1141,10 +1141,11 @@ esperan nivel 1 no aparecen aquí — ver `GET /solicitudes/pendientes-nivel1`.
 ```json
 { "observacionesRespuesta": "Aprobado, se confirma daño irreparable" }
 ```
-Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA` de forma
-**irreversible** (nunca vuelve a cambiar de estado desde el sistema — ni siquiera si la unidad
-reaparece después, ver `POST /diademas/:id/reaparicion` en la sección 20, que crea una fila
-nueva en vez de revivir esta). Si se **aprueba** una `REVISION`, el activo pasa a `DISPONIBLE`.
+Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA`: desde el
+sistema no se cambia con `PATCH /activos/:id/estado` ni con ninguna otra solicitud. **La única
+excepción** es una solicitud `REPLAQUETEO` aprobada (más abajo), que es como se reactiva una
+unidad que reaparece (ver `POST /diademas/:id/reaparicion`, sección 20.8). Si se **aprueba** una
+`REVISION`, el activo pasa a `DISPONIBLE`.
 Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
 
 #### `REPLAQUETEO` — la unidad espera una placa del área encargada
@@ -2219,7 +2220,7 @@ un wrapper delgado del mismo servicio).
 > final del activo (`DISPONIBLE`/`DADO_DE_BAJA`/`EN_REVISION`) porque son hechos ya consumados.
 > Correr dos veces los mismos archivos no duplica (idempotente por cédula+placa+fecha).
 
-### 20.8 Reaparición de una diadema ya dada de baja
+### 20.8 Reaparición de una diadema que se daba por perdida
 
 > Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
 
@@ -2228,38 +2229,52 @@ POST /diademas/:id/reaparicion
 Content-Type: application/json
 ```
 
-Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI`. Para cuando una unidad `DADO_DE_BAJA`
-aparece físicamente después (ver ciclo de vida de devoluciones, sección 12). **Nunca revive la
-fila original** — la baja sigue siendo irreversible.
+Para cuando una unidad que se daba por perdida aparece físicamente. Aplica a dos casos: la unidad
+ya está `DADO_DE_BAJA`, o está `EN_REVISION` con su `BAJA` todavía sin decisión final. Cualquier
+otro estado responde `400`. Es siempre la **misma fila** (misma unidad física, conserva su
+historial); ya no se crea una fila nueva.
 
 **Body:**
 ```json
-{ "funcional": true, "nuevaPlaca": "DIA-100", "motivo": "Apareció en bodega" }
+{ "funcional": true, "motivo": "Apareció en bodega" }
 ```
 
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `funcional` | boolean | Sí | Evaluación física de la unidad reaparecida |
-| `nuevaPlaca` | string | **Sí, solo si `funcional:true`** | Placa del `Activo` **nuevo** que se crea |
+| `nuevaPlaca` | string | No | **Solo `ADMIN_ACTIVOS_TI`** (`403` para otro rol). Si ya tiene la placa: nueva, o la misma de la unidad. Sin ella se crea la solicitud de replaqueteo |
 | `motivo` | string | No | Texto libre |
 
-- `400` si el activo no está `DADO_DE_BAJA`, o si `nuevaPlaca` ya está en uso por cualquier otro
-  activo (incluidos los ya dados de baja — esas filas nunca se borran ni liberan su placa).
+**`funcional: true` sin `nuevaPlaca` (lo normal):**
+- Se crea una solicitud `REPLAQUETEO` `PENDIENTE` (sección 13). La unidad queda como estaba
+  (`DADO_DE_BAJA`, o `EN_REVISION`) hasta que `ADMIN_ACTIVOS_TI` la apruebe con la placa que
+  entregue el área.
+- Si había una `BAJA` sin decisión final, se **rechaza automáticamente** («la unidad reapareció»).
+  Los `DESCUENTO` no se tocan: se listan en `descuentosPendientes` para que quien decide los revise.
+- `400` si ya hay un replaqueteo pendiente de esa unidad (en ese caso no se cancela nada).
+
+**`funcional: true` con `nuevaPlaca` (administrador con la placa a la mano):** se aprueba en el
+acto: la unidad queda `DISPONIBLE` con esa placa (se reactiva si estaba `DADO_DE_BAJA`) y la
+solicitud queda `APROBADA`. `400` si la placa la usa otro activo.
 
 **Response (`funcional: true`):**
 ```json
 {
-  "activo": { "id": 7859, "numeroActivo": "DIA-100", "idEstado": 1, "...": "..." },
-  "replaqueteo": { "id": 1, "idActivoAnterior": 7857, "idActivoNuevo": 7859, "motivo": "Apareció en bodega", "idUsuario": 1, "fecha": "2026-09-22T21:33:02.953Z" }
+  "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." },
+  "solicitud": { "id": 52, "tipoSolicitud": "REPLAQUETEO", "estadoSolicitud": "PENDIENTE", "placaAnterior": "DIA-001", "placaNueva": null },
+  "bajasCanceladas": [48],
+  "descuentosPendientes": [49],
+  "mensaje": "Reaparición registrada: queda pendiente la placa. ADMIN_ACTIVOS_TI la registra al aprobar la solicitud de replaqueteo."
 }
 ```
-El `activo` original (`idActivoAnterior`) **no cambia**: sigue `DADO_DE_BAJA` con su placa vieja
-para siempre. El nuevo (`activo` de la respuesta) queda `DISPONIBLE` con la placa nueva.
 
-**Response (`funcional: false`):**
+**`funcional: false`:** se confirma la baja, sin solicitud ni cambio de estado.
 ```json
-{ "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." }, "replaqueteo": null, "mensaje": "Reaparición registrada: la unidad no es funcional, se confirma la baja (sin cambios de estado)." }
+{ "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." }, "solicitud": null, "bajasCanceladas": [], "descuentosPendientes": [], "mensaje": "Reaparición registrada: la unidad no es funcional, se confirma la baja (sin cambios de estado)." }
 ```
+
+> Las reapariciones anteriores a este cambio crearon una fila nueva enlazada en la tabla
+> `replaqueteos_activo`; esos registros se conservan, pero ya no se crean nuevos.
 
 ### 20.9 Descargar la plantilla oficial de Excel
 

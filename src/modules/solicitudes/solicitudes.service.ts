@@ -8,6 +8,7 @@ import { NotificacionesService } from '../notificaciones/notificaciones.service'
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
+import { aplicarReplaqueteoEnFila } from './replaqueteo.util';
 
 // En Etapa 1 el aprobador es siempre el Administrador de Activos de TI.
 // Se resuelve dinámicamente en vez de hardcodear un id de usuario.
@@ -119,48 +120,72 @@ export class SolicitudesService {
   }
 
   /**
-   * Efecto de aprobar un REPLAQUETEO: la unidad queda DISPONIBLE con la placa que entregó el área
-   * (`placa`), que puede ser una nueva o la misma que ya tenía. Es siempre la MISMA fila: es la
-   * misma unidad física y conserva todo su historial. Si estaba DADO_DE_BAJA se reactiva; esta es
-   * la única vía que revierte una baja, y exige un ADMIN_ACTIVOS_TI y deja rastro completo.
+   * Registra un REPLAQUETEO ya APROBADO y aplicado, dentro de la transacción del llamador. Es para
+   * quien ya tiene la placa en la mano (ADMIN_ACTIVOS_TI en una devolución o una reaparición): deja
+   * el mismo registro que dejaría pedirlo y aprobarlo, para que todos los replaqueteos se
+   * consulten y se reporten en un solo lugar. `aplicarReplaqueteoEnFila` hace el efecto.
    */
-  private async aplicarReplaqueteo(
+  async registrarReplaqueteoAprobadoTx(
     tx: Prisma.TransactionClient,
-    solicitud: { id: number; idActivo: number },
-    activo: { numeroActivo: string; estado: { nombreEstado: EstadoActivo } },
-    placa: string,
-    usuarioId: number,
-  ): Promise<void> {
-    if (activo.estado.nombreEstado === EstadoActivo.ASIGNADO) {
-      throw new BadRequestException('El activo está asignado a un empleado: no se puede replaquetear mientras lo tenga.');
-    }
-    const cambiaPlaca = placa !== activo.numeroActivo;
-    if (cambiaPlaca) {
-      const enUso = await tx.activo.findUnique({ where: { numeroActivo: placa } });
-      if (enUso) throw new BadRequestException(`La placa "${placa}" ya está en uso por otro activo.`);
-    }
-
-    const reactivada = activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA;
-    const estadoDisponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
-    await tx.activo.update({
-      where: { id: solicitud.idActivo },
-      data: { idEstado: estadoDisponible.id, ...(cambiaPlaca ? { numeroActivo: placa } : {}) },
-    });
-
-    await tx.historialActivo.create({
+    data: { idActivo: number; idUsuario: number; placaAnterior: string; placaNueva: string; motivo: string; idAsignacionOrigen?: number },
+  ) {
+    const ahora = new Date();
+    return tx.solicitud.create({
       data: {
-        idActivo: solicitud.idActivo,
-        idUsuario: usuarioId,
-        accion: 'REPLAQUETEO',
-        detalles: {
-          idSolicitud: solicitud.id,
-          placaAnterior: activo.numeroActivo,
-          placaNueva: placa,
-          conservaPlaca: !cambiaPlaca,
-          reactivadaDeBaja: reactivada,
-        },
+        idActivo: data.idActivo,
+        idUsuarioSolicita: data.idUsuario,
+        tipoSolicitud: TipoSolicitud.REPLAQUETEO,
+        motivo: data.motivo,
+        estadoSolicitud: EstadoSolicitud.APROBADA,
+        idUsuarioAprueba: data.idUsuario,
+        fechaRespuesta: ahora,
+        observacionesRespuesta: 'Aprobación automática: la placa la registró directamente el Administrador de Activos.',
+        placaAnterior: data.placaAnterior,
+        placaNueva: data.placaNueva,
+        idAsignacionOrigen: data.idAsignacionOrigen,
       },
     });
+  }
+
+  /**
+   * Una unidad reapareció: sus BAJAS todavía sin decisión final ya no tienen sentido. Se rechazan
+   * con la constancia de por qué y se devuelve la cuenta. El DESCUENTO no se toca (puede seguir
+   * procediendo aunque la unidad aparezca tarde): se informan sus ids para que lo revise quien
+   * decide.
+   */
+  async cancelarBajasPorReaparicion(tx: Prisma.TransactionClient, idActivo: number, usuarioId: number) {
+    const pendientes = await tx.solicitud.findMany({
+      where: {
+        idActivo,
+        estadoSolicitud: { in: [EstadoSolicitud.PENDIENTE, EstadoSolicitud.APROBADA_NIVEL_1] },
+        tipoSolicitud: { in: [TipoSolicitud.BAJA, TipoSolicitud.DESCUENTO] },
+      },
+    });
+    const bajas = pendientes.filter((p) => p.tipoSolicitud === TipoSolicitud.BAJA);
+    const ahora = new Date();
+    for (const baja of bajas) {
+      await tx.solicitud.update({
+        where: { id: baja.id },
+        data: {
+          estadoSolicitud: EstadoSolicitud.RECHAZADA,
+          idUsuarioAprueba: usuarioId,
+          fechaRespuesta: ahora,
+          observacionesRespuesta: 'Cancelada automáticamente: la unidad reapareció físicamente.',
+        },
+      });
+      await tx.historialActivo.create({
+        data: {
+          idActivo,
+          idUsuario: usuarioId,
+          accion: 'SOLICITUD_RECHAZADA',
+          detalles: { idSolicitud: baja.id, observaciones: 'Cancelada automáticamente: la unidad reapareció físicamente.' },
+        },
+      });
+    }
+    return {
+      bajasCanceladas: bajas.map((b) => b.id),
+      descuentosPendientes: pendientes.filter((p) => p.tipoSolicitud === TipoSolicitud.DESCUENTO).map((d) => d.id),
+    };
   }
 
   async create(dto: CreateSolicitudDto, usuarioId: number) {
@@ -400,7 +425,14 @@ export class SolicitudesService {
       // (ver aplicarEfectoAprobacion, compartido con la auto-aprobación de crearParaTx()).
       // Un REPLAQUETEO rechazado no toca la unidad: sigue donde estaba (EN_REVISION) con la observación.
       if (aprobandoReplaqueteo) {
-        await this.aplicarReplaqueteo(tx, solicitud, solicitud.activo, placa!, usuarioAprobadorId);
+        await aplicarReplaqueteoEnFila(tx, {
+          idActivo: solicitud.idActivo,
+          placaActual: solicitud.activo.numeroActivo,
+          estadoActual: solicitud.activo.estado.nombreEstado as EstadoActivo,
+          placa: placa!,
+          usuarioId: usuarioAprobadorId,
+          idSolicitud: solicitud.id,
+        });
       } else if (decision === EstadoSolicitud.APROBADA) {
         await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, solicitud.idActivo);
       }

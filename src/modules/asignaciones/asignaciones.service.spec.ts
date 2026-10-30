@@ -139,6 +139,7 @@ class FakePrisma {
 
 function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
   const solicitudesServiceMock = {
+    registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
     crearParaTx: jest.fn(async (_tx: any, data: any) => {
       const solicitud = { id: solicitudesCreadas.length + 1, estadoSolicitud: 'PENDIENTE', ...data };
       solicitudesCreadas.push(solicitud);

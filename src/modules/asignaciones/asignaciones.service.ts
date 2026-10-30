@@ -19,6 +19,7 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { ConsecutivoOperacionService } from '../common/services/consecutivo-operacion.service';
 import { EmpleadosService } from '../empleados/empleados.service';
 import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
+import { aplicarReplaqueteoEnFila } from '../solicitudes/replaqueteo.util';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
 import { CambioDiademaDto } from './dto/cambio-diadema.dto';
@@ -825,7 +826,11 @@ export class AsignacionesService {
           if (!ROLES_PLACA.includes(rolUsuario)) {
             throw new ForbiddenException('Solo ADMIN_ACTIVOS_TI puede registrar o modificar una placa.');
           }
-          await this.aplicarReplaqueteoEnLaMismaFila(tx, activoOriginal, respuestas.nuevaPlaca, usuarioId, operacion.codigoOperacion);
+          await this.aplicarReplaqueteoEnLaMismaFila(tx, activoOriginal, EstadoActivo.ASIGNADO, respuestas.nuevaPlaca, usuarioId, {
+            idAsignacion: asignacion.id,
+            tipoMovimiento,
+            codigoOperacion: operacion.codigoOperacion,
+          });
           return {
             clasificacion: ClasificacionMovimiento.DEVOLUCION_OK,
             solicitudesGeneradas: [],
@@ -1052,7 +1057,11 @@ export class AsignacionesService {
       });
       if (reclamada.count === 0) throw new BadRequestException('Esta devolución ya fue replaquetada.');
 
-      await this.aplicarReplaqueteoEnLaMismaFila(tx, asignacion.activo, placa, usuarioId, asignacion.codigoOperacion);
+      await this.aplicarReplaqueteoEnLaMismaFila(tx, asignacion.activo, asignacion.activo.estado.nombreEstado, placa, usuarioId, {
+        idAsignacion: asignacionId,
+        tipoMovimiento: TipoMovimiento.DEVOLUCION,
+        codigoOperacion: asignacion.codigoOperacion,
+      });
 
       const decisionBase = {
         resultado: checklist.decision.resultado,
@@ -1211,38 +1220,37 @@ export class AsignacionesService {
 
   /**
    * Replaqueteo de una unidad que NUNCA fue dada de baja (ej. devuelta sin placa, confirmada,
-   * funcional): se renombra numeroActivo en la MISMA fila y pasa a DISPONIBLE. Distinto del
-   * replaqueteo por reaparición (ver DiademasService.reaparicion()), que sí requiere fila nueva
-   * porque parte de una unidad ya DADO_DE_BAJA (irreversible).
+   * funcional): se aplica sobre la MISMA fila y pasa a DISPONIBLE. Usa la misma lógica que la
+   * aprobación de una Solicitud REPLAQUETEO (`aplicarReplaqueteoEnFila`) y deja el mismo registro
+   * de solicitud, ya aprobada: aquí quien lo hace es el propio ADMIN_ACTIVOS_TI, que ya tiene la
+   * placa. La placa puede ser nueva o la misma.
    */
   private async aplicarReplaqueteoEnLaMismaFila(
     tx: Prisma.TransactionClient,
     activo: Activo,
+    estadoActual: EstadoActivo,
     nuevaPlaca: string,
     usuarioId: number,
-    codigoOperacion: string | null,
+    contexto: { idAsignacion: number; tipoMovimiento: TipoMovimiento; codigoOperacion: string | null },
   ) {
-    const yaExiste = await tx.activo.findUnique({ where: { numeroActivo: nuevaPlaca } });
-    if (yaExiste) {
-      throw new BadRequestException(`La placa "${nuevaPlaca}" ya está en uso por otro activo.`);
-    }
-
-    const estadoDisponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
-    const placaAnterior = activo.numeroActivo;
-    await tx.activo.update({
-      where: { id: activo.id },
-      data: { numeroActivo: nuevaPlaca, idEstado: estadoDisponible.id },
+    const motivo = 'Devuelta sin placa, confirmada y funcional';
+    const solicitud = await this.solicitudesService.registrarReplaqueteoAprobadoTx(tx, {
+      idActivo: activo.id,
+      idUsuario: usuarioId,
+      placaAnterior: activo.numeroActivo,
+      placaNueva: nuevaPlaca,
+      motivo,
+      idAsignacionOrigen: contexto.idAsignacion,
     });
-
-    await tx.historialActivo.create({
-      data: {
-        idActivo: activo.id,
-        idUsuario: usuarioId,
-        accion: 'REPLAQUETEO',
-        tipoMovimiento: TipoMovimiento.DEVOLUCION,
-        codigoOperacion,
-        detalles: { placaAnterior, placaNueva: nuevaPlaca, codigoOperacion, motivo: 'Devuelta sin placa, confirmada y funcional' },
-      },
+    await aplicarReplaqueteoEnFila(tx, {
+      idActivo: activo.id,
+      placaActual: activo.numeroActivo,
+      estadoActual,
+      placa: nuevaPlaca,
+      usuarioId,
+      idSolicitud: solicitud.id,
+      motivo,
+      desdeDevolucion: { tipoMovimiento: contexto.tipoMovimiento, codigoOperacion: contexto.codigoOperacion },
     });
   }
 

@@ -206,6 +206,6 @@ export class DiademasController {
     @Body() dto: ReaparicionDiademaDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.diademasService.reaparicion(id, dto, user.id);
+    return this.diademasService.reaparicion(id, dto, user.id, user.rol as RolNombre);
   }
 }
