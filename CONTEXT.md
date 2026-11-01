@@ -70,7 +70,7 @@ src/
     ├── usuarios/                # CRUD usuarios del sistema
     ├── roles/                   # Catálogo de roles
     ├── areas/                   # Áreas/campañas de empleados
-    ├── empleados/               # CRUD empleados + sync desde SQL Server RRHH
+    ├── empleados/               # Consulta de empleados; solo entran por la sync desde la BD de empleados (SQL Server)
     ├── proveedores/             # Catálogo de proveedores
     ├── lotes-compras/           # Lotes de compra a proveedores
     ├── categorias-activo/       # Categorías (hoy solo "Diademas")

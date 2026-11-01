@@ -101,7 +101,7 @@ enum EstadoDevolucion {
   CON_NOVEDAD
 }
 
-// Resultado de cruzar una asignación (empleado + diadema) contra el cubo de RRHH y la
+// Resultado de cruzar una asignación (empleado + diadema) contra la base de empleados y la
 // observación de devolución, Y (desde el ciclo de vida de devoluciones) resultado directo de
 // procesar una devolución en vivo — ver AsignacionesService.devolver().
 enum ClasificacionMovimiento {
@@ -355,8 +355,8 @@ model Empleado {
   estadoLaboral              EstadoLaboral             @default(ACTIVO) @map("estado_laboral")
   fechaDesactivacion         DateTime?                 @map("fecha_desactivacion")
   fechaRetiro                DateTime?                 @map("fecha_retiro")
-  ultimaSincronizacion       DateTime?                 @map("ultima_sincronizacion") // último sync con el cubo/Excel de RRHH
-  // Datos de referencia del cubo de RRHH (no se usan para matchear identidad: identificacion
+  ultimaSincronizacion       DateTime?                 @map("ultima_sincronizacion") // última sincronización con la base de empleados
+  // Datos de referencia de la base de empleados (no se usan para matchear identidad: identificacion
   // ya es la llave única confiable; IdEmployee_Request en la práctica es un id de requisición/
   // posición que se repite entre personas distintas, NO un id de empleado).
   winuser                    String?
@@ -368,7 +368,7 @@ model Empleado {
   casosComoEntrega           CasoUnidadAjena[]         @relation("CasoEmpleadoEntrega")
   casosComoTitular           CasoUnidadAjena[]         @relation("CasoEmpleadoTitular")
   identificacionesPendientes IdentificacionPendiente[]
-  esTemporal                 Boolean                   @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real del cubo RRHH)
+  esTemporal                 Boolean                   @default(false) @map("es_temporal") // true = creado por asignación temporal (no es empleado real de la base de empleados)
   consumoLicencias           ConsumoLicencia[]
 
   @@map("empleados")

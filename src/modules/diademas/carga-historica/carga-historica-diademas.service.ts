@@ -187,7 +187,7 @@ export class CargaHistoricaDiademasService {
       return tipoActivo.id;
     };
 
-    // La sincronización del cubo de RRHH es la fuente autoritativa del estado laboral una vez que
+    // La sincronización con la base de empleados es la fuente autoritativa del estado laboral una vez que
     // ya sincronizó a ese empleado; el Excel histórico no debe pisarla en una reimportación.
     const resolverEmpleado = async (fila: FilaAsignacion): Promise<number> => {
       const clave = fila.cedula;

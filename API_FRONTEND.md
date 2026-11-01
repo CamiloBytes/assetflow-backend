@@ -295,7 +295,7 @@ decodificar el JWT en el cliente (ni se puede: la cookie es `HttpOnly`).
 
 | Rol | Uso típico |
 |---|---|
-| `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización del cubo de RRHH |
+| `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización de empleados desde la base de datos de empleados |
 | `ADMIN_ACTIVOS_TI` | Operación diaria: inventario, asignaciones, aprobación de solicitudes (nivel final), actas |
 | `TECNICO` | Crear solicitudes de baja/descuento, asignar/devolver activos, generar actas |
 | `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes generadas automáticamente por una devolución irregular (ver sección 13) |
@@ -1480,11 +1480,11 @@ GET /empleados/buscar?q=perez                                              // se
 
 ### `GET /empleados/:id` — cualquiera autenticado (incluye `area` y sus `asignaciones` con `activo`)
 
-### `POST /empleados` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
-
-```json
-{ "identificacion": "1234567890", "nombre": "Juan Pérez", "idArea": 3, "cargo": "Analista", "estadoLaboral": "ACTIVO" }
-```
+> **No existe alta manual de empleados.** `POST /empleados` se eliminó (hoy responde `404`) y la capacidad
+> `EMPLEADOS_CREAR` ya no existe. Un empleado solo entra cuando la base de datos de empleados lo trae
+> con `POST /empleados/sincronizar` (o la sincronización nocturna). El frontend debe quitar el botón o
+> formulario de "crear empleado". Las únicas excepciones son los empleados temporales que crea la carga
+> masiva de asignaciones temporales (`esTemporal: true`) y los que crea la carga histórica de diademas.
 
 ### `GET /empleados/inactivos-con-activos` — `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA`
 
@@ -1503,21 +1503,21 @@ retiros.
 ]
 ```
 
-### `POST /empleados/sincronizar` — `ADMIN_SISTEMA` (el "botón" de actualizar el cubo de RRHH)
+### `POST /empleados/sincronizar` — `ADMIN_SISTEMA` (el "botón" de traer los empleados desde la base de datos de empleados)
 
 ```json
 {}
 ```
-Sin body. Es de **solo lectura** sobre la vista `[assesflow].[vw_employees_app_assesflow]` en SQL
-Server. Hace todo el pipeline: lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
+Sin body. Es de **solo lectura** sobre la tabla o vista de empleados de SQL Server (`RRHH_SQL_OBJETO`;
+por defecto `[assesflow].[vw_employees_app_assesflow]`). Hace todo el pipeline: lee la base → valida columnas → compara y actualiza empleados → detecta retiros → cruza
 retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
 registrado → **detecta asignaciones temporales con empleados ahora contratados**.
 
 ```json
 // Response 200
 {
-  "sincronizacionCubo": {
-    "origen": "sqlserver://<host-rrhh>/<base-rrhh>/assesflow.vw_employees_app_assesflow",
+  "sincronizacionCubo": {  // el nombre de la clave se mantiene por compatibilidad
+    "origen": "sqlserver://<host-rrhh>/<base-rrhh>/[assesflow].[vw_employees_app_assesflow]",
     "totalFilas": 34174,
     "nuevos": 0,
     "actualizados": 12,
@@ -1545,7 +1545,7 @@ para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
 ### `GET /empleados/casos-descuento` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
 
 Igual al bloque `analisisDescuentos` de arriba, pero sin releer SQL Server (para refrescar la lista
-tras ajustar reglas, sin volver a sincronizar todo el cubo).
+tras ajustar reglas, sin volver a sincronizar toda la base).
 
 ### `GET /empleados/temporales-pendientes` — `ADMIN_ACTIVOS_TI`
 
@@ -1821,7 +1821,7 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `EstadoIdentificacion` | `PENDIENTE`, `CONFIRMADA`, `DESCARTADA` |
 | `EvidenciaIdentificacion` | `NO_CONCLUYENTE`, `SERIAL_NO_COINCIDE` |
 | `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
-| `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
+| `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce empleados↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
@@ -3041,7 +3041,7 @@ histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_
 **Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·
 `SOLICITUDES_APROBAR_FINAL` · `DESCUENTOS_VER_ANALISIS` · `EMPLEADOS_INACTIVOS_VER_DETALLE`.
 
-**Colaboradores**: `EMPLEADOS_CREAR` · `EMPLEADOS_TEMPORALES_VER`.
+**Colaboradores**: `EMPLEADOS_TEMPORALES_VER`.
 **Licencias**: `LICENCIAS_GESTIONAR` crear, editar, asignar y renovar.
 **Catálogos**: `PROVEEDORES_CREAR` · `PROVEEDORES_GESTIONAR` · `AREAS_CREAR` · `SEDES_ADMINISTRAR`.
 **Perfil**: `PERFIL_FIRMA` firma propia en el perfil.

@@ -2,7 +2,6 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EstadoAsignacion, EstadoLaboral, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
-import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
 import { ResultadoDeteccionContratacion } from './types';
 
@@ -12,21 +11,8 @@ export class EmpleadosService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  // Alta manual para correcciones o registros excepcionales.
-  async create(dto: CreateEmpleadoDto) {
-    return this.prisma.empleado.create({
-      data: {
-        identificacion: dto.identificacion,
-        nombre: dto.nombre,
-        idArea: dto.idArea,
-        cargo: dto.cargo,
-        estadoLaboral: dto.estadoLaboral ?? EstadoLaboral.ACTIVO,
-      },
-    });
-  }
-
   /**
-   * Crea un registro de empleado temporal (no es empleado real del cubo RRHH).
+   * Crea un registro de empleado temporal (no es empleado real de la base de empleados).
    * Se usa cuando se asigna una diadema a una persona que aún no está formalmente contratada.
    */
   async crearEmpleadoTemporal(identificacion: string, nombre: string) {
@@ -173,7 +159,7 @@ export class EmpleadosService {
   }
 
   /**
-   * Detecta empleados temporales que ahora aparecen como contratados activos en el cubo.
+   * Detecta empleados temporales que ahora aparecen como contratados activos en la base de empleados.
    * Por cada asignación temporal con empleado esTemporal=true, busca si existe un empleado
    * real (esTemporal=false, estadoLaboral=ACTIVO) con la misma identificación.
    * Si lo encuentra → marca la asignación como PENDIENTE_APROBACION y vincula al empleado real.

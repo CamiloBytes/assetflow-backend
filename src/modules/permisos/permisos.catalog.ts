@@ -51,7 +51,6 @@ export const CATALOGO_PERMISOS: CapacidadDef[] = [
   { clave: 'DESCUENTOS_VER_ANALISIS', grupo: 'Bajas y descuentos', etiqueta: 'Ver el análisis de descuentos', porDefecto: [AA, AS] },
   { clave: 'EMPLEADOS_INACTIVOS_VER_DETALLE', grupo: 'Bajas y descuentos', etiqueta: 'Ver retirados con activos pendientes', porDefecto: [AA, AS] },
 
-  { clave: 'EMPLEADOS_CREAR', grupo: 'Colaboradores', etiqueta: 'Registrar colaboradores', porDefecto: [AS, AA] },
   { clave: 'EMPLEADOS_TEMPORALES_VER', grupo: 'Colaboradores', etiqueta: 'Ver contrataciones detectadas', porDefecto: [AA, AS] },
 
   { clave: 'LICENCIAS_GESTIONAR', grupo: 'Licencias', etiqueta: 'Crear, editar, asignar y renovar licencias', porDefecto: [AA, AS] },

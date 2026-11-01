@@ -71,6 +71,11 @@ class EnvironmentVariables {
   @IsString()
   RRHH_SQL_PASSWORD?: string;
 
+  // Tabla o vista de empleados ("esquema.objeto", con o sin corchetes). Solo letras, dígitos y _.
+  @IsOptional()
+  @Matches(/^(\[?[A-Za-z0-9_]+\]?\.){0,2}\[?[A-Za-z0-9_]+\]?$/, { message: 'RRHH_SQL_OBJETO debe ser un nombre "esquema.objeto" sin caracteres especiales' })
+  RRHH_SQL_OBJETO?: string;
+
   // Raíz de almacenamiento persistente de actas y firmas (dentro se crean actas/ y firmas/).
   // OBLIGATORIA en producción: debe apuntar a un directorio FUERA del directorio de despliegue
   // (ej. /var/lib/aqi-assesflow/storage o D:\AQI-AssesFlow\storage), para que actualizar la
