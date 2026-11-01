@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -101,6 +102,7 @@ export class ActivosController {
   // backend (ej: /uploads/historicos), nunca a una ruta arbitraria del cliente. Si expones esto por
   // multipart/form-data, valida extensión (.xlsx), tamaño máximo y escanea el archivo antes de leerlo.
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @Post('carga-historica')
   importarHistorico(@Body() dto: ImportarHistoricoDto) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/carga-historica');

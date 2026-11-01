@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import {
   BadRequestException,
   Body,
@@ -27,6 +28,7 @@ import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
 import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
+import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
 
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -124,12 +126,13 @@ export class DiademasController {
   // polling a GET /diademas/carga-historica/:id (ver CargaHistoricaService).
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Permiso('DIADEMAS_CARGA_HISTORICA')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } }) // inflar y conciliar un Excel de 30MB es lo más caro de la API
   @Post('carga-historica')
   @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('archivo', {
-      limits: { fileSize: 30 * 1024 * 1024 }, // 30MB: los Excel históricos traen varias sedes
+      limits: limitesSubidaExcel(30 * 1024 * 1024), // 30MB: los Excel históricos traen varias sedes
       fileFilter: (_req, file, callback) => {
         const extensionValida = /\.(xlsx|xlsm)$/i.test(file.originalname);
         if (!extensionValida) {
@@ -168,12 +171,13 @@ export class DiademasController {
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('DIADEMAS_IMPORTAR')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('importar')
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('archivo', {
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+      limits: limitesSubidaExcel(5 * 1024 * 1024), // 5MB
       fileFilter: (_req, file, callback) => {
         const extensionValida = /\.xlsx$/i.test(file.originalname);
         if (!extensionValida || file.mimetype !== MIME_XLSX) {

@@ -1566,8 +1566,10 @@ export class AsignacionesService {
 
   private async leerFirmaBase64(rutaRelativa: string): Promise<string | undefined> {
     try {
-      const storagePath = process.env.ACTAS_STORAGE_PATH || './storage';
-      const rutaAbsoluta = path.resolve(storagePath, rutaRelativa);
+      const raiz = path.resolve(process.env.ACTAS_STORAGE_PATH || './storage');
+      const rutaAbsoluta = path.resolve(raiz, rutaRelativa);
+      // La ruta sale de la BD, pero se confina igual que en StorageService.resolverRutaAbsoluta.
+      if (!rutaAbsoluta.startsWith(raiz + path.sep)) return undefined;
       const buffer = await fs.readFile(rutaAbsoluta);
       const ext = rutaRelativa.endsWith('.png') ? 'png' : 'jpeg';
       return `data:image/${ext};base64,${buffer.toString('base64')}`;

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { validarArchivoXlsx } from '../../../common/utils/validar-xlsx.util';
 
 interface FilaLoteExcel {
   numero_activo?: string | number;
@@ -176,6 +177,7 @@ export class ExcelLoteActivosService {
   }
 
   private leerFilas(buffer: Buffer): FilaLoteExcel[] {
+    validarArchivoXlsx(buffer);
     let workbook: XLSX.WorkBook;
     try {
       workbook = XLSX.read(buffer, { type: 'buffer' });
