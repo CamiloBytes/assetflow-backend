@@ -2,6 +2,7 @@ import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { readdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { CATALOGO_PERMISOS, rolPuedeRecibir } from '../../modules/permisos/permisos.catalog';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { PERMISO_KEY } from '../decorators/permiso.decorator';
 import { ROLES_KEY } from '../decorators/roles.decorator';
@@ -70,5 +71,42 @@ describe('Cobertura de autorización de los controllers', () => {
     expect(sinProteccion).toEqual([]);
     // Evita que la lista de excepciones acumule entradas muertas tras un refactor.
     expect([...MUTACIONES_SOLO_AUTENTICADAS].filter((id) => !permitidasUsadas.has(id))).toEqual([]);
+  });
+
+  /** Handlers con @Permiso, con los roles que su @Roles (de handler o de clase) admite. */
+  function handlersConPermiso() {
+    const resultado: { id: string; clave: string; roles: string[] | undefined }[] = [];
+    for (const controller of controllers) {
+      const proto = controller.prototype as Record<string, unknown>;
+      for (const nombre of Object.getOwnPropertyNames(proto)) {
+        const handler = proto[nombre];
+        if (nombre === 'constructor' || typeof handler !== 'function') continue;
+        const clave = Reflect.getMetadata(PERMISO_KEY, handler) ?? Reflect.getMetadata(PERMISO_KEY, controller);
+        if (clave === undefined) continue;
+        const roles = Reflect.getMetadata(ROLES_KEY, handler) ?? Reflect.getMetadata(ROLES_KEY, controller);
+        resultado.push({ id: `${controller.name}.${nombre}`, clave, roles });
+      }
+    }
+    return resultado;
+  }
+
+  it('todo @Permiso existe en el catálogo y sus roles por defecto caben en el techo', () => {
+    const catalogo = new Map(CATALOGO_PERMISOS.map((c) => [c.clave, c]));
+    const problemas: string[] = [];
+    for (const h of handlersConPermiso()) {
+      const def = catalogo.get(h.clave);
+      if (!def) {
+        problemas.push(`${h.id}: ${h.clave} no está en el catálogo`);
+        continue;
+      }
+      const fuera = def.porDefecto.filter((rol) => !rolPuedeRecibir(rol, h.clave));
+      if (fuera.length) problemas.push(`${h.id}: ${h.clave} se siembra a [${fuera.join(', ')}], fuera del techo`);
+    }
+    expect(problemas).toEqual([]);
+  });
+
+  it('las capacidades del catálogo se usan en algún handler (sin entradas muertas)', () => {
+    const usadas = new Set(handlersConPermiso().map((h) => h.clave));
+    expect(CATALOGO_PERMISOS.map((c) => c.clave).filter((c) => !usadas.has(c))).toEqual([]);
   });
 });
