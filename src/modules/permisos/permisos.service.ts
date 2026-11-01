@@ -94,7 +94,7 @@ export class PermisosService implements OnModuleInit {
   }
 
   /** `permisos` = capacidades que el usuario SÍ tendrá; deben ser un subconjunto de las de su rol. */
-  async actualizarUsuario(idUsuario: number, permisos: string[]) {
+  async actualizarUsuario(idUsuario: number, permisos: string[], idActor?: number) {
     const u = await this.prisma.usuarioSistema.findUnique({
       where: { id: idUsuario },
       include: { rol: true },
@@ -116,6 +116,9 @@ export class PermisosService implements OnModuleInit {
       }),
     ]);
     await this.recargar();
+    this.logger.warn(
+      `Permisos del usuario ${idUsuario} cambiados por usuario ${idActor ?? 'desconocido'}: quitados [${quitar.join(', ')}]`,
+    );
     return this.obtenerDeUsuario(idUsuario);
   }
 
@@ -127,7 +130,7 @@ export class PermisosService implements OnModuleInit {
     };
   }
 
-  async actualizarRol(nombre: RolNombre, permisos: string[]) {
+  async actualizarRol(nombre: RolNombre, permisos: string[], idActor?: number) {
     const invalidas = permisos.filter((p) => !CLAVES_PERMISOS.has(p));
     if (invalidas.length) {
       throw new BadRequestException(`Capacidades desconocidas: ${invalidas.join(', ')}`);
@@ -140,6 +143,9 @@ export class PermisosService implements OnModuleInit {
       this.prisma.rolPermiso.createMany({ data: unicas.map((capacidad) => ({ idRol: rol.id, capacidad })) }),
     ]);
     await this.recargar();
+    this.logger.warn(
+      `Permisos del rol ${nombre} cambiados por usuario ${idActor ?? 'desconocido'}: [${unicas.join(', ')}]`,
+    );
     return { nombre, permisos: this.delRol(nombre) };
   }
 }
