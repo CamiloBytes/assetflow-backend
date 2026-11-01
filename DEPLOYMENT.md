@@ -126,7 +126,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `DATABASE_URL` | Sí | Cadena de conexión PostgreSQL |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | Sí | Ej. `15m` / `7d` |
-| `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma |
+| `CORS_ORIGIN` | Sí | Orígenes del frontend, separados por coma. Deben coincidir **exactamente** (esquema, host y puerto) con el que ve el navegador: además de CORS, el backend responde 403 a toda mutación (POST/PUT/PATCH/DELETE) cuyo `Origin` no esté aquí ni sea el mismo host |
 | `CSP_CONNECT_SRC` | No | Orígenes HTTP/WebSocket del backend para `connect-src`, separados por coma; se generan automáticamente las variantes `http/ws` o `https/wss` |
 | `ACTAS_STORAGE_PATH` | **Sí en producción** (el backend no arranca sin ella si `NODE_ENV=production`) | Raíz persistente de actas/firmas — ver sección 2 |
 | `ACTAS_TEMP_PATH` | No | Por defecto `<ACTAS_STORAGE_PATH>/.tmp`. Cambiarla solo si se quiere el temporal en otro disco (ej. un disco más rápido) |
@@ -149,9 +149,9 @@ JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=https://intranet.miempresa.com
 CSP_CONNECT_SRC=https://api.miempresa.com
-RRHH_SQL_SERVER=192.168.94.143
+RRHH_SQL_SERVER=<host-rrhh>
 RRHH_SQL_PORT=1433
-RRHH_SQL_DATABASE=ATLANTIC
+RRHH_SQL_DATABASE=<base-rrhh>
 RRHH_SQL_USER=<usuario_de_solo_lectura>
 RRHH_SQL_PASSWORD=<guardar_fuera_del_repositorio>
 ACTAS_STORAGE_PATH=/var/lib/aqi-assesflow/storage
@@ -444,12 +444,13 @@ journalctl -u aqi-assesflow -n 50 --no-pager
 #                "Nest application successfully started"
 
 # 2. El backend responde
-curl -i http://localhost:3001/api/v1/auth/login -X POST \
+# (-c guarda la cookie de sesión HttpOnly; el login no devuelve el JWT ni se acepta "Authorization")
+curl -i http://localhost:3001/api/v1/auth/login -X POST -c /tmp/aqi-cookies.txt \
   -H "Content-Type: application/json" -d '{"email":"...","password":"..."}'
 
 # 3. Generar un acta de prueba (con un usuario ADMIN_ACTIVOS_TI/ADMIN_SISTEMA autenticado)
 curl -X POST http://localhost:3001/api/v1/actas-generador/generar \
-  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -b /tmp/aqi-cookies.txt -H "Content-Type: application/json" \
   -d '{ ... payload de prueba ... }'
 # Debe devolver success:true, con "ruta" relativa y "urlDescarga"
 
@@ -458,7 +459,7 @@ ls -la /storage/actas/$(date +%Y)/$(date +%m)/
 
 # 5. Descargarlo por el endpoint controlado (no por el filesystem)
 curl -i http://localhost:3001/api/v1/actas-generador/<id>/archivo \
-  -H "Authorization: Bearer <token>" -o /tmp/prueba-descarga.pdf
+  -b /tmp/aqi-cookies.txt -o /tmp/prueba-descarga.pdf
 file /tmp/prueba-descarga.pdf   # debe decir "PDF document"
 ```
 
@@ -483,3 +484,34 @@ sección 6. Si falla con un error de permisos de almacenamiento, revisar la secc
 ## 13. Resumen de variables de entorno
 
 Ver `.env.example` en la raíz del repositorio para la lista completa y comentada.
+
+---
+
+## 14. Checklist de seguridad antes de producir
+
+Marcar cada punto en el servidor real. Lo que depende del entorno no se puede comprobar desde el código.
+
+**Configuración**
+- [ ] `NODE_ENV=production` y `COOKIE_SECURE=true` con HTTPS delante. Si `COOKIE_SECURE=false` en producción, el backend avisa en el arranque (`warn`): las cookies de sesión viajarían sin cifrar.
+- [ ] `CORS_ORIGIN` es exactamente el origen del frontend (incluido el puerto). Si queda mal, el síntoma es `403` en todo `POST/PUT/PATCH/DELETE` con el login funcionando.
+- [ ] `TRUST_PROXY` coincide con los proxies reales (`1` con un Nginx/traefik delante; nunca `true`). Sin él, el límite de login agrupa a todos los usuarios por la IP del proxy.
+- [ ] `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET` ≥ 32 caracteres, distintos entre sí y distintos a los de otros entornos.
+- [ ] `ENABLE_SWAGGER` sin definir o `false`.
+- [ ] SAML (si se usa): `SAML_WANT_RESPONSE_SIGNED=true`, `SAML_AUTO_PROVISION=false`. `SAML_VALIDATE_IN_RESPONSE_TO` queda en `always`: el acceso iniciado desde el portal del proveedor de identidad (IdP-initiated) deja de funcionar; solo `ifPresent` lo permite, a costa de aceptar respuestas que no corresponden a un login pedido. La caché de peticiones SAML está en memoria: con más de una instancia del backend hay que volver a `ifPresent` o compartir la caché.
+- [ ] Secretos (`DATABASE_URL`, `RRHH_SQL_PASSWORD`, `MICROSOFT_CLIENT_SECRET`) inyectados desde el entorno o un gestor de secretos, nunca versionados. Los `.env*` no van en la imagen (`.dockerignore`) ni en Git.
+
+**Sistema de archivos**
+- [ ] `ACTAS_STORAGE_PATH` fuera del directorio de la aplicación y, con Docker, el bind mount propiedad del uid 1001 (`chown -R 1001:1001 /storage`). Permisos 750 o más estrictos; no 777.
+- [ ] Los volcados de base de datos (`backups/`) con permisos 600 y la carpeta 700, y fuera del servidor de la aplicación si es posible. Contienen datos personales de empleados.
+- [ ] `IMPORTES_XLSX_PATH` es una carpeta propia, escribible solo por quien sube los Excel.
+
+**Datos y permisos de la aplicación**
+- [ ] Antes de desplegar esta versión, revisar `rol_permisos` en producción: el backend ahora ignora (y registra con `warn`) las filas que den a un rol una capacidad fuera de su techo (`INVITADO` nada; las `sensible` solo a sus roles por defecto). Consulta las filas y confirma que nadie pierda un acceso que necesita.
+- [ ] Todos los usuarios tendrán que **iniciar sesión de nuevo una vez** tras el despliegue: el refresh token se guarda con otro formato y los anteriores ya no validan.
+- [ ] Avisar al frontend: el login ya no distingue "cuenta bloqueada" de "credenciales inválidas", y ni la API ni Socket.IO aceptan `Authorization: Bearer` ni `auth.token`.
+
+**Mantenimiento**
+- [ ] `pnpm audit --prod --audit-level=high` en CI o en cada despliegue. Debe salir sin vulnerabilidades high/critical; los `moderate` pendientes (`file-type`, `qs`, `uuid`, `minimatch`, `@nestjs/core`) requieren Nest 11.
+- [ ] `pnpm install --frozen-lockfile` en el build (el `Dockerfile` ya lo hace). Los `overrides` de seguridad están en `pnpm-workspace.yaml`; no los quites al actualizar.
+- [ ] Revisar los logs tras el despliegue: advertencias de permisos ignorados, de cuentas bloqueadas (con id de cuenta e IP) y de `COOKIE_SECURE`.
+- [ ] Un administrador no puede hoy desbloquear una cuenta antes de los 15 minutos; si lo necesitas, hay que hacerlo en BD (`intentos_fallidos = 0`, `bloqueado_hasta = NULL`).

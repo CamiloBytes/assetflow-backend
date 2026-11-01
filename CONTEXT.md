@@ -28,7 +28,32 @@ Backend NestJS para gestión de activos TI (diademas, licencias, empleados, acta
 | `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes BAJA/DESCUENTO/REVISION generadas automáticamente por una devolución irregular (ver "Ciclo de Vida de Devoluciones") |
 | `INVITADO` | Solo lectura |
 
-## Arquitectura de Módulos (22 módulos)
+Además de los roles hay **capacidades finas** en BD (`rol_permisos`, decorador `@Permiso`, catálogo en
+`src/modules/permisos/permisos.catalog.ts`). En un handler con `@Permiso` la capacidad reemplaza a
+`@Roles`, de modo que `ADMIN_SISTEMA` puede dar "permisos especiales" a un rol con
+`PUT /permisos/roles/:nombre`. El techo vive en el catálogo (`rolPuedeRecibir`): `INVITADO` nunca recibe
+nada y las capacidades `sensible` (aprobar, resolver, anular, carga histórica) no se extienden más allá
+de sus roles `porDefecto`. Se aplica al guardar (400) y al evaluar (se ignoran filas fuera del techo).
+Los cambios de permisos quedan en el log con el id de quien los hizo.
+`cobertura-autorizacion.spec.ts` exige `@Roles`/`@Permiso`/`@Public` en toda mutación.
+
+## Seguridad transversal
+
+- **Sesión:** JWT solo en cookies `HttpOnly` (access corto + refresh). Ya **no** se acepta
+  `Authorization: Bearer` ni en HTTP ni en el socket. El refresh token se guarda como huella SHA-256
+  (`refresh-token.util.ts`; bcrypt solo lee 72 bytes y no distinguía tokens de un mismo usuario).
+- **CSRF:** `SameSite=Lax` + middleware de `Origin` (`origen-permitido.middleware.ts`): una mutación con
+  `Origin` fuera de `CORS_ORIGIN` o del mismo host responde 403 (excepto el callback SAML).
+- **Login:** 5 intentos/min por IP; 5 fallos seguidos bloquean la cuenta 15 min. Durante el bloqueo
+  responde el mismo `401 "Credenciales inválidas"` (no revela que el correo existe).
+- **SAML:** `validateInResponseTo` en `always` por defecto (`SAML_VALIDATE_IN_RESPONSE_TO=ifPresent` lo
+  relaja; la caché de ids es en memoria, válida solo con una instancia).
+- **Archivos:** los Excel se validan por contenido (`validar-xlsx.util.ts`: firma zip y tamaño
+  descomprimido), multer limita tamaño/archivos/campos y los endpoints costosos tienen `@Throttle`.
+- **Dependencias:** overrides en `pnpm-workspace.yaml`; `pnpm audit --prod --audit-level=high` debe quedar
+  limpio (los moderate restantes necesitan Nest 11).
+
+## Arquitectura de Módulos (27 módulos)
 
 ```
 src/
@@ -37,7 +62,11 @@ src/
 ├── prisma/                  # PrismaService + PrismaModule (global)
 ├── shared/mail/             # envío de notificaciones por correo (exige TLS)
 └── modules/
-    ├── auth/                    # Login, logout, refresh, me
+    ├── auth/                    # Login (con bloqueo de cuenta), logout, refresh, me, SAML opcional
+    ├── permisos/                # Capacidades finas por rol/usuario (rol_permisos) y su techo en el catálogo
+    ├── sedes/                   # Sedes, ciudades, alias y checklist de inventario por sede
+    ├── casos-unidad-ajena/      # Revisión de devoluciones donde llegó una unidad distinta a la asignada
+    ├── identificaciones-pendientes/ # Unidades que llegaron sin placa y esperan confirmar/descartar su identidad
     ├── usuarios/                # CRUD usuarios del sistema
     ├── roles/                   # Catálogo de roles
     ├── areas/                   # Áreas/campañas de empleados
@@ -55,7 +84,7 @@ src/
     ├── actas/                   # Actas internas (log de movimientos)
     ├── actas-generador/         # Generación PDF con firmas (strategy pattern)
     ├── estadisticas/            # Dashboard, métricas, reportes
-    ├── notificaciones/          # Notificaciones internas del usuario
+    ├── notificaciones/          # Notificaciones internas + Socket.IO (/notificaciones, auth por cookie)
     ├── health/                  # Sonda de vida pública (GET /api/v1/health)
     ├── diademas/                # API dedicada para diademas (filtrado por categoría)
     └── licencias/               # Control de licenciamiento (SIN actas, ver sección propia)
@@ -310,16 +339,16 @@ Strategy pattern: cada tipo de activo tiene su generador.
 
 ## Estado Actual
 
-- **Rama:** `security/auditoria-2026-10`
+- **Rama:** `security/hardening-2026-11` (endurecimiento de seguridad sobre `feat/identificacion-y-replaqueteo`)
 - **Migraciones:** `20261021120000_lote_carga_proveedor_y_cargas_historicas` (da a `LoteCarga` un
   `idProveedor` FK a `proveedores`; crea el enum `EstadoCargaHistorica` + la tabla
   `cargas_historicas` FK a `usuarios_sistema`) **ya aplicada en producción** (42 migraciones, sin
-  drift).
+  drift) en el momento de escribirse esto. Hay 45 migraciones en el repo; las posteriores a esa
+  (`solicitud_replaqueteo`, `casos_unidad_ajena`, `identificaciones_pendientes`) no consta que estén
+  aplicadas en producción: confírmalo con `prisma migrate status` antes de desplegar.
 - **Compilación:** verificar con `pnpm run build` antes de dar por bueno cualquier cambio —
   este archivo no debe volver a afirmar un resultado que no se corrió en el momento de editarlo
-- **Tests:** `pnpm test` — 334 tests en 33 suites (incluye la orquestación async de la carga
-  histórica, los 39 del ciclo de vida y los de seguridad: rutas Excel, PNG, booleanos estrictos,
-  saneado de errores, filtro 5xx, validación de env y login)
+- **Tests:** `pnpm test` (Jest 30). Cifras exactas: córrelo, este archivo no las congela
 - **Docker:** `docker build` + arranque real verificados. Ojo: el runtime **no** lleva ningún
   package manager, porque `pnpm exec` en el CMD lanzaba un `pnpm install` completo; el CLI de
   Prisma se invoca con `node node_modules/prisma/build/index.js`. `openssl` se instala en build

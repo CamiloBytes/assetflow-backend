@@ -31,7 +31,7 @@ Cuando el backend corre en otro equipo de la red y el frontend sí tiene una URL
 navegador debe llamar al frontend y no a la IP o puerto interno del backend:
 
 ```text
-navegador -> https://assetflow.atlanticqi.com/api/v1/* -> backend interno
+navegador -> https://app.tu-dominio.com/api/v1/* -> backend interno
 ```
 
 En Next.js, configura el proxy en `next.config.js`:
@@ -56,7 +56,7 @@ La variable `BACKEND_INTERNAL_URL` debe existir únicamente en el entorno del se
 frontend; no debe tener el prefijo `NEXT_PUBLIC_`:
 
 ```env
-BACKEND_INTERNAL_URL=http://192.168.94.37:4000
+BACKEND_INTERNAL_URL=http://<host-interno-backend>:4000
 ```
 
 El frontend debe consumir siempre rutas relativas:
@@ -71,7 +71,7 @@ fetch('/api/v1/auth/login', {
 });
 ```
 
-No uses `http://192.168.94.37:4000` ni `http://localhost:4000` en el código que ejecuta el
+No uses `http://<host-interno-backend>:4000` ni `http://localhost:4000` en el código que ejecuta el
 navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modificar la ruta.
 
 ### 1.2. Proxy y SAML corporativo
@@ -79,28 +79,28 @@ navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modi
 La URL que registraste en Microsoft Entra ID es correcta como callback público:
 
 ```text
-https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
+https://app.tu-dominio.com/api/v1/auth/saml/callback
 ```
 
 Debe coincidir exactamente con `SAML_CALLBACK_URL` en el `.env` del backend:
 
 ```env
-SAML_CALLBACK_URL=https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
-SAML_FRONTEND_URL=https://assetflow.atlanticqi.com
+SAML_CALLBACK_URL=https://app.tu-dominio.com/api/v1/auth/saml/callback
+SAML_FRONTEND_URL=https://app.tu-dominio.com
 ```
 
 El proxy debe reenviar estas rutas al backend interno y conservar el método HTTP:
 
 ```text
-GET  /api/v1/auth/saml/login    -> GET  http://192.168.94.37:4000/api/v1/auth/saml/login
-POST /api/v1/auth/saml/callback -> POST http://192.168.94.37:4000/api/v1/auth/saml/callback
-GET  /api/v1/auth/saml/metadata -> GET  http://192.168.94.37:4000/api/v1/auth/saml/metadata
+GET  /api/v1/auth/saml/login    -> GET  http://<host-interno-backend>:4000/api/v1/auth/saml/login
+POST /api/v1/auth/saml/callback -> POST http://<host-interno-backend>:4000/api/v1/auth/saml/callback
+GET  /api/v1/auth/saml/metadata -> GET  http://<host-interno-backend>:4000/api/v1/auth/saml/metadata
 ```
 
 El frontend inicia SAML navegando a `/api/v1/auth/saml/login`; no debe usar `fetch`. Microsoft
 publica el formulario de respuesta mediante `POST` al callback público, el proxy lo entrega al
 backend, y el backend crea las cookies `HttpOnly` antes de redirigir a
-`https://assetflow.atlanticqi.com/dashboard`.
+`https://app.tu-dominio.com/dashboard`.
 
 El proveedor de identidad y el backend deben usar la misma URL pública. No configures
 `SAML_CALLBACK_URL=https://localhost:3000/...` si Microsoft no puede acceder a ese equipo.
@@ -203,6 +203,12 @@ solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas
 
 ---
 
+### Límites de subida y de frecuencia
+
+- Los Excel se validan por contenido, no por nombre ni `Content-Type`: si el archivo no es un zip `.xlsx` real, o su contenido descomprimido supera ~100 MB, responde `400`. Cada subida admite **un solo archivo** (campo `archivo`) y hasta 20 campos de formulario.
+- Límite global: 100 peticiones por minuto por IP (`429` si se excede). Más estrictos por IP: `POST /diademas/carga-historica` y `POST /activos/carga-historica` 3/min; `POST /diademas/importar` y `POST /asignaciones-temporales/validar` 10/min; `POST /actas-generador/generar` 20/min. Ante un `429`, espera un minuto antes de reintentar.
+- `POST /actas-generador/generar`: los textos libres tienen tope (200 caracteres; `observaciones`, 2000) y responden `400` si lo superan.
+
 ## 2. Autenticación
 
 **La sesión viaja en cookies `HttpOnly`, no en el body.** El frontend nunca lee ni guarda el JWT:
@@ -250,10 +256,15 @@ una red confiable porque las credenciales pueden viajar sin cifrado. La configur
 es `COOKIE_SECURE=true` detrás de HTTPS.
 
 - Límite: **5 intentos por minuto por IP** (`429` si se excede).
-- Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos
-  (`401` con mensaje indicando la hora de desbloqueo).
+- Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos.
+  Durante el bloqueo el login responde `401 "Credenciales inválidas"`, **igual que con una
+  contraseña errónea y aunque la contraseña sea la correcta**: el backend ya no dice que la cuenta
+  está bloqueada (eso confirmaría que el correo existe). El frontend debe mostrar un texto que
+  cubra ambos casos, p. ej. "Credenciales inválidas o cuenta bloqueada temporalmente; si el
+  problema continúa, espera 15 minutos o contacta a TI".
 - El mensaje de error es genérico ("Credenciales inválidas") tanto si el email no existe como si
-  la contraseña es incorrecta — el frontend no puede (ni debe intentar) distinguir cuál fue.
+  la contraseña es incorrecta o la cuenta está bloqueada — el frontend no puede (ni debe intentar)
+  distinguir cuál fue.
 
 ### `POST /auth/refresh` — público
 
@@ -1502,7 +1513,7 @@ registrado → **detecta asignaciones temporales con empleados ahora contratados
 // Response 200
 {
   "sincronizacionCubo": {
-    "origen": "sqlserver://192.168.94.143/ATLANTIC/assesflow.vw_employees_app_assesflow",
+    "origen": "sqlserver://<host-rrhh>/<base-rrhh>/assesflow.vw_employees_app_assesflow",
     "totalFilas": 34174,
     "nuevos": 0,
     "actualizados": 12,
@@ -1772,8 +1783,9 @@ Descarga el PDF ya generado (no genera nada nuevo). Devuelve el binario con
 mostrarlo o descargarlo:
 
 ```js
+// La sesión viaja en la cookie HttpOnly: el frontend nunca ve el JWT, solo pide enviarla.
 const res = await fetch(`${BASE_URL}/actas-generador/${id}/archivo`, {
-  headers: { Authorization: `Bearer ${accessToken}` },
+  credentials: 'include',
 });
 const blob = await res.blob();
 const url = URL.createObjectURL(blob);
