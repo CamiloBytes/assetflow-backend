@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { AvailableAssetsDto } from './dto/available-assets.dto';
@@ -270,6 +271,83 @@ export class ActivosService {
 
       return activo;
     });
+  }
+
+  /**
+   * Corrige placa, serial y/o valor de un activo (errores de digitación). No cambia estado,
+   * tipo ni categoría. `alcance` evita que /activos toque diademas y /diademas toque otras
+   * categorías (mismo reparto que el alta). Un activo DADO_DE_BAJA no se toca: su fila es
+   * definitiva y la placa/serial identifican la unidad en el replaqueteo y las auditorías.
+   * Cada corrección deja en el historial el valor anterior y el nuevo.
+   */
+  async corregir(
+    id: number,
+    dto: CorregirActivoDto,
+    usuarioId: number,
+    alcance: { soloCategoria?: number; excluirCategoria?: number },
+  ) {
+    if (dto.numeroActivo === undefined && dto.serial === undefined && dto.valorActivo === undefined) {
+      throw new BadRequestException('Indica al menos un campo a corregir: numeroActivo, serial o valorActivo.');
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const [activo] = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM activos WHERE id = ${id} FOR UPDATE`;
+        if (!activo) throw new NotFoundException('Activo no encontrado');
+
+        const actual = await tx.activo.findUniqueOrThrow({ where: { id }, include: { estado: true } });
+        const fueraDeAlcance =
+          (alcance.soloCategoria !== undefined && actual.idCategoriaActivo !== alcance.soloCategoria) ||
+          (alcance.excluirCategoria !== undefined && actual.idCategoriaActivo === alcance.excluirCategoria);
+        if (fueraDeAlcance) throw new NotFoundException('Activo no encontrado');
+
+        if (actual.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
+          throw new BadRequestException('El activo está dado de baja de forma definitiva y no se puede editar.');
+        }
+
+        const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
+        const data: Prisma.ActivoUpdateInput = {};
+
+        if (dto.numeroActivo !== undefined && dto.numeroActivo !== actual.numeroActivo) {
+          const otro = await tx.activo.findUnique({ where: { numeroActivo: dto.numeroActivo } });
+          if (otro) throw new BadRequestException(`La placa "${dto.numeroActivo}" ya está en uso (activo #${otro.id}).`);
+          cambios.numeroActivo = { antes: actual.numeroActivo, despues: dto.numeroActivo };
+          data.numeroActivo = dto.numeroActivo;
+        }
+
+        if (dto.serial !== undefined && dto.serial !== actual.serial) {
+          const otro = await tx.activo.findFirst({
+            where: { id: { not: id }, serial: { equals: dto.serial, mode: 'insensitive' } },
+          });
+          if (otro) {
+            throw new BadRequestException(`El serial "${dto.serial}" ya está registrado en otro activo (${otro.numeroActivo}).`);
+          }
+          cambios.serial = { antes: actual.serial, despues: dto.serial };
+          data.serial = dto.serial;
+        }
+
+        if (dto.valorActivo !== undefined && dto.valorActivo !== (actual.valorActivo === null ? null : Number(actual.valorActivo))) {
+          cambios.valorActivo = { antes: actual.valorActivo === null ? null : Number(actual.valorActivo), despues: dto.valorActivo };
+          data.valorActivo = dto.valorActivo;
+        }
+
+        if (Object.keys(cambios).length === 0) {
+          throw new BadRequestException('Los valores enviados ya son los que tiene el activo; no hay nada que corregir.');
+        }
+
+        const actualizado = await tx.activo.update({ where: { id }, data });
+        await tx.historialActivo.create({
+          data: { idActivo: id, idUsuario: usuarioId, accion: 'CORRECCION_DATOS', detalles: { cambios } as Prisma.InputJsonValue },
+        });
+        return actualizado;
+      });
+    } catch (error) {
+      // Carrera con otra edición/alta que tomó la placa o el serial entre la comprobación y el update.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new BadRequestException('La placa o el serial ya están en uso por otro activo.');
+      }
+      throw error;
+    }
   }
 
   /**

@@ -650,6 +650,10 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
 }
 ```
 
+### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` (capacidad `ACTIVOS_EDITAR`)
+
+Corrige `numeroActivo`, `serial` y/o `valorActivo` de un activo que **no** sea diadema (para diademas es `PATCH /diademas/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
+
 ### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
 
 Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
@@ -2300,6 +2304,29 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
 Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o no pertenece a la categoría
 Diademas. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
 
+### Corregir placa, serial o valor de un activo
+
+```
+PATCH /diademas/:id        (diademas)
+PATCH /activos/:id         (el resto de categorías; rechaza diademas con 404)
+Content-Type: application/json
+```
+
+Para arreglar errores de digitación. **Roles:** `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` y `TECNICO_II` (capacidad `ACTIVOS_EDITAR`, que `ADMIN_SISTEMA` puede ajustar por rol; `INVITADO` nunca la recibe → `403`). Todos los campos son opcionales, pero hay que enviar al menos uno:
+
+```json
+{ "numeroActivo": "DIA-000026", "serial": "ABC123", "valorActivo": 150000 }
+```
+
+- Solo se aceptan esos tres campos; cualquier otro (`idEstado`, `idTipoActivo`, `idCategoriaActivo`, `fechaIngreso`...) responde `400`. El estado, el tipo y la categoría no se corrigen por aquí.
+- `numeroActivo` y `serial`: texto sin espacios sobrantes, no vacío. `400` si la placa o el serial ya los tiene **otro** activo (el serial se compara sin distinguir mayúsculas). `valorActivo`: número ≥ 0 con hasta 2 decimales.
+- `400` si los valores enviados ya son los que tiene el activo, y `400` si el activo está **dado de baja** (definitivo, no se edita). `404` si no existe o es de otra categoría.
+- Cada corrección queda en el historial del activo (`accion: "CORRECCION_DATOS"`) con el valor anterior y el nuevo de cada campo y el usuario que la hizo.
+- Las actas ya generadas **no se regeneran**: conservan la placa y el valor que tenían al emitirse.
+- Límite: 30 por minuto por IP.
+
+**Response:** objeto `Activo` actualizado.
+
 ### 20.6 Dar de alta un lote de diademas
 
 ```
@@ -3006,7 +3033,7 @@ Un `403` con "No tienes permisos para realizar esta acción" significa que el ro
 cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
 temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
 
-**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `DIADEMAS_CREAR` crear diademas y lotes ·
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (todos los roles menos `INVITADO`) · `DIADEMAS_CREAR` crear diademas y lotes ·
 `DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_CARGA_HISTORICA` ejecutar/consultar la carga
 histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
 `TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.

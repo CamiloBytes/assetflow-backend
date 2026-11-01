@@ -6,6 +6,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   Res,
@@ -23,6 +24,7 @@ import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { DiademasService } from './diademas.service';
 import { CargaHistoricaService } from './carga-historica/carga-historica.service';
+import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
@@ -111,6 +113,16 @@ export class DiademasController {
   @ApiOperation({ summary: 'Dar de alta una diadema individual' })
   create(@Body() dto: CreateDiademaDto, @CurrentUser() user: AuthenticatedUser) {
     return this.diademasService.create(dto, user.id);
+  }
+
+  // Corregir placa, serial o valor de una diadema (errores de digitación). No cambia estado ni tipo.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Permiso('ACTIVOS_EDITAR')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':id')
+  @ApiOperation({ summary: 'Corregir placa, serial o valor de una diadema' })
+  corregir(@Param('id', ParseIntPipe) id: number, @Body() dto: CorregirActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.corregir(id, dto, user.id);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)

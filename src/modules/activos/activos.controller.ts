@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
@@ -8,6 +8,7 @@ import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService, FiltrosActivo } from './activos.service';
+import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { ImportarHistoricoDto } from './dto/importar-historico.dto';
@@ -87,6 +88,16 @@ export class ActivosController {
   create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas');
     return this.activosService.create(dto, user.id);
+  }
+
+  // Corregir errores de digitación (placa, serial, valor). Todos los roles operativos; INVITADO
+  // queda fuera por el techo del catálogo. Las diademas se corrigen en PATCH /diademas/:id.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Permiso('ACTIVOS_EDITAR')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':id')
+  corregir(@Param('id', ParseIntPipe) id: number, @Body() dto: CorregirActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.activosService.corregir(id, dto, user.id, { excluirCategoria: CATEGORIA_DIADEMA_ID });
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)

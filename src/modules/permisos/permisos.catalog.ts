@@ -29,6 +29,7 @@ export const CATALOGO_PERMISOS: CapacidadDef[] = [
   { clave: 'ASIGNACIONES_TEMPORALES_VER', grupo: 'Asignaciones y actas', etiqueta: 'Ver cargas de asignaciones temporales', porDefecto: [T, T2, AA, AS] },
 
   { clave: 'ACTIVOS_CREAR', grupo: 'Inventario', etiqueta: 'Crear activos y lotes de activos', porDefecto: [AA] },
+  { clave: 'ACTIVOS_EDITAR', grupo: 'Inventario', etiqueta: 'Corregir placa, serial y valor de un activo', porDefecto: [AS, AA, T, T2] },
   { clave: 'DIADEMAS_CREAR', grupo: 'Inventario', etiqueta: 'Crear diademas y lotes de diademas', porDefecto: [AA] },
   { clave: 'DIADEMAS_IMPORTAR', grupo: 'Inventario', etiqueta: 'Importar diademas desde Excel', porDefecto: [AA] },
   { clave: 'DIADEMAS_REPORTAR_REAPARICION', grupo: 'Inventario', etiqueta: 'Reportar reaparición de diademas', porDefecto: [T2, AA] },

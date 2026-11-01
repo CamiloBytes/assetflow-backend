@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService } from '../activos/activos.service';
 import { DatosLoteExcel, ExcelLoteActivosService } from '../activos/importers/excel-lote.service';
+import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
@@ -43,6 +44,10 @@ export class DiademasService {
    */
   async importarLoteExcel(buffer: Buffer, datos: DatosLoteExcel, usuarioId: number) {
     return this.excelLoteService.importar(buffer, datos, CATEGORIA_DIADEMA_ID, usuarioId);
+  }
+
+  async corregir(id: number, dto: CorregirActivoDto, usuarioId: number) {
+    return this.activosService.corregir(id, dto, usuarioId, { soloCategoria: CATEGORIA_DIADEMA_ID });
   }
 
   generarPlantillaExcel(): Buffer {
