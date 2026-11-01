@@ -8,6 +8,8 @@ import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { crearVerificadorOrigen } from './common/middleware/origen-permitido.middleware';
+import { listarOrigenesCors } from './common/utils/origenes-cors.util';
 
 // POST /actas-generador/generar recibe hasta dos firmas en base64 (~3MB decodificados cada una,
 // ver API_FRONTEND.md sección 16.2.1), ~4MB ya codificadas — muy por encima del límite default
@@ -78,10 +80,11 @@ async function bootstrap() {
   // `credentials: true` + origen explícito (nunca "*") son obligatorios para que el navegador
   // acepte cookies en requests cross-origin (el frontend corre en otro puerto en desarrollo, y
   // probablemente en otro subdominio en producción).
-  app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN')?.split(',') ?? [],
-    credentials: true,
-  });
+  const origenesCors = listarOrigenesCors(config.get<string>('CORS_ORIGIN'));
+  app.enableCors({ origin: origenesCors, credentials: true });
+  // CORS no impide que el navegador ENVÍE una petición que cambia estado, solo que lea la respuesta;
+  // esto la corta antes de ejecutarse si el Origin no es el del frontend (ver el middleware).
+  app.use(crearVerificadorOrigen(origenesCors));
 
   // Versionado por URL: /api/v1/activos, etc. Facilita evolucionar la API en las Etapas 2 y 3.
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
@@ -115,6 +118,13 @@ async function bootstrap() {
       .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup('api/docs', app, document);
+  }
+
+  if (nodeEnv === 'production' && config.get<string>('COOKIE_SECURE') === 'false') {
+    logger.warn(
+      'COOKIE_SECURE=false en producción: las cookies de sesión viajan sin la marca Secure. ' +
+        'Úsalo solo si el tráfico no sale de una red interna de confianza; con HTTPS ponlo en true.',
+    );
   }
 
   await app.listen(puerto);

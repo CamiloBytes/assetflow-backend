@@ -1,11 +1,13 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { huellaRefreshToken, refreshTokenCoincide } from './refresh-token.util';
 import { PerfilSaml, SamlService } from './saml.service';
 
 const MAX_INTENTOS_FALLIDOS = 5;
@@ -19,6 +21,8 @@ const HASH_SENUELO = bcrypt.hashSync('aqi-assesflow-senuelo-nunca-coincide', 10)
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
@@ -26,7 +30,7 @@ export class AuthService {
     private readonly saml: SamlService,
   ) {}
 
-  async login(email: string, password: string) {
+  async login(email: string, password: string, ip?: string) {
     const usuario = await this.prisma.usuarioSistema.findUnique({
       where: { email },
       include: { rol: true },
@@ -41,9 +45,22 @@ export class AuthService {
     }
 
     if (usuario.bloqueadoHasta && usuario.bloqueadoHasta > new Date()) {
-      throw new UnauthorizedException(
-        `Cuenta bloqueada temporalmente. Intenta de nuevo después de ${usuario.bloqueadoHasta.toLocaleTimeString()}`,
-      );
+      // Misma respuesta y mismo coste que una contraseña errónea: un mensaje distinto ("cuenta
+      // bloqueada") confirmaría que el correo existe. El bloqueo queda en el log para quien administra.
+      await bcrypt.compare(password, HASH_SENUELO);
+      this.logger.warn(`Intento de login sobre la cuenta ${usuario.id} bloqueada hasta ${usuario.bloqueadoHasta.toISOString()} (ip ${ip ?? 'desconocida'})`);
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    // El bloqueo ya venció: se parte de cero. Si no, el contador se quedaba en el máximo y un solo
+    // fallo más volvía a bloquear 15 minutos.
+    if (usuario.bloqueadoHasta) {
+      await this.prisma.usuarioSistema.update({
+        where: { id: usuario.id },
+        data: { intentosFallidos: 0, bloqueadoHasta: null },
+      });
+      usuario.intentosFallidos = 0;
+      usuario.bloqueadoHasta = null;
     }
 
     // Cuenta solo-SAML: mismo mensaje y coste de bcrypt que una contraseña errónea, para no revelar el tipo de cuenta.
@@ -58,7 +75,7 @@ export class AuthService {
     const passwordValida = await bcrypt.compare(password, usuario.passwordHash);
 
     if (!passwordValida) {
-      await this.registrarIntentoFallido(usuario.id, usuario.intentosFallidos);
+      await this.registrarIntentoFallido(usuario.id, ip);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
@@ -119,17 +136,22 @@ export class AuthService {
     return this.emitirTokens(usuario.id, usuario.email, usuario.rol.nombre);
   }
 
-  private async registrarIntentoFallido(usuarioId: number, intentosActuales: number) {
-    const intentos = intentosActuales + 1;
-    const data: { intentosFallidos: number; bloqueadoHasta?: Date } = {
-      intentosFallidos: intentos,
-    };
+  private async registrarIntentoFallido(usuarioId: number, ip?: string) {
+    // Incremento atómico en la base: con `intentos + 1` calculado en memoria, varias peticiones en
+    // paralelo leían el mismo valor y adivinaban más de MAX_INTENTOS_FALLIDOS contraseñas antes del bloqueo.
+    const { intentosFallidos } = await this.prisma.usuarioSistema.update({
+      where: { id: usuarioId },
+      data: { intentosFallidos: { increment: 1 } },
+      select: { intentosFallidos: true },
+    });
 
-    if (intentos >= MAX_INTENTOS_FALLIDOS) {
-      data.bloqueadoHasta = new Date(Date.now() + MINUTOS_BLOQUEO * 60_000);
+    if (intentosFallidos >= MAX_INTENTOS_FALLIDOS) {
+      await this.prisma.usuarioSistema.update({
+        where: { id: usuarioId },
+        data: { bloqueadoHasta: new Date(Date.now() + MINUTOS_BLOQUEO * 60_000) },
+      });
+      this.logger.warn(`Cuenta ${usuarioId} bloqueada ${MINUTOS_BLOQUEO} min tras ${intentosFallidos} intentos fallidos (ip ${ip ?? 'desconocida'})`);
     }
-
-    await this.prisma.usuarioSistema.update({ where: { id: usuarioId }, data });
   }
 
   async refresh(refreshToken: string) {
@@ -151,10 +173,10 @@ export class AuthService {
       throw new UnauthorizedException('Sesión inválida');
     }
 
-    // el refresh token se guarda hasheado en BD, igual que una contraseña,
-    // así si la BD se filtra no se pueden generar sesiones nuevas con esos valores.
-    const coincide = await bcrypt.compare(refreshToken, usuario.refreshTokenHash);
-    if (!coincide) {
+    // El refresh token se guarda como huella en BD (no en claro), y debe ser EXACTAMENTE el último
+    // emitido: cada refresh/login invalida el anterior. Una huella bcrypt heredada no coincide y fuerza
+    // un nuevo login.
+    if (!refreshTokenCoincide(refreshToken, usuario.refreshTokenHash)) {
       throw new UnauthorizedException('Sesión inválida');
     }
 
@@ -193,7 +215,7 @@ export class AuthService {
       expiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES_IN'),
     });
 
-    const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+    const refreshTokenHash = huellaRefreshToken(refreshToken);
     await this.prisma.usuarioSistema.update({
       where: { id },
       data: { refreshTokenHash },

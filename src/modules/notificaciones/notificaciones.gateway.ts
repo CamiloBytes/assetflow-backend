@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
+import { listarOrigenesCors } from '../../common/utils/origenes-cors.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ACCESS_TOKEN_COOKIE } from '../auth/cookies.util';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
@@ -39,14 +40,20 @@ function extraerTokenDeCookies(cookieHeader: string | undefined): string | null 
  *  - "rol:<RolNombre>": avisos al pool de un rol completo (ej. cualquier TECNICO_II conectado
  *    ve al instante una nueva solicitud pendiente de nivel 1).
  *
- * `origin: true` en cors refleja el Origin de cada conexión en vez de una lista fija — se opta
- * por esto porque el límite de seguridad real aquí es la verificación del JWT en
- * handleConnection() (que si falla, desconecta de inmediato), no el CORS del handshake.
+ * CORS del handshake: solo los orígenes de `CORS_ORIGIN` (los mismos que la API HTTP). La cookie de
+ * sesión viaja en el handshake, así que reflejar cualquier Origin (`origin: true`) permitiría que una página
+ * de un subdominio hermano abriera el socket con la sesión de la víctima y leyera sus notificaciones. Sin
+ * Origin (clientes que no son navegador) se acepta: el límite real sigue siendo el JWT de handleConnection().
+ * Se lee `process.env` en cada conexión porque el decorador se evalúa al importar, antes de cargar el .env.
  */
 @Injectable()
 @WebSocketGateway({
   namespace: '/notificaciones',
-  cors: { origin: true, credentials: true },
+  cors: {
+    origin: (origen: string | undefined, responder: (error: Error | null, permitido?: boolean) => void) =>
+      responder(null, !origen || listarOrigenesCors(process.env.CORS_ORIGIN).includes(origen.replace(/\/+$/, ''))),
+    credentials: true,
+  },
 })
 export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(NotificacionesGateway.name);
@@ -89,18 +96,9 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
     // Nada que limpiar a mano: socket.io saca al socket de sus rooms automáticamente.
   }
 
+  /** Solo la cookie de sesión del handshake, igual que la API HTTP (no `auth.token` ni `Authorization`). */
   private extraerToken(client: Socket): string | null {
-    const deCookie = extraerTokenDeCookies(client.handshake.headers.cookie);
-    if (deCookie) return deCookie;
-
-    // Fallback para clientes que no pueden usar cookies (ej. `auth: { token }` en socket.io-client).
-    const authToken = client.handshake.auth?.token;
-    if (typeof authToken === 'string' && authToken.length > 0) return authToken;
-
-    const encabezado = client.handshake.headers.authorization;
-    if (encabezado?.startsWith('Bearer ')) return encabezado.slice('Bearer '.length);
-
-    return null;
+    return extraerTokenDeCookies(client.handshake.headers.cookie);
   }
 
   /** Notificación dirigida a una persona puntual (ej. el resultado final de su solicitud). */

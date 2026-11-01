@@ -12,9 +12,10 @@ export interface JwtPayload {
   rol: string;
 }
 
-// La cookie HttpOnly es el mecanismo real (el frontend web nunca ve el token); el header
-// Authorization queda como fallback para clientes no-navegador (curl, un futuro cliente
-// móvil) que no pueden usar cookies.
+// La cookie HttpOnly es el ÚNICO mecanismo: el frontend web nunca ve el token. No se acepta el header
+// Authorization: el login no entrega el JWT en el body, así que ningún cliente legítimo lo tiene, y un
+// segundo canal de entrada solo ampliaba la superficie (tokens pegados en scripts, logs de proxies...).
+// Para probar con curl se usa un cookie jar (ver DEPLOYMENT.md).
 function extraerDeCookie(req: Request): string | null {
   return req.cookies?.[ACCESS_TOKEN_COOKIE] ?? null;
 }
@@ -26,7 +27,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly prisma: PrismaService,
   ) {
     super({
-      jwtFromRequest: ExtractJwt.fromExtractors([extraerDeCookie, ExtractJwt.fromAuthHeaderAsBearerToken()]),
+      jwtFromRequest: ExtractJwt.fromExtractors([extraerDeCookie]),
       ignoreExpiration: false,
       secretOrKey: config.get<string>('JWT_ACCESS_SECRET')!,
     });
