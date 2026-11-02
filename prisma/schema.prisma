@@ -40,7 +40,8 @@ enum EstadoCasoUnidadAjena {
   RESUELTO
 }
 
-
+// Cómo se cerró el caso. Es un conjunto cerrado a propósito: cada valor tiene un efecto distinto
+// sobre la baja y el descuento de la unidad asignada (ver CasosUnidadAjenaService.resolver()).
 enum ResolucionCasoUnidadAjena {
   DEVOLUCION_INCORRECTA_CONFIRMADA // sí entregó otra: la baja y el descuento siguen su curso
   INTERCAMBIO_ENTRE_EMPLEADOS // dos empleados se intercambiaron las unidades: se anulan ambos efectos
@@ -49,12 +50,15 @@ enum ResolucionCasoUnidadAjena {
   DATO_INCONSISTENTE // el historial del activo no cuadra: se libera el caso, decide la cola normal
 }
 
+// Identificación pendiente de una unidad que llegó sin placa y cuya identidad no se pudo confirmar
+// (ver IdentificacionPendiente).
 enum EstadoIdentificacion {
   PENDIENTE
   CONFIRMADA // se confirmó que es la unidad que tenía asignada
   DESCARTADA // se descartó: no es la unidad asignada
 }
 
+// Qué se sabía al recibirla. Nunca incluye "es la misma": eso solo lo da una confirmación.
 enum EvidenciaIdentificacion {
   NO_CONCLUYENTE // sin placa ni serial verificable: solo la descripción del técnico
   SERIAL_NO_COINCIDE // trae un serial legible y NO es el de la unidad asignada
@@ -68,6 +72,11 @@ enum EstadoSolicitud {
   RECHAZADA
 }
 
+// Tipo de operación que produce un movimiento sobre un activo. Es el campo que permite
+// reconstruir el ciclo de vida completo de una unidad (fecha, empleado, tipo de movimiento,
+// estado resultante, motivo, acta relacionada) sin inferir nada a partir de texto.
+// No usar strings libres para esto: los tres valores se escriben siempre desde el backend
+// (ver AsignacionesService.asignar/devolver/cambiar).
 enum TipoMovimiento {
   ASIGNACION // entrega de una unidad (permanente o temporal). En la UI se rotula "Entrega".
   DEVOLUCION // el empleado devuelve la unidad que tenía asignada
@@ -92,14 +101,16 @@ enum EstadoDevolucion {
   CON_NOVEDAD
 }
 
-
+// Resultado de cruzar una asignación (empleado + diadema) contra la base de empleados y la
+// observación de devolución, Y (desde el ciclo de vida de devoluciones) resultado directo de
+// procesar una devolución en vivo — ver AsignacionesService.devolver().
 enum ClasificacionMovimiento {
-  DEVOLUCION_OK /
-  DANO_FISICO 
-  DESGASTE_USO 
-  DEFECTO 
-  PERDIDA 
-  SIN_DEVOLUCION 
+  DEVOLUCION_OK // devuelta sin novedad: misma unidad, placa coincide (o confirmada sin placa), funcional
+  DANO_FISICO // devuelta con novedad atribuible al usuario -> sujeta a descuento
+  DESGASTE_USO // devuelta con novedad por desgaste/falla normal -> NO genera descuento
+  DEFECTO // devuelta con novedad pero el texto no calza con daño ni desgaste
+  PERDIDA // extravío/robo reportado
+  SIN_DEVOLUCION // empleado retirado, activo nunca devuelto -> revisar/posible descuento
   DESCUENTO_YA_REALIZADO // ya existe una Solicitud de tipo DESCUENTO aprobada para este activo
   PENDIENTE_REVISION // no hay suficiente información para clasificar automáticamente
   DIADEMA_DIFERENTE // se entregó una unidad distinta a la originalmente asignada
