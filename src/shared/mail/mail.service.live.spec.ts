@@ -1,7 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import { MailService } from './mail.service';
 
-const DESTINATARIOS = ['cparra@atlanticqi.com', 'jofandino@atlanticqi.com'];
+// Lista separada por comas en MAIL_LIVE_TEST_DESTINATARIOS; no se versionan correos reales.
+const DESTINATARIOS = (process.env.MAIL_LIVE_TEST_DESTINATARIOS ?? 'sin-destinatarios@example.com')
+  .split(',')
+  .map((correo) => correo.trim())
+  .filter(Boolean);
 const ejecutarPruebaReal = process.env.RUN_MAIL_LIVE_TEST === 'true';
 
 describe('MailService - prueba real Microsoft Graph', () => {

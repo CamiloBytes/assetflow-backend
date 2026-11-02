@@ -1,6 +1,6 @@
 import { EstadoLaboral } from '@prisma/client';
 
-export interface EmpleadoCubo {
+export interface EmpleadoFuente {
   identificacion: string;
   nombre: string;
   tipoDocumento: string | null;

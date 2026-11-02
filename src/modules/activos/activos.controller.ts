@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { EstadoActivo } from '@prisma/client';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -7,6 +8,7 @@ import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService, FiltrosActivo } from './activos.service';
+import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { ImportarHistoricoDto } from './dto/importar-historico.dto';
@@ -32,12 +34,14 @@ export class ActivosController {
     @Query('modelo') modelo?: string,
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
     return this.activosService.findAll(
-      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       { page: page ? Number(page) || undefined : undefined, limit: limit ? Number(limit) || undefined : undefined },
     );
   }
@@ -56,10 +60,12 @@ export class ActivosController {
     @Query('modelo') modelo?: string,
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('q') q?: string,
   ) {
     return this.activosService.estadisticas(
-      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       agruparPor === 'tipoActivo' ? 'tipoActivo' : 'estado',
     );
   }
@@ -88,6 +94,16 @@ export class ActivosController {
     return this.activosService.create(dto, user.id);
   }
 
+  // Corregir errores de digitación (placa, serial, valor). Todos los roles operativos; INVITADO
+  // queda fuera por el techo del catálogo. Las diademas se corrigen en PATCH /diademas/:id.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Permiso('ACTIVOS_EDITAR')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':id')
+  corregir(@Param('id', ParseIntPipe) id: number, @Body() dto: CorregirActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.activosService.corregir(id, dto, user.id, { excluirCategoria: CATEGORIA_DIADEMA_ID });
+  }
+
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_CREAR')
   @Post('lote')
@@ -101,10 +117,11 @@ export class ActivosController {
   // backend (ej: /uploads/historicos), nunca a una ruta arbitraria del cliente. Si expones esto por
   // multipart/form-data, valida extensión (.xlsx), tamaño máximo y escanea el archivo antes de leerlo.
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @Post('carga-historica')
   importarHistorico(@Body() dto: ImportarHistoricoDto) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/carga-historica');
-    return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo);
+    return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo, dto.idSede);
   }
 
   private rechazarSiEsDiadema(idCategoriaActivo: number, endpointSugerido: string): void {
@@ -122,6 +139,8 @@ export class ActivosController {
     modelo?: string;
     idLoteCompra?: string;
     idLoteCarga?: string;
+    idSede?: string;
+    sinSede?: string;
     q?: string;
   }): FiltrosActivo {
     return {
@@ -133,6 +152,8 @@ export class ActivosController {
       modelo: raw.modelo,
       idLoteCompra: raw.idLoteCompra ? Number(raw.idLoteCompra) : undefined,
       idLoteCarga: raw.idLoteCarga ? Number(raw.idLoteCarga) : undefined,
+      idSede: raw.idSede ? Number(raw.idSede) || undefined : undefined,
+      sinSede: raw.sinSede === 'true' ? true : undefined,
       q: raw.q,
     };
   }

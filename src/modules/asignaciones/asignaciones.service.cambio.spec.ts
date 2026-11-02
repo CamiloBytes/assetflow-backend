@@ -33,6 +33,8 @@ class FakePrisma {
   }
 
   activo = {
+    findFirst: async ({ where }: any) =>
+      [...this.activos.values()].find((x) => x.serial && x.serial.toLowerCase() === where.serial.equals.toLowerCase()) ?? null,
     findUnique: async ({ where }: any) => {
       if (where.id !== undefined) return this.activos.get(where.id) ?? null;
       if (where.numeroActivo !== undefined) {
@@ -157,6 +159,9 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     }),
   };
   const solicitudesMock = {
+    registrarReplaqueteoAprobadoTx: jest.fn(async () => ({ id: 900 })),
+    crearReplaqueteoPendienteTx: jest.fn(async (_tx: any, data: any) => ({ id: 901, tipoSolicitud: 'REPLAQUETEO', idActivo: data.idActivo })),
+    buscarReplaqueteoPendienteDeAsignacion: jest.fn(async () => null),
     crearParaTx: jest.fn(async (_tx: any, data: any) => {
       const solicitud = { id: solicitudesCreadas.length + 1, estadoSolicitud: 'PENDIENTE', ...data };
       solicitudesCreadas.push(solicitud);
@@ -170,6 +175,8 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     {} as any, // ActasGeneradorService
     solicitudesMock as any,
     consecutivoMock as any,
+    { abrirTx: jest.fn(async () => ({ id: 500 })) } as any, // CasosUnidadAjenaService
+    { abrirTx: jest.fn(async () => ({ id: 700 })) } as any, // IdentificacionesPendientesService
   );
 
   return { service, solicitudesMock, codigosEmitidos };
@@ -336,7 +343,7 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     // El empleado devuelve DIA-003, que no es la asignada, pero es funcional.
     const res = await service.cambiar(
       10,
-      dto({ idActivoNuevo: 2, devolucion: { ...SALIDA_OK, numeroPlaca: 'DIA-003' } as any }),
+      dto({ idActivoNuevo: 2, devolucion: { ...SALIDA_OK, numeroPlaca: 'DIA-003', observacionesDevolucion: 'Entregó una diadema distinta a la asignada' } as any }),
       7,
       ROL,
     );
@@ -430,7 +437,7 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     await expect(
       service.cambiar(
         10,
-        dto({ devolucion: { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL', nuevaPlaca: 'DIA-900' } as any }),
+        dto({ devolucion: { funcional: true, danioFisico: false, placaVisible: false, identidadConfirmada: true, metodoConfirmacion: 'SERIAL', serialRecibido: 'SN-001', nuevaPlaca: 'DIA-900' } as any }),
         7,
         rol,
       ),

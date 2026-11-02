@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import * as XLSX from 'xlsx';
+import { validarArchivoXlsx } from '../../common/utils/validar-xlsx.util';
 import { MAX_FILAS_CARGA_MASIVA } from './dto/carga-masiva.dto';
 
 export interface FilaExcel {
@@ -30,6 +31,7 @@ export function normalizarDocumento(valor: unknown): string {
 
 /** Lee el Excel de la carga (hoja "Datos" o la primera) y devuelve las filas con datos. No valida contenido. */
 export function leerFilasCargaMasiva(buffer: Buffer): FilaExcel[] {
+  validarArchivoXlsx(buffer);
   let libro: XLSX.WorkBook;
   try {
     libro = XLSX.read(buffer, { type: 'buffer' });

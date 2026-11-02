@@ -77,8 +77,8 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } }) // máx 5 intentos de login por minuto por IP
   @HttpCode(HttpStatus.OK)
   @Post('login')
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    const tokens = await this.authService.login(dto.email, dto.password);
+  async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const tokens = await this.authService.login(dto.email, dto.password, req.ip);
     setearCookiesSesion(res, tokens, this.duraciones(), this.cookiesSeguras());
 
     // El JWT nunca sale en el body: el frontend solo necesita saber quién inició sesión para la

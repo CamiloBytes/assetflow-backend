@@ -24,14 +24,20 @@ export class SamlService {
         // Sin aserción firmada cualquiera podría fabricar un login.
         wantAssertionsSigned: true,
         wantAuthnResponseSigned: this.config.get<string>('SAML_WANT_RESPONSE_SIGNED') !== 'false',
-        // Anti-replay: la respuesta debe corresponder a una petición emitida por este servidor.
-        validateInResponseTo: 'ifPresent' as never,
+        // Anti-replay: la respuesta debe corresponder a una petición emitida por este servidor
+        // (login iniciado en /auth/saml/login). `ifPresent` (SAML_VALIDATE_IN_RESPONSE_TO=ifPresent) acepta
+        // además las iniciadas por el IdP sin comprobar nada: solo si se usa el portal de apps del IdP.
+        validateInResponseTo: this.modoInResponseTo() as never,
         acceptedClockSkewMs: 5000,
         identifierFormat: null,
         disableRequestedAuthnContext: true,
       });
       this.logger.log('SAML habilitado');
     }
+  }
+
+  private modoInResponseTo(): 'always' | 'ifPresent' {
+    return this.config.get<string>('SAML_VALIDATE_IN_RESPONSE_TO') === 'ifPresent' ? 'ifPresent' : 'always';
   }
 
   habilitado(): boolean {

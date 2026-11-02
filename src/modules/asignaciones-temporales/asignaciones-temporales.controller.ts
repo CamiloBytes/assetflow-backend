@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import {
   BadRequestException,
   Body,
@@ -19,6 +20,7 @@ import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
 import { CargaMasivaTemporalesService } from './carga-masiva-temporales.service';
 import { generarExcelErrores, generarPlantillaCargaMasiva } from './carga-masiva-excel.util';
 import { ConfirmarCargaMasivaDto, DatosGeneralesCargaDto, DescargarErroresDto, ListarCargasDto } from './dto/carga-masiva.dto';
@@ -45,12 +47,13 @@ export class AsignacionesTemporalesController {
 
   @Roles(...ROLES_OPERATIVOS)
   @Permiso('ASIGNACIONES_TEMPORALES_GESTIONAR')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('validar')
   @ApiOperation({ summary: 'Valida el Excel completo y devuelve la previsualización (no guarda nada)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('archivo', {
-      limits: { fileSize: 5 * 1024 * 1024 },
+      limits: limitesSubidaExcel(5 * 1024 * 1024),
       fileFilter: (_req, file, callback) => {
         if (!/\.xlsx$/i.test(file.originalname) || file.mimetype !== MIME_XLSX) {
           callback(new BadRequestException('El archivo debe ser un Excel (.xlsx).'), false);

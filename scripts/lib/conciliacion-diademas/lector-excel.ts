@@ -25,6 +25,7 @@ import {
   parsePrecio,
 } from './normalizadores';
 import { FilaAsignacion, FilaOmitida, FilaRetorno } from './tipos';
+import { validarArchivoXlsx } from '../../../src/common/utils/validar-xlsx.util';
 
 const ALIAS_HOJA_ASIGNACION = ['ASIGNACION', 'ASIGNACIONES', 'ENTREGA', 'ENTREGAS'];
 const ALIAS_HOJA_RETORNO = ['RETORNO', 'RETORNOS', 'DEVOLUCION', 'DEVOLUCIONES'];
@@ -435,6 +436,7 @@ export function leerLibrosDesdeBuffers(
   const acumulador = { asignaciones: [] as FilaAsignacion[], retornos: [] as FilaRetorno[], omitidas: [] as FilaOmitida[], hojas: [] as ResumenHoja[] };
 
   for (const { nombre, buffer } of archivos) {
+    validarArchivoXlsx(buffer);
     const wb = XLSX.read(buffer, { cellDates: false, type: 'buffer' });
     acumularLibro(wb, nombre, acumulador);
   }

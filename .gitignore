@@ -1,6 +1,9 @@
 node_modules
 dist
 .env
+.env.*
+!.env.example
+!.env.docker.example
 *.log
 .DS_Store
 backups/
@@ -14,3 +17,14 @@ ACTAS/
 # Reportes generados por la carga histórica de diademas (scripts/import-historico-diademas.ts):
 # contienen cédulas/nombres reales de empleados, nunca deben versionarse.
 reportes/
+
+# Volcados de BD, claves y certificados: nunca al repositorio.
+*.dump
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Excel subidos para importar (IMPORTES_XLSX_PATH por defecto en desarrollo) y ajustes locales de Claude Code.
+uploads/
+.claude/settings.local.json

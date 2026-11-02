@@ -2,9 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { AvailableAssetsDto } from './dto/available-assets.dto';
+import { exigirSedeActiva, sedeDeActivo } from './sede-activo.util';
 
 export interface FiltrosActivo {
   estado?: EstadoActivo;
@@ -15,6 +17,9 @@ export interface FiltrosActivo {
   modelo?: string;
   idLoteCompra?: number;
   idLoteCarga?: number;
+  idSede?: number;
+  /** true = solo activos que todavía no tienen sede (para completarlos). */
+  sinSede?: boolean;
   // Búsqueda libre: numeroActivo, serial, identificadorPadre, marca o modelo (todo "contains",
   // sin distinguir mayúsculas) — permite que "LOGI" encuentre "LOGITECH"/"LOGITECH-H390" y que
   // "DIA-000002" encuentre esa unidad puntual, con el mismo parámetro.
@@ -42,6 +47,7 @@ export class ActivosService {
       idTipoActivo: filtros?.idTipoActivo,
       idLoteCompra: filtros?.idLoteCompra,
       idLoteCarga: filtros?.idLoteCarga,
+      idSede: filtros?.sinSede ? null : filtros?.idSede,
       tipoActivo:
         filtros?.identificadorPadre || filtros?.marca || filtros?.modelo
           ? {
@@ -78,6 +84,7 @@ export class ActivosService {
           tipoActivo: true,
           loteCompra: true,
           loteCarga: true,
+          sede: true,
           asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
         },
         orderBy: { createdAt: 'desc' },
@@ -90,6 +97,7 @@ export class ActivosService {
     return {
       items: activos.map(({ asignaciones, ...activo }) => ({
         ...activo,
+        sede: sedeDeActivo(activo.sede),
         marca: activo.tipoActivo.marca,
         modelo: activo.tipoActivo.modelo,
         identificadorPadre: activo.tipoActivo.identificadorPadre,
@@ -154,6 +162,7 @@ export class ActivosService {
         tipoActivo: true,
         loteCompra: { include: { proveedor: true } },
         loteCarga: true,
+        sede: true,
         asignaciones: {
           include: { empleado: true },
           orderBy: { fechaAsignacion: 'desc' },
@@ -169,6 +178,7 @@ export class ActivosService {
     const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
     return {
       ...activo,
+      sede: sedeDeActivo(activo.sede),
       marca: activo.tipoActivo.marca,
       modelo: activo.tipoActivo.modelo,
       identificadorPadre: activo.tipoActivo.identificadorPadre,
@@ -223,15 +233,32 @@ export class ActivosService {
     }
   }
 
+  /**
+   * El serial también es @unique (y es con lo que se identifica una unidad sin placa): sin este
+   * chequeo previo, repetirlo llega como un P2002 crudo -> 500. Se compara sin distinguir
+   * mayúsculas, igual que la verificación de una devolución sin placa.
+   */
+  private async validarSerialDisponible(serial?: string | null) {
+    const valor = serial?.trim();
+    if (!valor) return;
+    const existente = await this.prisma.activo.findFirst({ where: { serial: { equals: valor, mode: 'insensitive' } } });
+    if (existente) {
+      throw new BadRequestException(`El serial "${valor}" ya está registrado en otro activo (${existente.numeroActivo}).`);
+    }
+  }
+
   async create(dto: CreateActivoDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
     await this.validarPlacaDisponible(dto.numeroActivo);
+    await this.validarSerialDisponible(dto.serial);
+    await exigirSedeActiva(this.prisma, dto.idSede);
 
     return this.prisma.$transaction(async (tx) => {
       const activo = await tx.activo.create({
         data: {
           numeroActivo: dto.numeroActivo,
+          idSede: dto.idSede,
           idCategoriaActivo: dto.idCategoriaActivo,
           idLoteCompra: dto.idLoteCompra,
           idTipoActivo: dto.idTipoActivo,
@@ -249,12 +276,100 @@ export class ActivosService {
           idActivo: activo.id,
           idUsuario: usuarioId,
           accion: 'INGRESO',
-          detalles: { origen: 'individual' },
+          detalles: { origen: 'individual', idSede: dto.idSede },
         },
       });
 
       return activo;
     });
+  }
+
+  /**
+   * Corrige placa, serial y/o valor de un activo (errores de digitación), y completa la sede de los
+   * activos que aún no tienen una. No cambia estado,
+   * tipo ni categoría. `alcance` evita que /activos toque diademas y /diademas toque otras
+   * categorías (mismo reparto que el alta). Un activo DADO_DE_BAJA no se toca: su fila es
+   * definitiva y la placa/serial identifican la unidad en el replaqueteo y las auditorías.
+   * Cada corrección deja en el historial el valor anterior y el nuevo.
+   */
+  async corregir(
+    id: number,
+    dto: CorregirActivoDto,
+    usuarioId: number,
+    alcance: { soloCategoria?: number; excluirCategoria?: number },
+  ) {
+    if (dto.numeroActivo === undefined && dto.serial === undefined && dto.valorActivo === undefined && dto.idSede === undefined) {
+      throw new BadRequestException('Indica al menos un campo a corregir: numeroActivo, serial, valorActivo o idSede.');
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const [activo] = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM activos WHERE id = ${id} FOR UPDATE`;
+        if (!activo) throw new NotFoundException('Activo no encontrado');
+
+        const actual = await tx.activo.findUniqueOrThrow({ where: { id }, include: { estado: true } });
+        const fueraDeAlcance =
+          (alcance.soloCategoria !== undefined && actual.idCategoriaActivo !== alcance.soloCategoria) ||
+          (alcance.excluirCategoria !== undefined && actual.idCategoriaActivo === alcance.excluirCategoria);
+        if (fueraDeAlcance) throw new NotFoundException('Activo no encontrado');
+
+        if (actual.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
+          throw new BadRequestException('El activo está dado de baja de forma definitiva y no se puede editar.');
+        }
+
+        const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
+        const data: Prisma.ActivoUpdateInput = {};
+
+        if (dto.numeroActivo !== undefined && dto.numeroActivo !== actual.numeroActivo) {
+          const otro = await tx.activo.findUnique({ where: { numeroActivo: dto.numeroActivo } });
+          if (otro) throw new BadRequestException(`La placa "${dto.numeroActivo}" ya está en uso (activo #${otro.id}).`);
+          cambios.numeroActivo = { antes: actual.numeroActivo, despues: dto.numeroActivo };
+          data.numeroActivo = dto.numeroActivo;
+        }
+
+        if (dto.serial !== undefined && dto.serial !== actual.serial) {
+          const otro = await tx.activo.findFirst({
+            where: { id: { not: id }, serial: { equals: dto.serial, mode: 'insensitive' } },
+          });
+          if (otro) {
+            throw new BadRequestException(`El serial "${dto.serial}" ya está registrado en otro activo (${otro.numeroActivo}).`);
+          }
+          cambios.serial = { antes: actual.serial, despues: dto.serial };
+          data.serial = dto.serial;
+        }
+
+        if (dto.valorActivo !== undefined && dto.valorActivo !== (actual.valorActivo === null ? null : Number(actual.valorActivo))) {
+          cambios.valorActivo = { antes: actual.valorActivo === null ? null : Number(actual.valorActivo), despues: dto.valorActivo };
+          data.valorActivo = dto.valorActivo;
+        }
+
+        if (dto.idSede !== undefined && dto.idSede !== actual.idSede) {
+          // Cambiar la sede de un activo que ya tiene una es un traslado, y eso no se corrige por aquí.
+          if (actual.idSede !== null) {
+            throw new BadRequestException('El activo ya tiene sede. Cambiarla es un traslado, no una corrección.');
+          }
+          await exigirSedeActiva(tx, dto.idSede);
+          cambios.idSede = { antes: null, despues: dto.idSede };
+          data.sede = { connect: { id: dto.idSede } };
+        }
+
+        if (Object.keys(cambios).length === 0) {
+          throw new BadRequestException('Los valores enviados ya son los que tiene el activo; no hay nada que corregir.');
+        }
+
+        const actualizado = await tx.activo.update({ where: { id }, data });
+        await tx.historialActivo.create({
+          data: { idActivo: id, idUsuario: usuarioId, accion: 'CORRECCION_DATOS', detalles: { cambios } as Prisma.InputJsonValue },
+        });
+        return actualizado;
+      });
+    } catch (error) {
+      // Carrera con otra edición/alta que tomó la placa o el serial entre la comprobación y el update.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new BadRequestException('La placa o el serial ya están en uso por otro activo.');
+      }
+      throw error;
+    }
   }
 
   /**
@@ -265,8 +380,16 @@ export class ActivosService {
   async createLote(dto: CreateLoteActivosDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
+    await exigirSedeActiva(this.prisma, dto.idSede);
+    const vistos = new Set<string>();
     for (const unidad of dto.unidades) {
       await this.validarPlacaDisponible(unidad.numeroActivo);
+      await this.validarSerialDisponible(unidad.serial);
+      const serial = unidad.serial?.trim().toLowerCase();
+      if (serial) {
+        if (vistos.has(serial)) throw new BadRequestException(`El serial "${unidad.serial}" está repetido dentro del lote.`);
+        vistos.add(serial);
+      }
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -293,6 +416,7 @@ export class ActivosService {
             idCategoriaActivo: dto.idCategoriaActivo,
             idTipoActivo: dto.idTipoActivo,
             idLoteCompra: lote.id,
+            idSede: dto.idSede,
             fechaIngreso: new Date(dto.fechaIngreso),
             valorActivo: valorUnitario,
             idEstado: estadoDisponible,
@@ -304,7 +428,7 @@ export class ActivosService {
             idActivo: activo.id,
             idUsuario: usuarioId,
             accion: 'INGRESO',
-            detalles: { origen: 'lote', idLoteCompra: lote.id },
+            detalles: { origen: 'lote', idLoteCompra: lote.id, idSede: dto.idSede },
           },
         });
 
@@ -368,6 +492,7 @@ export class ActivosService {
       idEstado: estadoDisponible.id,
       // Igual que en construirWhere(): las diademas se eligen desde /diademas/disponibles.
       idCategoriaActivo: { not: CATEGORIA_DIADEMA_ID },
+      ...(dto.idSede ? { idSede: dto.idSede } : {}),
       ...(dto.q
         ? {
             OR: [
@@ -384,7 +509,7 @@ export class ActivosService {
     const [items, total] = await Promise.all([
       this.prisma.activo.findMany({
         where,
-        include: { tipoActivo: true },
+        include: { tipoActivo: true, sede: true },
         skip,
         take: limit,
         orderBy: { numeroActivo: 'asc' },
@@ -400,6 +525,7 @@ export class ActivosService {
         marca: a.tipoActivo.marca,
         modelo: a.tipoActivo.modelo,
         identificadorPadre: a.tipoActivo.identificadorPadre,
+        sede: sedeDeActivo(a.sede),
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };

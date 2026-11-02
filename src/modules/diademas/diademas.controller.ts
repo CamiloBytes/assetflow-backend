@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import {
   BadRequestException,
   Body,
@@ -5,6 +6,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   Res,
@@ -22,11 +24,13 @@ import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { DiademasService } from './diademas.service';
 import { CargaHistoricaService } from './carga-historica/carga-historica.service';
+import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
 import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
+import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
 
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -42,6 +46,8 @@ export class DiademasController {
   @ApiOperation({ summary: 'Listar diademas (inventario)' })
   @ApiQuery({ name: 'estado', required: false, enum: EstadoActivo })
   @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
+  @ApiQuery({ name: 'sinSede', required: false, type: Boolean, description: 'true = solo diademas que aún no tienen sede' })
   @ApiQuery({ name: 'custodio', required: false, type: String, description: 'Busca por nombre o identificación del custodio ACTUAL (asignación abierta), no por historial' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
@@ -49,6 +55,8 @@ export class DiademasController {
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
     @Query('custodio') custodio?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -56,6 +64,8 @@ export class DiademasController {
       estado,
       q,
       custodio,
+      idSede: idSede ? Number(idSede) || undefined : undefined,
+      sinSede: sinSede === 'true' ? true : undefined,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
@@ -64,10 +74,12 @@ export class DiademasController {
   @Get('disponibles')
   @ApiOperation({ summary: 'Diademas disponibles para asignar' })
   @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findDisponibles(
     @Query('q') q?: string,
+    @Query('idSede') idSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -75,6 +87,7 @@ export class DiademasController {
       q,
       page ? parseInt(page, 10) : undefined,
       limit ? parseInt(limit, 10) : undefined,
+      idSede ? Number(idSede) || undefined : undefined,
     );
   }
 
@@ -111,6 +124,16 @@ export class DiademasController {
     return this.diademasService.create(dto, user.id);
   }
 
+  // Corregir placa, serial o valor de una diadema (errores de digitación). No cambia estado ni tipo.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Permiso('ACTIVOS_EDITAR')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Patch(':id')
+  @ApiOperation({ summary: 'Corregir placa, serial o valor de una diadema' })
+  corregir(@Param('id', ParseIntPipe) id: number, @Body() dto: CorregirActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.corregir(id, dto, user.id);
+  }
+
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('DIADEMAS_CREAR')
   @Post('lote')
@@ -124,12 +147,13 @@ export class DiademasController {
   // polling a GET /diademas/carga-historica/:id (ver CargaHistoricaService).
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Permiso('DIADEMAS_CARGA_HISTORICA')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } }) // inflar y conciliar un Excel de 30MB es lo más caro de la API
   @Post('carga-historica')
   @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('archivo', {
-      limits: { fileSize: 30 * 1024 * 1024 }, // 30MB: los Excel históricos traen varias sedes
+      limits: limitesSubidaExcel(30 * 1024 * 1024), // 30MB: los Excel históricos traen varias sedes
       fileFilter: (_req, file, callback) => {
         const extensionValida = /\.(xlsx|xlsm)$/i.test(file.originalname);
         if (!extensionValida) {
@@ -168,12 +192,13 @@ export class DiademasController {
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('DIADEMAS_IMPORTAR')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('importar')
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('archivo', {
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+      limits: limitesSubidaExcel(5 * 1024 * 1024), // 5MB
       fileFilter: (_req, file, callback) => {
         const extensionValida = /\.xlsx$/i.test(file.originalname);
         if (!extensionValida || file.mimetype !== MIME_XLSX) {
@@ -206,6 +231,6 @@ export class DiademasController {
     @Body() dto: ReaparicionDiademaDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.diademasService.reaparicion(id, dto, user.id);
+    return this.diademasService.reaparicion(id, dto, user.id, user.rol as RolNombre);
   }
 }

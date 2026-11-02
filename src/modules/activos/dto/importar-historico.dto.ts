@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsString } from 'class-validator';
+import { IsInt, IsString, Min } from 'class-validator';
 
 export class ImportarHistoricoDto {
   @IsString()
@@ -8,4 +8,10 @@ export class ImportarHistoricoDto {
   @IsInt()
   @Type(() => Number)
   idCategoriaActivo: number;
+
+  // Sede donde quedan los activos que cree la carga (id de GET /sedes).
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  idSede: number;
 }

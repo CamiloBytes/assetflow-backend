@@ -1,8 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
+import { rolPuedeRecibir } from './permisos.catalog';
 import { PermisosService } from './permisos.service';
 
 const prisma = {
+  rol: { findUnique: jest.fn().mockResolvedValue({ id: 3, nombre: 'TECNICO' }) },
   rolPermiso: {
+    createMany: jest.fn(),
+    deleteMany: jest.fn(),
     count: jest.fn().mockResolvedValue(1),
     findMany: jest.fn().mockResolvedValue([
       { capacidad: 'ACTIVOS_CREAR', rol: { nombre: 'TECNICO' } },
@@ -42,6 +46,61 @@ describe('PermisosService (permisos por usuario)', () => {
     await svc.actualizarUsuario(5, ['ACTIVOS_CREAR']);
     expect(prisma.usuarioPermisoDenegado.createMany).toHaveBeenCalledWith({
       data: [{ idUsuario: 5, capacidad: 'ASIGNACIONES_CREAR' }],
+    });
+  });
+});
+
+describe('Techo de capacidades por rol', () => {
+  it('INVITADO nunca puede recibir una capacidad', () => {
+    expect(rolPuedeRecibir('INVITADO', 'ACTIVOS_CREAR')).toBe(false);
+    expect(rolPuedeRecibir('INVITADO', 'SOLICITUDES_CREAR')).toBe(false);
+  });
+
+  it('una capacidad no sensible se puede dar como permiso especial a otro rol', () => {
+    expect(rolPuedeRecibir('TECNICO', 'ACTIVOS_CREAR')).toBe(true);
+  });
+
+  it('una capacidad sensible no se extiende más allá de sus roles por defecto', () => {
+    expect(rolPuedeRecibir('ADMIN_ACTIVOS_TI', 'SOLICITUDES_APROBAR_FINAL')).toBe(true);
+    expect(rolPuedeRecibir('TECNICO', 'SOLICITUDES_APROBAR_FINAL')).toBe(false);
+    expect(rolPuedeRecibir('TECNICO_II', 'SOLICITUDES_APROBAR_FINAL')).toBe(false);
+  });
+
+  it('una clave desconocida no se concede a nadie', () => {
+    expect(rolPuedeRecibir('ADMIN_SISTEMA', 'INVENTADA')).toBe(false);
+  });
+
+  describe('PermisosService', () => {
+    let svc: PermisosService;
+    beforeEach(async () => {
+      prisma.rolPermiso.findMany.mockResolvedValue([
+        { capacidad: 'ACTIVOS_CREAR', rol: { nombre: 'TECNICO' } },
+        { capacidad: 'SOLICITUDES_APROBAR_FINAL', rol: { nombre: 'TECNICO' } },
+        { capacidad: 'SOLICITUDES_CREAR', rol: { nombre: 'INVITADO' } },
+      ]);
+      svc = new PermisosService(prisma as never);
+      await svc.onModuleInit();
+    });
+
+    it('concede un permiso especial no sensible a un rol', async () => {
+      await svc.actualizarRol('TECNICO' as never, ['ACTIVOS_CREAR']);
+      expect(prisma.rolPermiso.createMany).toHaveBeenCalledWith({ data: [{ idRol: 3, capacidad: 'ACTIVOS_CREAR' }] });
+    });
+
+    it('rechaza conceder una capacidad sensible fuera de sus roles', async () => {
+      await expect(svc.actualizarRol('TECNICO' as never, ['SOLICITUDES_APROBAR_FINAL'])).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('rechaza cualquier capacidad para INVITADO', async () => {
+      await expect(svc.actualizarRol('INVITADO' as never, ['SOLICITUDES_CREAR'])).rejects.toThrow(BadRequestException);
+    });
+
+    it('al evaluar ignora filas guardadas fuera del techo (BD tocada a mano)', () => {
+      expect(svc.tiene('TECNICO', 'ACTIVOS_CREAR')).toBe(true);
+      expect(svc.tiene('TECNICO', 'SOLICITUDES_APROBAR_FINAL')).toBe(false);
+      expect(svc.tiene('INVITADO', 'SOLICITUDES_CREAR')).toBe(false);
     });
   });
 });

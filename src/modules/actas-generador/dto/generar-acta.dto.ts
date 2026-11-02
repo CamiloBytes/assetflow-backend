@@ -9,6 +9,7 @@ import {
   IsPositive,
   IsString,
   Matches,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { TipoActivoActa, TipoOperacionActa } from '@prisma/client';
@@ -21,13 +22,16 @@ const FORMATO_FIRMA_REGEX = /^data:image\/(png|jpe?g);base64,[A-Za-z0-9+/]+=*$/;
 
 export class ActivoActaDto {
   @IsString()
+  @MaxLength(200)
   marca!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   serial?: string;
 
   @IsString()
+  @MaxLength(200)
   placaActivo!: string;
 
   @IsOptional()
@@ -37,11 +41,13 @@ export class ActivoActaDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   tipoDiadema?: string;
 
   // Solo aplica en DEVOLUCION: "CON NOVEDAD" / "SIN NOVEDAD" u otro texto libre del formato oficial.
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   estadoDiadema?: string;
 }
 
@@ -53,17 +59,21 @@ export class AsignacionActaDto {
 
 export class EmpleadoActaDto {
   @IsString()
+  @MaxLength(200)
   nombre!: string;
 
   @IsString()
+  @MaxLength(200)
   documento!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   cargo?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   companiaProceso?: string;
 }
 
@@ -75,6 +85,7 @@ export class GenerarActaDto {
   tipoOperacion!: TipoOperacionActa;
 
   @IsString()
+  @MaxLength(200)
   sede!: string;
 
   @IsInt()
@@ -82,6 +93,7 @@ export class GenerarActaDto {
   idRegistro!: number;
 
   @IsString()
+  @MaxLength(200)
   fecha!: string; // ISO (YYYY-MM-DD)
 
   /**
@@ -91,6 +103,7 @@ export class GenerarActaDto {
    */
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   codigoOperacion?: string;
 
   @ValidateNested()
@@ -104,6 +117,7 @@ export class GenerarActaDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000)
   observaciones?: string;
 
   @ValidateNested()

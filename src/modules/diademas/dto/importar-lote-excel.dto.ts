@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsOptional, IsString } from 'class-validator';
+import { IsDateString, IsInt, IsOptional, IsString, Min } from 'class-validator';
 
 /**
  * Campos del formulario (multipart/form-data) que acompañan al archivo .xlsx en
@@ -9,6 +9,13 @@ export class ImportarLoteExcelDto {
   @Type(() => Number)
   @IsInt()
   idProveedor: number;
+
+  // Sede de TODAS las unidades del archivo (id de GET /sedes). Se elige en el formulario, no va en el Excel:
+  // un archivo por sede.
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  idSede: number;
 
   @IsOptional()
   @IsString()

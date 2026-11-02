@@ -1,13 +1,17 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { RolNombre } from '../../common/enums/rol.enum';
+import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { DiademasService } from './diademas.service';
 
-/** Fake Prisma en memoria: solo el subconjunto que usa DiademasService.reaparicion(). */
+/**
+ * Fake Prisma en memoria con el subconjunto que usan DiademasService.reaparicion() y el
+ * SolicitudesService REAL que este llama (se prueba el flujo completo, no un mock de él).
+ */
 class FakePrisma {
   activos = new Map<number, any>();
-  replaqueteos: any[] = [];
+  solicitudes = new Map<number, any>();
   historial: any[] = [];
-  private nextActivoId: number;
-  private nextReplaqueteoId = 1;
+  private nextSolicitudId = 1;
   private nextHistorialId = 1;
 
   private readonly estadosPorNombre = new Map(
@@ -17,10 +21,6 @@ class FakePrisma {
     ]),
   );
 
-  constructor(primerIdLibre = 100) {
-    this.nextActivoId = primerIdLibre;
-  }
-
   activo = {
     findFirst: async ({ where }: any) => {
       const activo = this.activos.get(where.id);
@@ -28,14 +28,19 @@ class FakePrisma {
       return { ...activo, estado: this.estadoPorId(activo.idEstado) };
     },
     findUnique: async ({ where }: any) => {
-      if (where.numeroActivo !== undefined) {
-        return [...this.activos.values()].find((a) => a.numeroActivo === where.numeroActivo) ?? null;
-      }
-      return this.activos.get(where.id) ?? null;
+      const activo =
+        where.numeroActivo !== undefined
+          ? [...this.activos.values()].find((a) => a.numeroActivo === where.numeroActivo)
+          : this.activos.get(where.id);
+      return activo ? { ...activo, estado: this.estadoPorId(activo.idEstado) } : null;
     },
-    create: async ({ data }: any) => {
-      const activo = { id: this.nextActivoId++, ...data };
-      this.activos.set(activo.id, activo);
+    findUniqueOrThrow: async ({ where }: any) => {
+      const activo = this.activos.get(where.id);
+      return { ...activo, estado: this.estadoPorId(activo.idEstado) };
+    },
+    update: async ({ where, data }: any) => {
+      const activo = this.activos.get(where.id);
+      Object.assign(activo, data);
       return activo;
     },
   };
@@ -48,11 +53,30 @@ class FakePrisma {
     },
   };
 
-  replaqueteoActivo = {
+  solicitud = {
+    findFirst: async ({ where }: any) =>
+      [...this.solicitudes.values()].find(
+        (s) =>
+          s.idActivo === where.idActivo &&
+          (where.tipoSolicitud?.not ? s.tipoSolicitud !== where.tipoSolicitud.not : s.tipoSolicitud === where.tipoSolicitud) &&
+          (where.estadoSolicitud?.in ? where.estadoSolicitud.in.includes(s.estadoSolicitud) : s.estadoSolicitud === where.estadoSolicitud),
+      ) ?? null,
+    findMany: async ({ where }: any) =>
+      [...this.solicitudes.values()].filter(
+        (s) =>
+          s.idActivo === where.idActivo &&
+          where.estadoSolicitud.in.includes(s.estadoSolicitud) &&
+          where.tipoSolicitud.in.includes(s.tipoSolicitud),
+      ),
     create: async ({ data }: any) => {
-      const r = { id: this.nextReplaqueteoId++, ...data };
-      this.replaqueteos.push(r);
-      return r;
+      const nueva = { id: this.nextSolicitudId++, estadoSolicitud: 'PENDIENTE', ...data };
+      this.solicitudes.set(nueva.id, nueva);
+      return nueva;
+    },
+    update: async ({ where, data }: any) => {
+      const s = this.solicitudes.get(where.id);
+      Object.assign(s, data);
+      return s;
     },
   };
 
@@ -78,94 +102,144 @@ class FakePrisma {
     return activo;
   }
 
+  seedSolicitud(overrides: Partial<any> & { idActivo: number; tipoSolicitud: string }) {
+    const s = { id: this.nextSolicitudId++, estadoSolicitud: 'PENDIENTE', idAsignacionOrigen: 10, ...overrides };
+    this.solicitudes.set(s.id, s);
+    return s;
+  }
+
   estadoDe(idActivo: number): string {
     return this.estadoPorId(this.activos.get(idActivo).idEstado).nombreEstado;
   }
 }
 
 function crearService(prisma: FakePrisma) {
-  return new DiademasService(prisma as any, {} as any, {} as any);
+  const solicitudes = new SolicitudesService(
+    prisma as any,
+    { enviar: jest.fn() } as any,
+    { notificarUsuario: jest.fn(), notificarRol: jest.fn() } as any,
+  );
+  return new DiademasService(prisma as any, {} as any, {} as any, solicitudes);
 }
 
-describe('DiademasService.reaparicion — unidad ya dada de baja reaparece', () => {
-  // 7/8. Aparición posterior + replaqueteo de la ORIGINAL
-  it('funcional -> crea una fila NUEVA con la placa nueva, NO reactiva la fila original (irreversible)', async () => {
-    const prisma = new FakePrisma();
-    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
-    const service = crearService(prisma);
+const ADMIN = RolNombre.ADMIN_ACTIVOS_TI;
+const TECNICO_II = RolNombre.TECNICO_II;
 
-    const resultado = await service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-100', motivo: 'apareció' }, 9);
+describe('DiademasService.reaparicion — una unidad que se daba por perdida reaparece', () => {
+  describe('sin placa a la mano (lo normal): se crea la solicitud REPLAQUETEO', () => {
+    it('unidad DADO_DE_BAJA funcional -> solicitud pendiente; la unidad sigue dada de baja hasta que se apruebe', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+      const service = crearService(prisma);
 
-    // La fila original nunca cambia de id ni de estado: sigue DADO_DE_BAJA para siempre.
-    expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
-    expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+      const r = await service.reaparicion(1, { funcional: true, motivo: 'apareció en bodega' }, 9, TECNICO_II);
 
-    // La nueva fila es una unidad distinta (id distinto), DISPONIBLE, con la placa nueva.
-    expect(resultado.activo.id).not.toBe(1);
-    expect(resultado.activo.numeroActivo).toBe('DIA-100');
-    expect(prisma.estadoDe(resultado.activo.id)).toBe('DISPONIBLE');
+      expect(r.solicitud).toMatchObject({ tipoSolicitud: 'REPLAQUETEO', estadoSolicitud: 'PENDIENTE', placaAnterior: 'DIA-001' });
+      expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
+      expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+      expect(prisma.historial.some((h) => h.accion === 'REAPARICION')).toBe(true);
+    });
 
-    // El enlace de linaje queda registrado.
-    expect(resultado.replaqueteo).not.toBeNull();
-    expect(resultado.replaqueteo?.idActivoAnterior).toBe(1);
-    expect(resultado.replaqueteo?.idActivoNuevo).toBe(resultado.activo.id);
-    expect(resultado.replaqueteo?.idUsuario).toBe(9);
+    it('la baja pendiente de una unidad EN_REVISION se cancela, y los descuentos se informan sin tocarlos', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 5 }); // EN_REVISION
+      const baja = prisma.seedSolicitud({ idActivo: 1, tipoSolicitud: 'BAJA', estadoSolicitud: 'APROBADA_NIVEL_1' });
+      const descuento = prisma.seedSolicitud({ idActivo: 1, tipoSolicitud: 'DESCUENTO' });
+      const service = crearService(prisma);
+
+      const r = await service.reaparicion(1, { funcional: true }, 9, TECNICO_II);
+
+      expect(r.bajasCanceladas).toEqual([baja.id]);
+      expect(r.descuentosPendientes).toEqual([descuento.id]);
+      expect(prisma.solicitudes.get(baja.id)).toMatchObject({ estadoSolicitud: 'RECHAZADA' });
+      expect(prisma.solicitudes.get(descuento.id)).toMatchObject({ estadoSolicitud: 'PENDIENTE' });
+      expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+    });
+
+    it('ya hay un replaqueteo pendiente -> 400 y NO se cancela la baja', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 5 });
+      const baja = prisma.seedSolicitud({ idActivo: 1, tipoSolicitud: 'BAJA' });
+      prisma.seedSolicitud({ idActivo: 1, tipoSolicitud: 'REPLAQUETEO', idAsignacionOrigen: null });
+      const service = crearService(prisma);
+
+      await expect(service.reaparicion(1, { funcional: true }, 9, TECNICO_II)).rejects.toThrow(BadRequestException);
+      expect(prisma.solicitudes.get(baja.id).estadoSolicitud).toBe('PENDIENTE');
+    });
   });
 
-  it('no funcional -> confirma la baja, no crea fila nueva ni cambia el estado', async () => {
+  describe('ADMIN_ACTIVOS_TI con la placa a la mano: se aprueba en el acto', () => {
+    it('placa NUEVA -> la misma fila (no se crea otra) queda DISPONIBLE con esa placa y se reactiva de la baja', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+      const service = crearService(prisma);
+
+      const r = await service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-100' }, 9, ADMIN);
+
+      expect(prisma.activos.size).toBe(1);
+      expect(prisma.activos.get(1).numeroActivo).toBe('DIA-100');
+      expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+      expect(r.solicitud).toMatchObject({ estadoSolicitud: 'APROBADA', placaAnterior: 'DIA-001', placaNueva: 'DIA-100' });
+      expect(prisma.historial.find((h) => h.accion === 'REPLAQUETEO').detalles).toMatchObject({ reactivadaDeBaja: true, conservaPlaca: false });
+    });
+
+    it('la MISMA placa -> se reactiva conservando la placa', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+      const service = crearService(prisma);
+
+      await service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-001' }, 9, ADMIN);
+
+      expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+      expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+      expect(prisma.historial.find((h) => h.accion === 'REPLAQUETEO').detalles.conservaPlaca).toBe(true);
+    });
+
+    it('una placa que ya usa otro activo se rechaza', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+      prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', idEstado: 1 });
+      const service = crearService(prisma);
+
+      await expect(service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-002' }, 9, ADMIN)).rejects.toThrow(/ya está en uso/);
+      expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
+    });
+
+    it('un rol que no es ADMIN_ACTIVOS_TI no puede registrar placa (403)', async () => {
+      const prisma = new FakePrisma();
+      prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
+      const service = crearService(prisma);
+
+      await expect(service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-100' }, 9, TECNICO_II)).rejects.toThrow(ForbiddenException);
+      expect(prisma.solicitudes.size).toBe(0);
+    });
+  });
+
+  it('no funcional -> confirma la baja, sin solicitud ni cambio de estado', async () => {
     const prisma = new FakePrisma();
     prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
     const service = crearService(prisma);
 
-    const resultado = await service.reaparicion(1, { funcional: false }, 9);
+    const r = await service.reaparicion(1, { funcional: false }, 9, TECNICO_II);
 
-    expect(resultado.replaqueteo).toBeNull();
+    expect(r.solicitud).toBeNull();
     expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
-    expect(prisma.replaqueteos).toHaveLength(0);
+    expect(prisma.solicitudes.size).toBe(0);
     expect(prisma.historial.some((h) => h.accion === 'REAPARICION_BAJA_CONFIRMADA')).toBe(true);
   });
 
-  // 9/20. No reutilizar una placa ya dada de baja para la fila nueva
-  it('rechaza replaquetear con una placa que ya está en uso (dada de baja o no)', async () => {
+  it('rechaza una unidad que no se daba por perdida (DISPONIBLE, o EN_REVISION sin baja pendiente)', async () => {
     const prisma = new FakePrisma();
-    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
-    prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', idEstado: 1 }); // ya existe, DISPONIBLE
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 1 });
+    prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', idEstado: 5 });
     const service = crearService(prisma);
 
-    await expect(service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-002' }, 9)).rejects.toThrow(
-      BadRequestException,
-    );
-    // Sin efectos secundarios: la fila original sigue igual, no se creó nada nuevo.
-    expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
-    expect(prisma.replaqueteos).toHaveLength(0);
-  });
-
-  it('rechaza reaparición sobre una unidad que NO está DADO_DE_BAJA', async () => {
-    const prisma = new FakePrisma();
-    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idEstado: 1 }); // DISPONIBLE
-    const service = crearService(prisma);
-
-    await expect(service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-100' }, 9)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(service.reaparicion(1, { funcional: true }, 9, ADMIN)).rejects.toThrow(BadRequestException);
+    await expect(service.reaparicion(2, { funcional: true }, 9, ADMIN)).rejects.toThrow(BadRequestException);
   });
 
   it('404 si la diadema no existe', async () => {
-    const prisma = new FakePrisma();
-    const service = crearService(prisma);
-    await expect(service.reaparicion(999, { funcional: true, nuevaPlaca: 'X' }, 9)).rejects.toThrow(NotFoundException);
-  });
-
-  // 17. Un descuento/baja histórico no se borra porque la unidad reapareció (no hay Solicitud
-  // involucrada en reaparicion() en absoluto: la baja/descuento ya quedaron aprobados aparte).
-  it('reaparecer y replaquetear no toca Solicitudes existentes (el histórico de descuento/baja permanece intacto)', async () => {
-    const prisma = new FakePrisma();
-    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
-    const service = crearService(prisma);
-
-    await service.reaparicion(1, { funcional: true, nuevaPlaca: 'DIA-100' }, 9);
-
-    // reaparicion() no expone ni modifica solicitudes; solo Activo/ReplaqueteoActivo/Historial.
-    expect(Object.keys(prisma)).not.toContain('solicitud');
+    const service = crearService(new FakePrisma());
+    await expect(service.reaparicion(999, { funcional: true }, 9, ADMIN)).rejects.toThrow(NotFoundException);
   });
 });

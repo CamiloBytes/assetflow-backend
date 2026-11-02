@@ -1,6 +1,6 @@
 import { ResultadoDeteccionContratacion } from './resultado-deteccion-contratacion.type';
 
-export interface ResumenSincronizacionCubo {
+export interface ResumenSincronizacion {
   origen: string;
   totalFilas: number;
   nuevos: number;

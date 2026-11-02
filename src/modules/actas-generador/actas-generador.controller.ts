@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query, Res, StreamableFile } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { createReadStream } from 'fs';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -43,6 +44,7 @@ export class ActasGeneradorController {
   // "LISTA" (o "ERROR").
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   @Permiso('ACTAS_GENERAR')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } }) // cada acta lanza un render de PDF en segundo plano
   @Post('generar')
   generar(@Body() dto: GenerarActaDto, @CurrentUser() user: AuthenticatedUser) {
     return this.actasGeneradorService.generarActa(dto, user.id);

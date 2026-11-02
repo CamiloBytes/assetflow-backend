@@ -31,7 +31,7 @@ Cuando el backend corre en otro equipo de la red y el frontend sí tiene una URL
 navegador debe llamar al frontend y no a la IP o puerto interno del backend:
 
 ```text
-navegador -> https://assetflow.atlanticqi.com/api/v1/* -> backend interno
+navegador -> https://app.tu-dominio.com/api/v1/* -> backend interno
 ```
 
 En Next.js, configura el proxy en `next.config.js`:
@@ -56,7 +56,7 @@ La variable `BACKEND_INTERNAL_URL` debe existir únicamente en el entorno del se
 frontend; no debe tener el prefijo `NEXT_PUBLIC_`:
 
 ```env
-BACKEND_INTERNAL_URL=http://192.168.94.37:4000
+BACKEND_INTERNAL_URL=http://<host-interno-backend>:4000
 ```
 
 El frontend debe consumir siempre rutas relativas:
@@ -71,7 +71,7 @@ fetch('/api/v1/auth/login', {
 });
 ```
 
-No uses `http://192.168.94.37:4000` ni `http://localhost:4000` en el código que ejecuta el
+No uses `http://<host-interno-backend>:4000` ni `http://localhost:4000` en el código que ejecuta el
 navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modificar la ruta.
 
 ### 1.2. Proxy y SAML corporativo
@@ -79,28 +79,28 @@ navegador. El proxy debe reenviar método, cuerpo, cookies y respuestas sin modi
 La URL que registraste en Microsoft Entra ID es correcta como callback público:
 
 ```text
-https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
+https://app.tu-dominio.com/api/v1/auth/saml/callback
 ```
 
 Debe coincidir exactamente con `SAML_CALLBACK_URL` en el `.env` del backend:
 
 ```env
-SAML_CALLBACK_URL=https://assetflow.atlanticqi.com/api/v1/auth/saml/callback
-SAML_FRONTEND_URL=https://assetflow.atlanticqi.com
+SAML_CALLBACK_URL=https://app.tu-dominio.com/api/v1/auth/saml/callback
+SAML_FRONTEND_URL=https://app.tu-dominio.com
 ```
 
 El proxy debe reenviar estas rutas al backend interno y conservar el método HTTP:
 
 ```text
-GET  /api/v1/auth/saml/login    -> GET  http://192.168.94.37:4000/api/v1/auth/saml/login
-POST /api/v1/auth/saml/callback -> POST http://192.168.94.37:4000/api/v1/auth/saml/callback
-GET  /api/v1/auth/saml/metadata -> GET  http://192.168.94.37:4000/api/v1/auth/saml/metadata
+GET  /api/v1/auth/saml/login    -> GET  http://<host-interno-backend>:4000/api/v1/auth/saml/login
+POST /api/v1/auth/saml/callback -> POST http://<host-interno-backend>:4000/api/v1/auth/saml/callback
+GET  /api/v1/auth/saml/metadata -> GET  http://<host-interno-backend>:4000/api/v1/auth/saml/metadata
 ```
 
 El frontend inicia SAML navegando a `/api/v1/auth/saml/login`; no debe usar `fetch`. Microsoft
 publica el formulario de respuesta mediante `POST` al callback público, el proxy lo entrega al
 backend, y el backend crea las cookies `HttpOnly` antes de redirigir a
-`https://assetflow.atlanticqi.com/dashboard`.
+`https://app.tu-dominio.com/dashboard`.
 
 El proveedor de identidad y el backend deben usar la misma URL pública. No configures
 `SAML_CALLBACK_URL=https://localhost:3000/...` si Microsoft no puede acceder a ese equipo.
@@ -203,6 +203,12 @@ solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas
 
 ---
 
+### Límites de subida y de frecuencia
+
+- Los Excel se validan por contenido, no por nombre ni `Content-Type`: si el archivo no es un zip `.xlsx` real, o su contenido descomprimido supera ~100 MB, responde `400`. Cada subida admite **un solo archivo** (campo `archivo`) y hasta 20 campos de formulario.
+- Límite global: 100 peticiones por minuto por IP (`429` si se excede). Más estrictos por IP: `POST /diademas/carga-historica` y `POST /activos/carga-historica` 3/min; `POST /diademas/importar` y `POST /asignaciones-temporales/validar` 10/min; `POST /actas-generador/generar` 20/min. Ante un `429`, espera un minuto antes de reintentar.
+- `POST /actas-generador/generar`: los textos libres tienen tope (200 caracteres; `observaciones`, 2000) y responden `400` si lo superan.
+
 ## 2. Autenticación
 
 **La sesión viaja en cookies `HttpOnly`, no en el body.** El frontend nunca lee ni guarda el JWT:
@@ -250,10 +256,15 @@ una red confiable porque las credenciales pueden viajar sin cifrado. La configur
 es `COOKIE_SECURE=true` detrás de HTTPS.
 
 - Límite: **5 intentos por minuto por IP** (`429` si se excede).
-- Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos
-  (`401` con mensaje indicando la hora de desbloqueo).
+- Tras 5 intentos fallidos seguidos con la misma cuenta, esa cuenta queda bloqueada 15 minutos.
+  Durante el bloqueo el login responde `401 "Credenciales inválidas"`, **igual que con una
+  contraseña errónea y aunque la contraseña sea la correcta**: el backend ya no dice que la cuenta
+  está bloqueada (eso confirmaría que el correo existe). El frontend debe mostrar un texto que
+  cubra ambos casos, p. ej. "Credenciales inválidas o cuenta bloqueada temporalmente; si el
+  problema continúa, espera 15 minutos o contacta a TI".
 - El mensaje de error es genérico ("Credenciales inválidas") tanto si el email no existe como si
-  la contraseña es incorrecta — el frontend no puede (ni debe intentar) distinguir cuál fue.
+  la contraseña es incorrecta o la cuenta está bloqueada — el frontend no puede (ni debe intentar)
+  distinguir cuál fue.
 
 ### `POST /auth/refresh` — público
 
@@ -284,7 +295,7 @@ decodificar el JWT en el cliente (ni se puede: la cookie es `HttpOnly`).
 
 | Rol | Uso típico |
 |---|---|
-| `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización del cubo de RRHH |
+| `ADMIN_SISTEMA` | Gestión de usuarios del sistema, roles, sincronización de empleados desde la base de datos de empleados |
 | `ADMIN_ACTIVOS_TI` | Operación diaria: inventario, asignaciones, aprobación de solicitudes (nivel final), actas |
 | `TECNICO` | Crear solicitudes de baja/descuento, asignar/devolver activos, generar actas |
 | `TECNICO_II` | Igual que `TECNICO` + aprobación de **primer nivel** de Solicitudes generadas automáticamente por una devolución irregular (ver sección 13) |
@@ -476,6 +487,12 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 Cada `Activo` pertenece a un `TipoActivo` (sección 9), opcionalmente a un `LoteCompra` (compra
 formal a proveedor) o `LoteCarga` (carga histórica por sede/Excel), y tiene un `Estado`.
 
+> **Todo activo pertenece a una sede** (diademas, CPU, monitores...; las licencias no). Cada sede maneja su
+> propio stock. La sede se **elige de una lista** —`GET /sedes` devuelve las tres: `77-1`, `77-2` y
+> `TOBERIN`— y se envía como `idSede` en toda alta (individual, lote, Excel, carga histórica). Nunca se
+> escribe como texto, para que no haya variantes. Los listados y detalles devuelven `sede: { id, codigo, nombre }`
+> (o `null` en los activos anteriores a esta regla que aún no se han completado).
+
 ### `GET /activos` — cualquiera autenticado
 
 Filtros combinables (todos opcionales, en query string):
@@ -485,6 +502,8 @@ Filtros combinables (todos opcionales, en query string):
 | `estado` | `DISPONIBLE` | Estado exacto |
 | `idCategoriaActivo` | `1` | Categoría exacta |
 | `idTipoActivo` | `10` | Tipo/padre exacto por id |
+| `idSede` | `1` | Solo los activos de esa sede (id de `GET /sedes`) |
+| `sinSede` | `true` | Solo los activos que todavía no tienen sede (para completarlos con `PATCH /activos/:id`) |
 | `identificadorPadre` | `LOGITECH-H390` | Tipo/padre exacto por nombre |
 | `marca` | `LOGI` | Coincidencia parcial en la marca del tipo |
 | `modelo` | `H390` | Coincidencia parcial en el modelo del tipo |
@@ -508,6 +527,8 @@ También acepta `page` (1 por defecto) y `limit` (10 por defecto, máx. 100). Re
     "idCategoriaActivo": 2,
     "idLoteCompra": null,
     "idLoteCarga": 1,
+    "idSede": 1,
+    "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
     "idTipoActivo": 20,
     "serial": null,
     "fechaIngreso": "2026-09-14T00:00:00.000Z",
@@ -609,20 +630,21 @@ una Diadema — usa `GET /diademas/:id`.
   "numeroActivo": "PC-000026",
   "idCategoriaActivo": 2,
   "idTipoActivo": 20,
+  "idSede": 1,
   "serial": "ABC123",
   "fechaIngreso": "2026-09-17",
   "valorActivo": 150000,
   "especificacionesTecnicas": {}
 }
 ```
-Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
+`idSede` es **obligatorio**: `400` si falta, si no existe o si la sede está desactivada. Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
 si `idCategoriaActivo: 1` (Diademas — usa `POST /diademas`, sección 20).
 
 ### `POST /activos/lote` — `ADMIN_ACTIVOS_TI`
 
 Da de alta un `LoteCompra` (a un proveedor) y todas sus unidades de una sola vez. Todas las
 unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arriba, `400` si
-`idCategoriaActivo: 1` — usa `POST /diademas/lote`.
+`idCategoriaActivo: 1` — usa `POST /diademas/lote`. `idSede` es obligatorio y **todas las unidades del lote quedan en esa sede**.
 
 ```json
 {
@@ -632,6 +654,7 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
   "valorTotal": 1500000,
   "idCategoriaActivo": 2,
   "idTipoActivo": 20,
+  "idSede": 1,
   "unidades": [
     { "numeroActivo": "PC-000030" },
     { "numeroActivo": "PC-000031", "serial": "XYZ987" }
@@ -639,10 +662,14 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
 }
 ```
 
+### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` (capacidad `ACTIVOS_EDITAR`)
+
+Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /diademas/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
+
 ### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
 
 Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
-es el flujo diario). `{ filePath, idCategoriaActivo }` — `filePath` debe apuntar a un archivo ya
+es el flujo diario). `{ filePath, idCategoriaActivo, idSede }` (`idSede` obligatorio: los activos que cree la carga quedan en esa sede) — `filePath` debe apuntar a un archivo ya
 depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador. `400` si
 `idCategoriaActivo: 1` — usa `POST /diademas/carga-historica`.
 
@@ -820,8 +847,10 @@ funcional (siempre, obligatoria)
 placaVisible (siempre, obligatoria)
 ├─ true  → numeroPlaca (obligatoria)
 └─ false → identidadConfirmada (obligatoria)
-            └─ true → metodoConfirmacion (obligatoria; si OTRO_METODO → observacionMetodo)
-                      └─ solo si la unidad es funcional → nuevaPlaca (opcional, SOLO ADMIN_ACTIVOS_TI)
+            ├─ true → metodoConfirmacion (obligatoria; si OTRO_METODO → observacionMetodo)
+            │         ├─ si SERIAL → serialRecibido (obligatoria: se COMPARA con el registrado)
+            │         └─ solo si la unidad es funcional → nuevaPlaca (opcional, SOLO ADMIN_ACTIVOS_TI)
+            └─ false → descripcionUnidadRecibida (obligatoria) + serialObservado (opcional)
 
 observacionesDevolucion (opcional, complemento libre: nunca cambia el resultado)
 ```
@@ -853,6 +882,9 @@ observacionesDevolucion (opcional, complemento libre: nunca cambia el resultado)
 | `identidadConfirmada` | boolean | solo con `placaVisible=false` |
 | `metodoConfirmacion` | string | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
 | `observacionMetodo` | string | obligatoria con `OTRO_METODO` |
+| `serialRecibido` | string | obligatoria con `metodoConfirmacion=SERIAL`: se compara con el serial registrado (ver abajo) |
+| `descripcionUnidadRecibida` | string | obligatoria con `identidadConfirmada=false`: marca, modelo, color, señas. Es lo que luego permite comparar la unidad |
+| `serialObservado` | string | opcional con `identidadConfirmada=false`: el serial que se alcance a ver |
 | `nuevaPlaca` | string | **solo `ADMIN_ACTIVOS_TI`** (`403` para los demás) |
 | `observacionesDevolucion` | string | opcional |
 
@@ -878,9 +910,9 @@ se le explica qué le falta.
 | Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
 | No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
-| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes. |
-| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | `BAJA` + `DESCUENTO`. |
-| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
+| Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Abre una solicitud **`REPLAQUETEO`** `PENDIENTE` (viene en `solicitudesGeneradas`; sin nivel 1: la aprueba `ADMIN_ACTIVOS_TI` con la placa, sección 13). `PATCH /asignaciones/:id/replaquetear` es el atajo del administrador y **aprueba esa misma solicitud**. |
+| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | **Sin baja ni descuento automáticos** (no hay evidencia de pérdida, solo de que no se sabe). Abre una **identificación pendiente** (sección 13) y `accionesPendientes: ["VALIDAR_IDENTIDAD"]`. La baja y el descuento solo proceden si la validación descarta que sea la unidad asignada. |
+| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | Abre un **caso de revisión** (sección 13): la baja y el descuento esperan a que se resuelva. La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia, **salvo que siga asignada a otro empleado**, caso en que no se toca (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
 **Response 200:**
 ```json
@@ -1122,9 +1154,11 @@ PENDIENTE ──(TECNICO_II aprueba)──> APROBADA_NIVEL_1 ──(ADMIN_ACTIVO
 ```json
 { "idActivo": 7854, "tipoSolicitud": "BAJA", "motivo": "Diadema con daño físico irreparable" }
 ```
-`tipoSolicitud`: `"BAJA"`, `"DESCUENTO"` o `"REVISION"` (este último, en la práctica, solo lo
-genera automáticamente una devolución — ver sección 12). `motivo` mínimo 10 caracteres. `400` si
-el activo ya está `DADO_DE_BAJA`, o si ya existe una solicitud `PENDIENTE` para ese activo. Envía
+`tipoSolicitud`: `"BAJA"`, `"DESCUENTO"`, `"REVISION"` (este último, en la práctica, solo lo
+genera automáticamente una devolución — ver sección 12) o `"REPLAQUETEO"` (ver abajo). `motivo`
+mínimo 10 caracteres. `400` si el activo ya está `DADO_DE_BAJA` (salvo `REPLAQUETEO`), o si ya
+existe una solicitud `PENDIENTE` para ese activo (el `REPLAQUETEO` solo choca con otro
+`REPLAQUETEO` pendiente; convive con una `BAJA`). Envía
 un correo de notificación al administrador de activos TI. Las solicitudes creadas aquí siempre
 son de un solo nivel (`idAsignacionOrigen` queda `null`).
 
@@ -1139,11 +1173,40 @@ esperan nivel 1 no aparecen aquí — ver `GET /solicitudes/pendientes-nivel1`.
 ```json
 { "observacionesRespuesta": "Aprobado, se confirma daño irreparable" }
 ```
-Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA` de forma
-**irreversible** (nunca vuelve a cambiar de estado desde el sistema — ni siquiera si la unidad
-reaparece después, ver `POST /diademas/:id/reaparicion` en la sección 20, que crea una fila
-nueva en vez de revivir esta). Si se **aprueba** una `REVISION`, el activo pasa a `DISPONIBLE`.
+Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA`: desde el
+sistema no se cambia con `PATCH /activos/:id/estado` ni con ninguna otra solicitud. **La única
+excepción** es una solicitud `REPLAQUETEO` aprobada (más abajo), que es como se reactiva una
+unidad que reaparece (ver `POST /diademas/:id/reaparicion`, sección 20.8). Si se **aprueba** una
+`REVISION`, el activo pasa a `DISPONIBLE`.
 Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
+
+#### `REPLAQUETEO` — la unidad espera una placa del área encargada
+
+Se pide con `POST /solicitudes` (`tipoSolicitud: "REPLAQUETEO"`) cuando una unidad necesita
+placa: la placa no se puede leer, o una unidad ya dada de baja reapareció. Se admite sobre
+unidades `DISPONIBLE`, `EN_REVISION` o `DADO_DE_BAJA` (`400` si está `ASIGNADA`). Una `DISPONIBLE`
+pasa a `EN_REVISION` mientras espera, para que no se pueda asignar; una `DADO_DE_BAJA` sigue así
+hasta que se apruebe. La solicitud guarda `placaAnterior` (la que tiene al pedirlo).
+
+Cuando el área entrega la placa, `ADMIN_ACTIVOS_TI` **aprueba** enviando `placa`, que puede ser
+**una nueva o la misma** que ya tenía:
+
+```json
+{ "placa": "DIA-900", "observacionesRespuesta": "Placa entregada por Compras" }
+```
+
+- `placa` es obligatoria al aprobar (`400` si falta). Si es distinta de la actual, no puede estar
+  en uso por otro activo (`400`).
+- Efecto: la **misma fila** queda `DISPONIBLE` con esa placa (conserva todo su historial) y la
+  solicitud guarda `placaNueva`. Si estaba `DADO_DE_BAJA`, **se reactiva**: es la única vía que
+  revierte una baja, solo por esta aprobación. Queda `REPLAQUETEO` en el historial con
+  `placaAnterior`, `placaNueva`, `conservaPlaca` y `reactivadaDeBaja`.
+- **Rechazar** no toca la unidad: sigue `EN_REVISION` (o `DADO_DE_BAJA`) con la observación.
+- **Si nació de una devolución sin placa** (`idAsignacionOrigen != null`): se crea sola al registrar
+  la devolución, **no pasa por nivel 1** (no aparece en `GET /solicitudes/pendientes-nivel1`; sale en
+  `GET /solicitudes/pendientes` del administrador desde el primer momento, y `aprobar-nivel1` responde
+  `400`). Al aprobarla se cierra el pendiente de esa devolución: `placaAnterior`/`placaNueva` y quién
+  la registró quedan en la asignación, y el informe pasa a `DISPONIBLE` sin `accionesPendientes`.
 
 - `400` si la solicitud ya fue resuelta antes.
 - `403` si la solicitud tiene `idAsignacionOrigen` y todavía está `PENDIENTE` (le falta el nivel
@@ -1158,7 +1221,7 @@ Solicitudes ya resueltas (`APROBADA` o `RECHAZADA`, también las rechazadas en n
 | Filtro | Ejemplo | Efecto |
 |---|---|---|
 | `estado` | `APROBADA` | Solo aprobadas o solo rechazadas (sin filtro, ambas) |
-| `tipo` | `BAJA`, `DESCUENTO`, `REVISION` | Tipo de solicitud |
+| `tipo` | `BAJA`, `DESCUENTO`, `REVISION`, `REPLAQUETEO` | Tipo de solicitud |
 | `desde` / `hasta` | `2026-09-01` | Rango de la fecha de resolución (`hasta` inclusive) |
 | `q` | `15281001-1873` | Número de activo, nombre o documento del colaborador |
 
@@ -1202,6 +1265,149 @@ envía un aviso de "sin bajas". Requiere el correo configurado (`MICROSOFT_*` y 
 `POST /solicitudes/reporte-bajas/enviar` (`ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, sin body) dispara ahora el mismo
 reporte de la semana en curso y responde `{ desde, hasta, totalBajas, destinatarios, enviados }`. Sirve para
 probar el correo sin esperar al viernes.
+
+### Casos de revisión: el empleado entregó una unidad distinta a la asignada
+
+Cuando una devolución o un cambio recibe una placa que pertenece a **otro** activo
+(`resultado: "DIADEMA_DIFERENTE"`), el backend abre un **caso de revisión** además de las
+solicitudes de siempre. Es lo que consultan los usuarios de validación.
+
+- La **unidad asignada** (la que debía devolver) queda `EN_REVISION` con su `BAJA` y su `DESCUENTO`.
+- La **unidad recibida** no se da por recibida como del empleado: **su asignación y su estado no se
+  tocan**. Si seguía asignada a otro empleado, ese titular se conserva y la devolución se registra
+  igual (antes respondía `400` y no quedaba evidencia).
+- La observación del técnico (`observacionesDevolucion`) es **obligatoria** en este caso (mínimo 10
+  caracteres). Una placa de otra categoría se rechaza con `400` (error de captura).
+- **Mientras el caso está `ABIERTO`, la baja y el descuento no se pueden aprobar** (ni
+  `aprobar-nivel1` ni `aprobar`: `400` con el número del caso). Rechazarlas sí se puede. Si quien
+  registró la devolución es `ADMIN_ACTIVOS_TI`, tampoco quedan aprobadas de entrada: pasan a su cola
+  final como `APROBADA_NIVEL_1` y esperan igual.
+- Se avisa por notificación (`CASO_UNIDAD_AJENA`) a `ADMIN_ACTIVOS_TI` y `TECNICO_II`.
+
+#### `GET /casos-unidad-ajena` — `TECNICO_II`, `ADMIN_ACTIVOS_TI`, `ADMIN_SISTEMA` (permiso `CASOS_UNIDAD_AJENA_VER`)
+
+Paginado (`pagina`, `limite`). Filtros: `estado` (`ABIERTO` | `RESUELTO`) y `q` (placa de cualquiera de
+las dos unidades, o nombre/documento de quien la entregó o del titular). Más reciente primero.
+
+#### `GET /casos-unidad-ajena/:id` — mismos roles
+
+Todo lo que necesita quien valida, en una respuesta:
+
+```json
+{
+  "id": 3,
+  "estado": "ABIERTO",
+  "fechaRecepcion": "2026-10-30T15:20:00.000Z",
+  "codigoOperacion": "MOV-2026-000118",
+  "unidadAsignada": { "id": 7854, "placa": "DIA-001", "marca": "Jabra", "modelo": "Evolve 20", "serial": null, "estadoActual": "EN_REVISION" },
+  "unidadRecibida": { "id": 7860, "placa": "DIA-025", "marca": "Jabra", "modelo": "Evolve 20", "serial": "SN123", "estadoActual": "ASIGNADO", "estadoAlRecibirla": "ASIGNADO" },
+  "entregadaPor": { "id": 100, "nombre": "Empleado 1", "identificacion": "1001" },
+  "titularDeLaUnidadRecibida": { "id": 200, "nombre": "Empleado 2", "identificacion": "2002" },
+  "sigueAsignadaAlTitular": true,
+  "recibidaPor": { "id": 7, "nombre": "Técnico" },
+  "observacionDelTecnico": "Trajo la diadema de un compañero",
+  "casoEspejo": null,
+  "solicitudesAsociadas": [{ "id": 61, "tipoSolicitud": "BAJA", "estadoSolicitud": "PENDIENTE", "idActivo": 7854 }],
+  "resolucion": null,
+  "historialUnidadRecibida": [ { "accion": "CASO_UNIDAD_AJENA_ABIERTO", "fechaAccion": "..." } ]
+}
+```
+`estadoAlRecibirla` es el estado de la unidad recibida **antes** de esta devolución (`estadoActual` se
+consulta en vivo). `titularDeLaUnidadRecibida` es `null` si estaba retirada (`DISPONIBLE`,
+`DADO_DE_BAJA`, `EN_REVISION`…). `casoEspejo` aparece cuando hay un posible **intercambio**: el otro
+empleado ya entregó la unidad que este tenía asignada, y este entregó la suya.
+
+#### `PATCH /casos-unidad-ajena/:id/resolver` — solo `ADMIN_ACTIVOS_TI` (permiso `CASOS_UNIDAD_AJENA_RESOLVER`)
+
+```json
+{ "resolucion": "PRESTAMO_AUTORIZADO", "observaciones": "El jefe del área autorizó el préstamo" }
+```
+`observaciones`: mínimo 10 caracteres (queda como constancia). `400` si el caso ya fue resuelto.
+
+| `resolucion` | Efecto |
+|---|---|
+| `DEVOLUCION_INCORRECTA_CONFIRMADA` | Sí entregó una unidad distinta. Cierra el caso y la baja y el descuento **siguen su curso** normal |
+| `INTERCAMBIO_ENTRE_EMPLEADOS` | Dos empleados se intercambiaron las unidades. Exige el caso espejo (`400` si no existe) y **cierra los dos casos**, anulando la baja y el descuento de ambos |
+| `PRESTAMO_AUTORIZADO` | Se anulan la baja y el descuento |
+| `ERROR_DE_CAPTURA` | Se anulan la baja y el descuento |
+| `DATO_INCONSISTENTE` | Solo libera el caso: decide la cola normal de solicitudes |
+
+Al **anular** (`INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`) la baja y el
+descuento pendientes se rechazan con una nota, y se abre una solicitud `REVISION` de la unidad
+asignada para que alguien defina dónde está y en qué estado queda. **El sistema no reasigna las
+unidades** (p. ej. en un intercambio): eso se hace con los flujos de asignación habituales.
+
+### Confirmar por SERIAL se verifica contra el inventario
+
+Cuando se confirma la identidad de una unidad sin placa con `metodoConfirmacion: "SERIAL"`, el
+backend **compara** `serialRecibido` con el serial registrado (sin distinguir mayúsculas). Ya no
+basta con declararlo:
+
+| El serial leído… | Resultado |
+|---|---|
+| es el de la unidad asignada | Identidad **verificada** (`verificacionSerial: "COINCIDE"` en el historial) |
+| la unidad asignada **no tiene serial** cargado | Se acepta lo declarado y queda anotado `NO_VERIFICABLE` (no había con qué contrastarlo) |
+| es el de **otra unidad registrada** | La unidad recibida es esa: `DIADEMA_DIFERENTE`, con su caso de revisión y la observación obligatoria |
+| no es de nadie y la asignada tiene **otro** serial | **No se confirma**: queda sin identificar, con `evidencia: "SERIAL_NO_COINCIDE"` |
+
+`INSPECCION` y `OTRO_METODO` siguen siendo una declaración del técnico. El serial de un activo es
+único: crear un activo (o un lote) con un serial repetido responde `400` indicando en cuál ya está.
+
+### Identificaciones pendientes: llegó una unidad sin placa y no se pudo identificar
+
+Si una unidad llega sin placa y el técnico no puede confirmar cuál es, **no se asume nada por el
+modelo**. El backend deja constancia de lo observado para compararla después:
+
+- La unidad asignada queda `EN_REVISION`, **sin** baja ni descuento automáticos.
+- Se guarda la descripción, el serial que se alcanzó a ver, la observación del técnico, quién la
+  entregó y el plazo (`fechaLimite`: 15 días). Se notifica (`IDENTIFICACION_PENDIENTE`) a
+  `ADMIN_ACTIVOS_TI` y `TECNICO_II`.
+- Pasado el plazo, un aviso diario (8:00 am, Bogotá) les recuerda las vencidas
+  (`IDENTIFICACION_VENCIDA`). **No genera baja ni descuento por sí solo**: lo decide una persona.
+
+#### `GET /identificaciones-pendientes` — `TECNICO_II`, `ADMIN_ACTIVOS_TI`, `ADMIN_SISTEMA` (permiso `IDENTIFICACIONES_VER`)
+
+Paginado. Filtros: `estado` (`PENDIENTE`, `CONFIRMADA`, `DESCARTADA`), `vencidas=true` (pendientes con el
+plazo vencido) y `q` (placa esperada, o nombre/documento de quien la entregó). Las más próximas a
+vencer primero.
+
+#### `GET /identificaciones-pendientes/:id` — mismos roles
+
+```json
+{
+  "id": 4, "estado": "PENDIENTE", "evidencia": "NO_CONCLUYENTE",
+  "fechaRecepcion": "2026-10-30T15:20:00.000Z", "fechaLimite": "2026-11-14T15:20:00.000Z", "vencida": false,
+  "unidadEsperada": { "id": 7854, "placa": "DIA-001", "marca": "Jabra", "modelo": "Evolve 20", "serial": null, "estadoActual": "EN_REVISION" },
+  "entregadaPor": { "id": 100, "nombre": "Empleado 1", "identificacion": "1001" },
+  "descripcionDeLaUnidadRecibida": "Diadema negra, sin placa ni serial visible",
+  "serialObservado": null,
+  "observacionDelTecnico": "No se alcanza a leer",
+  "candidatos": [
+    { "tipoCoincidencia": "ASIGNACION_ESPERADA", "coincideSerial": null, "unidad": { "placa": "DIA-001", "...": "..." } },
+    { "tipoCoincidencia": "SERIAL_EXACTO", "coincideSerial": true, "unidad": { "placa": "DIA-002", "...": "..." } },
+    { "tipoCoincidencia": "SOLO_MODELO", "coincideSerial": null, "unidad": { "placa": "DIA-003", "...": "..." } }
+  ],
+  "advertencia": "Coincidir por modelo NO confirma que sea la misma unidad: solo el serial exacto o una inspección documentada lo hacen.",
+  "resolucion": null
+}
+```
+Los `candidatos` son **sugerencias para comparar**, nunca una asociación: `SERIAL_EXACTO` es lo que se
+sabe; `SOLO_MODELO` (otras unidades del mismo modelo en `DISPONIBLE`/`EN_REVISION`) solo se parece.
+
+#### `PATCH /identificaciones-pendientes/:id/confirmar` y `/descartar` — `TECNICO_II`, `ADMIN_ACTIVOS_TI` (permiso `IDENTIFICACIONES_RESOLVER`)
+
+```json
+{ "observaciones": "Se comparó con el inventario: es la DIA-001" }
+```
+`observaciones`: mínimo 10 caracteres (constancia). `400` si ya fue resuelta.
+
+| Acción | Qué significa | Qué sigue |
+|---|---|---|
+| `confirmar` | La unidad que llegó **es** la que tenía asignada | Si **funciona**: solicitud `REPLAQUETEO` (necesita su placa). Si **no funciona**: `BAJA` + `DESCUENTO` |
+| `descartar` | **No** es la asignada: esa no fue devuelta | `BAJA` + `DESCUENTO` de la unidad asignada |
+
+La baja y el descuento nacen en la cola del administrador **sin aprobarse** (como "primer nivel
+automático"): la decisión final sigue siendo de `ADMIN_ACTIVOS_TI`.
 
 ## 14. Historial de activos
 
@@ -1286,11 +1492,11 @@ GET /empleados/buscar?q=perez                                              // se
 
 ### `GET /empleados/:id` — cualquiera autenticado (incluye `area` y sus `asignaciones` con `activo`)
 
-### `POST /empleados` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
-
-```json
-{ "identificacion": "1234567890", "nombre": "Juan Pérez", "idArea": 3, "cargo": "Analista", "estadoLaboral": "ACTIVO" }
-```
+> **No existe alta manual de empleados.** `POST /empleados` se eliminó (hoy responde `404`) y la capacidad
+> `EMPLEADOS_CREAR` ya no existe. Un empleado solo entra cuando la base de datos de empleados lo trae
+> con `POST /empleados/sincronizar` (o la sincronización nocturna). El frontend debe quitar el botón o
+> formulario de "crear empleado". Las únicas excepciones son los empleados temporales que crea la carga
+> masiva de asignaciones temporales (`esTemporal: true`) y los que crea la carga histórica de diademas.
 
 ### `GET /empleados/inactivos-con-activos` — `ADMIN_ACTIVOS_TI` o `ADMIN_SISTEMA`
 
@@ -1309,21 +1515,21 @@ retiros.
 ]
 ```
 
-### `POST /empleados/sincronizar` — `ADMIN_SISTEMA` (el "botón" de actualizar el cubo de RRHH)
+### `POST /empleados/sincronizar` — `ADMIN_SISTEMA` (el "botón" de traer los empleados desde la base de datos de empleados)
 
 ```json
 {}
 ```
-Sin body. Es de **solo lectura** sobre la vista `[assesflow].[vw_employees_app_assesflow]` en SQL
-Server. Hace todo el pipeline: lee el cubo → valida columnas → compara y actualiza empleados → detecta retiros → cruza
+Sin body. Es de **solo lectura** sobre la tabla o vista de empleados de SQL Server (`RRHH_SQL_OBJETO`;
+por defecto `[assesflow].[vw_employees_app_assesflow]`). Hace todo el pipeline: lee la base → valida columnas → compara y actualiza empleados → detecta retiros → cruza
 retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
 registrado → **detecta asignaciones temporales con empleados ahora contratados**.
 
 ```json
 // Response 200
 {
-  "sincronizacionCubo": {
-    "origen": "sqlserver://192.168.94.143/ATLANTIC/assesflow.vw_employees_app_assesflow",
+  "sincronizacionCubo": {  // el nombre de la clave se mantiene por compatibilidad
+    "origen": "sqlserver://<host-rrhh>/<base-rrhh>/[assesflow].[vw_employees_app_assesflow]",
     "totalFilas": 34174,
     "nuevos": 0,
     "actualizados": 12,
@@ -1351,7 +1557,7 @@ para que un `ADMIN_ACTIVOS_TI` decida manualmente (vía `POST /solicitudes` con
 ### `GET /empleados/casos-descuento` — `ADMIN_SISTEMA` o `ADMIN_ACTIVOS_TI`
 
 Igual al bloque `analisisDescuentos` de arriba, pero sin releer SQL Server (para refrescar la lista
-tras ajustar reglas, sin volver a sincronizar todo el cubo).
+tras ajustar reglas, sin volver a sincronizar toda la base).
 
 ### `GET /empleados/temporales-pendientes` — `ADMIN_ACTIVOS_TI`
 
@@ -1593,8 +1799,9 @@ Descarga el PDF ya generado (no genera nada nuevo). Devuelve el binario con
 mostrarlo o descargarlo:
 
 ```js
+// La sesión viaja en la cookie HttpOnly: el frontend nunca ve el JWT, solo pide enviarla.
 const res = await fetch(`${BASE_URL}/actas-generador/${id}/archivo`, {
-  headers: { Authorization: `Bearer ${accessToken}` },
+  credentials: 'include',
 });
 const blob = await res.blob();
 const url = URL.createObjectURL(blob);
@@ -1614,15 +1821,19 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 | `EstadoActivo` | `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA`, `EN_REVISION` |
 | `EstadoLaboral` | `ACTIVO`, `INACTIVO` |
 | `TipoAsignacion` | `PERMANENTE`, `TEMPORAL` |
-| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION` |
+| `TipoSolicitud` | `BAJA`, `DESCUENTO`, `REVISION`, `REPLAQUETEO` |
 | `EstadoSolicitud` | `PENDIENTE`, `APROBADA_NIVEL_1`, `APROBADA`, `RECHAZADA` |
 | `TipoMovimiento` | `ASIGNACION` (en la UI se rotula "Entrega"), `DEVOLUCION`, `CAMBIO` |
 | `TipoAfectacion` (tipos de daño físico, `tiposDanio`) | `CARCASA_ROTA`, `DIADEMA_ROTA`, `CABLE_DETERIORADO`, `ALMOHADILLAS_DETERIORADAS`, `MICROFONO_DANADO`, `CONECTOR_DANADO`, `OTRO` |
 | `FallaFuncional` (`fallasPrincipales`) | `NO_REPRODUCE_AUDIO`, `NO_FUNCIONA_MICROFONO`, `SIN_CONEXION`, `AUDIO_INTERMITENTE`, `MICROFONO_INTERMITENTE`, `CABLE_CONECTOR_DEFECTUOSO`, `NO_ENCIENDE_NO_DETECTADA`, `DANO_FISICO`, `OTRA_FALLA` |
 | `MetodoConfirmacionIdentidad` (`metodoConfirmacion`) | `SERIAL`, `INSPECCION`, `OTRO_METODO` |
-| `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`) |
+| `EstadoCasoUnidadAjena` | `ABIERTO`, `RESUELTO` |
+| `ResolucionCasoUnidadAjena` | `DEVOLUCION_INCORRECTA_CONFIRMADA`, `INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`, `DATO_INCONSISTENTE` |
+| `AccionPendiente` (`accionesPendientes`) | `REGISTRAR_NUEVA_PLACA` (solo `ADMIN_ACTIVOS_TI`), `VALIDAR_IDENTIDAD` (`TECNICO_II`, `ADMIN_ACTIVOS_TI`) |
+| `EstadoIdentificacion` | `PENDIENTE`, `CONFIRMADA`, `DESCARTADA` |
+| `EvidenciaIdentificacion` | `NO_CONCLUYENTE`, `SERIAL_NO_COINCIDE` |
 | `RolNombre` | `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II`, `INVITADO` |
-| `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce cubo↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
+| `ClasificacionMovimiento` (resultado de devolución, en vivo o por cruce empleados↔diademas) | `DEVOLUCION_OK`, `DANO_FISICO`, `DESGASTE_USO`, `DEFECTO`, `PERDIDA`, `SIN_DEVOLUCION`, `DESCUENTO_YA_REALIZADO`, `PENDIENTE_REVISION`, `DIADEMA_DIFERENTE`, `SIN_PLACA_CONFIRMADA`, `SIN_PLACA_NO_IDENTIFICADA` |
 | `TipoActivoActa` (actas-generador) | `DIADEMA`, `PC`, `PANTALLA`, `OTRO` (hoy solo `DIADEMA` tiene generador implementado) |
 | `TipoOperacionActa` (actas-generador) | `ASIGNACION`, `DEVOLUCION` |
 | `EstadoActaDocumento` (actas-generador, campo `estado`) | `PROCESANDO`, `LISTA`, `ERROR` |
@@ -1992,6 +2203,8 @@ GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
 |-----------|------|-----------|-------------|
 | `estado` | `EstadoActivo` | No | Filtrar por estado: `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
 | `q` | `string` | No | Búsqueda libre por número de activo, serial, marca o modelo |
+| `idSede` | `number` | No | Solo las diademas de esa sede (id de `GET /sedes`) |
+| `sinSede` | `boolean` | No | `true` = solo las que todavía no tienen sede |
 | `custodio` | `string` | No | Busca por nombre o identificación del **custodio actual** (quien la tiene asignada ahora mismo, sin devolver). Nunca por historial — ver nota abajo |
 | `page` | `number` | No | Página (default: 1) |
 | `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
@@ -2019,6 +2232,8 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
       "modelo": "H390",
       "identificadorPadre": null,
       "estado": "ASIGNADO",
+      "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
+      "lote": { "id": 1, "nombre": "LOTE-DIADEMAS-2026-001", "numeroFactura": "F-00123", "fechaIngreso": "2026-09-17T00:00:00.000Z", "proveedor": { "id": 3, "nombre": "LOGITECH S.A." } },
       "custodio": { "id": 100, "nombre": "JUAN PEREZ" },
       "valorActivo": 150000,
       "fechaIngreso": "2026-07-15T10:00:00.000Z"
@@ -2028,13 +2243,19 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
 }
 ```
 
+> **Lote:** cada diadema trae `lote`, el lote con el que se anexó (`{ id, nombre, numeroFactura, fechaIngreso,
+> proveedor: { id, nombre } }`), tanto en el listado como en `GET /diademas/:id`. Para mostrarlo basta `lote?.nombre`
+> (ej. `LOTE-DIADEMAS-2026-001`, el que genera la carga por lote desde Excel). Es `null` si la diadema no tiene lote
+> (por ejemplo, una dada de alta una a una sin `idLoteCompra`); `lote.nombre` también puede ser `null` en los lotes
+> creados por `POST /diademas/lote`, que no lo autogenera.
+
 ### 20.2 Diademas disponibles
 
 ```
-GET /diademas/disponibles?q=LOGI&page=1&limit=20
+GET /diademas/disponibles?q=LOGI&idSede=1&page=1&limit=20
 ```
 
-Solo retorna diademas con estado `DISPONIBLE`.
+Solo retorna diademas con estado `DISPONIBLE`. `idSede` (opcional) limita a las de esa sede: es el stock disponible de la sede. Cada item incluye su `sede`.
 
 ### 20.3 Estadísticas de diademas
 
@@ -2070,6 +2291,8 @@ GET /diademas/:id
   "modelo": "H390",
   "identificadorPadre": null,
   "estado": "ASIGNADO",
+  "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
+  "lote": { "id": 1, "nombre": "LOTE-DIADEMAS-2026-001", "numeroFactura": "F-00123", "fechaIngreso": "2026-09-17T00:00:00.000Z", "proveedor": { "id": 3, "nombre": "LOGITECH S.A." } },
   "custodio": { "id": 100, "nombre": "Juan Pérez" },
   "valorActivo": 150000,
   "fechaIngreso": "2026-07-15T10:00:00.000Z",
@@ -2096,6 +2319,7 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
 {
   "numeroActivo": "DIA-000026",
   "idTipoActivo": 10,
+  "idSede": 1,
   "serial": "ABC123",
   "fechaIngreso": "2026-09-17",
   "valorActivo": 150000,
@@ -2105,6 +2329,30 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
 Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o no pertenece a la categoría
 Diademas. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
 
+### Corregir placa, serial o valor de un activo
+
+```
+PATCH /diademas/:id        (diademas)
+PATCH /activos/:id         (el resto de categorías; rechaza diademas con 404)
+Content-Type: application/json
+```
+
+Para arreglar errores de digitación. **Roles:** `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` y `TECNICO_II` (capacidad `ACTIVOS_EDITAR`, que `ADMIN_SISTEMA` puede ajustar por rol; `INVITADO` nunca la recibe → `403`). Todos los campos son opcionales, pero hay que enviar al menos uno:
+
+```json
+{ "numeroActivo": "DIA-000026", "serial": "ABC123", "valorActivo": 150000, "idSede": 1 }
+```
+
+- Solo se aceptan esos campos; cualquier otro (`idEstado`, `idTipoActivo`, `idCategoriaActivo`, `fechaIngreso`...) responde `400`. El estado, el tipo y la categoría no se corrigen por aquí.
+- `idSede` **solo sirve para completar** un activo que todavía no tiene sede. Si ya tiene una, cambiarla es un **traslado** y responde `400` (esa función se hará aparte).
+- `numeroActivo` y `serial`: texto sin espacios sobrantes, no vacío. `400` si la placa o el serial ya los tiene **otro** activo (el serial se compara sin distinguir mayúsculas). `valorActivo`: número ≥ 0 con hasta 2 decimales.
+- `400` si los valores enviados ya son los que tiene el activo, y `400` si el activo está **dado de baja** (definitivo, no se edita). `404` si no existe o es de otra categoría.
+- Cada corrección queda en el historial del activo (`accion: "CORRECCION_DATOS"`) con el valor anterior y el nuevo de cada campo y el usuario que la hizo.
+- Las actas ya generadas **no se regeneran**: conservan la placa y el valor que tenían al emitirse.
+- Límite: 30 por minuto por IP.
+
+**Response:** objeto `Activo` actualizado.
+
 ### 20.6 Dar de alta un lote de diademas
 
 ```
@@ -2113,7 +2361,7 @@ Content-Type: application/json
 ```
 
 Igual que el antiguo `POST /activos/lote`, sin `idCategoriaActivo`. Da de alta un `LoteCompra` y
-todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
+todas sus unidades de una sola vez; todas comparten `idTipoActivo` y `idSede`.
 
 ```json
 {
@@ -2122,6 +2370,7 @@ todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
   "fechaIngreso": "2026-09-17",
   "valorTotal": 1500000,
   "idTipoActivo": 10,
+  "idSede": 1,
   "unidades": [
     { "numeroActivo": "DIA-000030" },
     { "numeroActivo": "DIA-000031", "serial": "XYZ987" }
@@ -2145,6 +2394,8 @@ Content-Type: multipart/form-data
 |---|---|---|---|
 | `archivo` | file | sí | Excel `.xlsx`/`.xlsm` con hojas de ASIGNACION y RETORNO |
 | `lote` | number | no (default `1`) | Número de `LoteCarga` destino. TODAS las unidades del archivo caen en ese lote, sin importar la sede (el lote además queda enlazado al proveedor `CARGA HISTÓRICA`, NIT `900.532.450-9`) |
+
+La sede de cada activo se toma del texto de sede que trae el Excel, resuelto contra el catálogo (código o alias, sin distinguir mayúsculas ni tildes). Si un texto no coincide con ninguna sede, esos activos se cargan **sin sede** y quedan visibles con `GET /diademas?sinSede=true` para completarlos con `PATCH /diademas/:id`.
 
 La respuesta es inmediata (no espera el procesamiento):
 
@@ -2194,7 +2445,7 @@ un wrapper delgado del mismo servicio).
 > final del activo (`DISPONIBLE`/`DADO_DE_BAJA`/`EN_REVISION`) porque son hechos ya consumados.
 > Correr dos veces los mismos archivos no duplica (idempotente por cédula+placa+fecha).
 
-### 20.8 Reaparición de una diadema ya dada de baja
+### 20.8 Reaparición de una diadema que se daba por perdida
 
 > Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
 
@@ -2203,38 +2454,52 @@ POST /diademas/:id/reaparicion
 Content-Type: application/json
 ```
 
-Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI`. Para cuando una unidad `DADO_DE_BAJA`
-aparece físicamente después (ver ciclo de vida de devoluciones, sección 12). **Nunca revive la
-fila original** — la baja sigue siendo irreversible.
+Para cuando una unidad que se daba por perdida aparece físicamente. Aplica a dos casos: la unidad
+ya está `DADO_DE_BAJA`, o está `EN_REVISION` con su `BAJA` todavía sin decisión final. Cualquier
+otro estado responde `400`. Es siempre la **misma fila** (misma unidad física, conserva su
+historial); ya no se crea una fila nueva.
 
 **Body:**
 ```json
-{ "funcional": true, "nuevaPlaca": "DIA-100", "motivo": "Apareció en bodega" }
+{ "funcional": true, "motivo": "Apareció en bodega" }
 ```
 
 | Campo | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `funcional` | boolean | Sí | Evaluación física de la unidad reaparecida |
-| `nuevaPlaca` | string | **Sí, solo si `funcional:true`** | Placa del `Activo` **nuevo** que se crea |
+| `nuevaPlaca` | string | No | **Solo `ADMIN_ACTIVOS_TI`** (`403` para otro rol). Si ya tiene la placa: nueva, o la misma de la unidad. Sin ella se crea la solicitud de replaqueteo |
 | `motivo` | string | No | Texto libre |
 
-- `400` si el activo no está `DADO_DE_BAJA`, o si `nuevaPlaca` ya está en uso por cualquier otro
-  activo (incluidos los ya dados de baja — esas filas nunca se borran ni liberan su placa).
+**`funcional: true` sin `nuevaPlaca` (lo normal):**
+- Se crea una solicitud `REPLAQUETEO` `PENDIENTE` (sección 13). La unidad queda como estaba
+  (`DADO_DE_BAJA`, o `EN_REVISION`) hasta que `ADMIN_ACTIVOS_TI` la apruebe con la placa que
+  entregue el área.
+- Si había una `BAJA` sin decisión final, se **rechaza automáticamente** («la unidad reapareció»).
+  Los `DESCUENTO` no se tocan: se listan en `descuentosPendientes` para que quien decide los revise.
+- `400` si ya hay un replaqueteo pendiente de esa unidad (en ese caso no se cancela nada).
+
+**`funcional: true` con `nuevaPlaca` (administrador con la placa a la mano):** se aprueba en el
+acto: la unidad queda `DISPONIBLE` con esa placa (se reactiva si estaba `DADO_DE_BAJA`) y la
+solicitud queda `APROBADA`. `400` si la placa la usa otro activo.
 
 **Response (`funcional: true`):**
 ```json
 {
-  "activo": { "id": 7859, "numeroActivo": "DIA-100", "idEstado": 1, "...": "..." },
-  "replaqueteo": { "id": 1, "idActivoAnterior": 7857, "idActivoNuevo": 7859, "motivo": "Apareció en bodega", "idUsuario": 1, "fecha": "2026-09-22T21:33:02.953Z" }
+  "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." },
+  "solicitud": { "id": 52, "tipoSolicitud": "REPLAQUETEO", "estadoSolicitud": "PENDIENTE", "placaAnterior": "DIA-001", "placaNueva": null },
+  "bajasCanceladas": [48],
+  "descuentosPendientes": [49],
+  "mensaje": "Reaparición registrada: queda pendiente la placa. ADMIN_ACTIVOS_TI la registra al aprobar la solicitud de replaqueteo."
 }
 ```
-El `activo` original (`idActivoAnterior`) **no cambia**: sigue `DADO_DE_BAJA` con su placa vieja
-para siempre. El nuevo (`activo` de la respuesta) queda `DISPONIBLE` con la placa nueva.
 
-**Response (`funcional: false`):**
+**`funcional: false`:** se confirma la baja, sin solicitud ni cambio de estado.
 ```json
-{ "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." }, "replaqueteo": null, "mensaje": "Reaparición registrada: la unidad no es funcional, se confirma la baja (sin cambios de estado)." }
+{ "activo": { "id": 7857, "numeroActivo": "DIA-001", "...": "..." }, "solicitud": null, "bajasCanceladas": [], "descuentosPendientes": [], "mensaje": "Reaparición registrada: la unidad no es funcional, se confirma la baja (sin cambios de estado)." }
 ```
+
+> Las reapariciones anteriores a este cambio crearon una fila nueva enlazada en la tabla
+> `replaqueteos_activo`; esos registros se conservan, pero ya no se crean nuevos.
 
 ### 20.9 Descargar la plantilla oficial de Excel
 
@@ -2291,6 +2556,7 @@ categoría + año, nunca se repite).
 |---|---|---|---|
 | `archivo` | file (.xlsx) | **Sí** | El Excel lleno con la hoja "Datos" de la plantilla. Máximo 5MB. |
 | `idProveedor` | number | Sí | Id de un proveedor existente (`GET /proveedores`). |
+| `idSede` | number | **Sí** | Sede de **todas** las unidades del archivo (id de `GET /sedes`: 77-1, 77-2 o TOBERIN). Se elige en el formulario, no va en el Excel: **un archivo por sede**. |
 | `ordenCompra` | string | No | — |
 | `numeroFactura` | string | No | — |
 | `fechaIngreso` | string (ISO) | Sí | Fecha de ingreso compartida por todas las unidades del lote. |
@@ -2301,6 +2567,7 @@ categoría + año, nunca se repite).
 const form = new FormData();
 form.append('archivo', archivoSeleccionado); // el File del <input type="file">
 form.append('idProveedor', '3');
+form.append('idSede', '1'); // id de la sede elegida en el selector (GET /sedes)
 form.append('fechaIngreso', '2026-09-28');
 form.append('numeroFactura', 'F-00456');
 
@@ -2797,7 +3064,7 @@ Un `403` con "No tienes permisos para realizar esta acción" significa que el ro
 cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
 temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
 
-**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `DIADEMAS_CREAR` crear diademas y lotes ·
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (todos los roles menos `INVITADO`) · `DIADEMAS_CREAR` crear diademas y lotes ·
 `DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_CARGA_HISTORICA` ejecutar/consultar la carga
 histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
 `TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.
@@ -2805,7 +3072,7 @@ histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_
 **Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·
 `SOLICITUDES_APROBAR_FINAL` · `DESCUENTOS_VER_ANALISIS` · `EMPLEADOS_INACTIVOS_VER_DETALLE`.
 
-**Colaboradores**: `EMPLEADOS_CREAR` · `EMPLEADOS_TEMPORALES_VER`.
+**Colaboradores**: `EMPLEADOS_TEMPORALES_VER`.
 **Licencias**: `LICENCIAS_GESTIONAR` crear, editar, asignar y renovar.
 **Catálogos**: `PROVEEDORES_CREAR` · `PROVEEDORES_GESTIONAR` · `AREAS_CREAR` · `SEDES_ADMINISTRAR`.
 **Perfil**: `PERFIL_FIRMA` firma propia en el perfil.

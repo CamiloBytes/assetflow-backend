@@ -130,6 +130,25 @@ export class CargaHistoricaDiademasService {
     // que disparó la carga; el script usa un usuario técnico fijo. `usuarioId` viene del JWT.
     const idUsuario = usuarioId;
 
+    // La sede del Excel es texto libre: se resuelve contra el catálogo (código y alias) sin distinguir
+    // mayúsculas ni tildes. Lo que no coincide queda sin sede (no se frena una carga histórica por un
+    // dato sucio) y se avisa una vez por texto para completarlo luego.
+    const quitarTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    const sedePorTexto = new Map<string, number>();
+    for (const s of await this.prisma.sede.findMany({ include: { alias: true } })) {
+      sedePorTexto.set(quitarTildes(s.codigo), s.id);
+      for (const a of s.alias) sedePorTexto.set(quitarTildes(a.alias), s.id);
+    }
+    const sedesSinResolver = new Set<string>();
+    const resolverIdSede = (texto: string): number | undefined => {
+      const id = sedePorTexto.get(quitarTildes(texto));
+      if (id === undefined && texto.trim() && !sedesSinResolver.has(texto)) {
+        sedesSinResolver.add(texto);
+        this.logger.warn(`Carga histórica: la sede "${texto}" no coincide con ninguna sede del catálogo; esos activos quedan sin sede.`);
+      }
+      return id;
+    };
+
     const areaCache = new Map<string, number>();
     const loteCache = new Map<string, number>();
     const tipoActivoCache = new Map<string, number>();
@@ -187,7 +206,7 @@ export class CargaHistoricaDiademasService {
       return tipoActivo.id;
     };
 
-    // La sincronización del cubo de RRHH es la fuente autoritativa del estado laboral una vez que
+    // La sincronización con la base de empleados es la fuente autoritativa del estado laboral una vez que
     // ya sincronizó a ese empleado; el Excel histórico no debe pisarla en una reimportación.
     const resolverEmpleado = async (fila: FilaAsignacion): Promise<number> => {
       const clave = fila.cedula;
@@ -246,6 +265,7 @@ export class CargaHistoricaDiademasService {
           data: {
             numeroActivo: placa,
             idCategoriaActivo: categoria.id,
+            idSede: resolverIdSede(fuente.sede),
             idLoteCarga,
             idTipoActivo,
             serial: serial ?? undefined,

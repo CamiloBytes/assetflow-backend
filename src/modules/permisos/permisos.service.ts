@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RolNombre } from '../../common/enums/rol.enum';
-import { CATALOGO_PERMISOS, CLAVES_PERMISOS } from './permisos.catalog';
+import { CATALOGO_PERMISOS, CLAVES_PERMISOS, rolPuedeRecibir } from './permisos.catalog';
 
 @Injectable()
 export class PermisosService implements OnModuleInit {
@@ -35,6 +35,11 @@ export class PermisosService implements OnModuleInit {
     const filas = await this.prisma.rolPermiso.findMany({ include: { rol: true } });
     const nuevo = new Map<string, Set<string>>();
     for (const f of filas) {
+      // Defensa en profundidad: una fila fuera del techo (BD tocada a mano o anterior al techo) no vale.
+      if (!rolPuedeRecibir(f.rol.nombre, f.capacidad)) {
+        this.logger.warn(`Se ignora ${f.capacidad} en ${f.rol.nombre}: ese rol no puede recibirla`);
+        continue;
+      }
       const set = nuevo.get(f.rol.nombre) ?? new Set<string>();
       set.add(f.capacidad);
       nuevo.set(f.rol.nombre, set);
@@ -94,7 +99,7 @@ export class PermisosService implements OnModuleInit {
   }
 
   /** `permisos` = capacidades que el usuario SÍ tendrá; deben ser un subconjunto de las de su rol. */
-  async actualizarUsuario(idUsuario: number, permisos: string[]) {
+  async actualizarUsuario(idUsuario: number, permisos: string[], idActor?: number) {
     const u = await this.prisma.usuarioSistema.findUnique({
       where: { id: idUsuario },
       include: { rol: true },
@@ -116,6 +121,9 @@ export class PermisosService implements OnModuleInit {
       }),
     ]);
     await this.recargar();
+    this.logger.warn(
+      `Permisos del usuario ${idUsuario} cambiados por usuario ${idActor ?? 'desconocido'}: quitados [${quitar.join(', ')}]`,
+    );
     return this.obtenerDeUsuario(idUsuario);
   }
 
@@ -127,10 +135,14 @@ export class PermisosService implements OnModuleInit {
     };
   }
 
-  async actualizarRol(nombre: RolNombre, permisos: string[]) {
+  async actualizarRol(nombre: RolNombre, permisos: string[], idActor?: number) {
     const invalidas = permisos.filter((p) => !CLAVES_PERMISOS.has(p));
     if (invalidas.length) {
       throw new BadRequestException(`Capacidades desconocidas: ${invalidas.join(', ')}`);
+    }
+    const noPermitidas = permisos.filter((p) => !rolPuedeRecibir(nombre, p));
+    if (noPermitidas.length) {
+      throw new BadRequestException(`El rol ${nombre} no puede recibir estas capacidades: ${noPermitidas.join(', ')}`);
     }
     const rol = await this.prisma.rol.findUnique({ where: { nombre } });
     if (!rol) throw new BadRequestException('Rol no encontrado');
@@ -140,6 +152,9 @@ export class PermisosService implements OnModuleInit {
       this.prisma.rolPermiso.createMany({ data: unicas.map((capacidad) => ({ idRol: rol.id, capacidad })) }),
     ]);
     await this.recargar();
+    this.logger.warn(
+      `Permisos del rol ${nombre} cambiados por usuario ${idActor ?? 'desconocido'}: [${unicas.join(', ')}]`,
+    );
     return { nombre, permisos: this.delRol(nombre) };
   }
 }

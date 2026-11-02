@@ -31,6 +31,11 @@ class FakePrisma {
     findUnique: async ({ where }: any) => this.categorias.get(where.id) ?? null,
   };
 
+  sede = {
+    findUnique: async ({ where }: any) =>
+      ({ 1: { id: 1, codigo: '77-1', estado: true }, 2: { id: 2, codigo: 'TOBERIN', estado: false } } as Record<number, any>)[where.id] ?? null,
+  };
+
   proveedor = {
     findUnique: async ({ where }: any) => this.proveedores.get(where.id) ?? null,
   };
@@ -106,7 +111,7 @@ function crearService(prisma: FakePrisma) {
 }
 
 function datosBase(overrides: Partial<DatosLoteExcel> = {}): DatosLoteExcel {
-  return { idProveedor: 1, fechaIngreso: '2026-09-28', ...overrides };
+  return { idProveedor: 1, idSede: 1, fechaIngreso: '2026-09-28', ...overrides };
 }
 
 describe('ExcelLoteActivosService.importar — carga masiva de inventario nuevo', () => {
@@ -125,6 +130,7 @@ describe('ExcelLoteActivosService.importar — carga masiva de inventario nuevo'
     expect(resultado.activos).toHaveLength(2);
     expect(resultado.lote.valorTotal).toBe(100000);
     expect(prisma.activosCreados.every((a) => a.idLoteCompra === resultado.lote.id)).toBe(true);
+    expect(prisma.activosCreados.every((a) => a.idSede === 1)).toBe(true);
     expect(prisma.historial).toHaveLength(2);
   });
 
@@ -255,5 +261,21 @@ describe('ExcelLoteActivosService.generarPlantilla', () => {
     expect(libro.SheetNames).toEqual(['Datos', 'Instrucciones']);
     const encabezado = XLSX.utils.sheet_to_json(libro.Sheets['Datos'], { header: 1 })[0];
     expect(encabezado).toEqual(['numero_activo', 'marca', 'modelo', 'serial', 'valor_unitario']);
+  });
+
+  it('exige una sede válida y activa: sin ella no se carga nada', async () => {
+    const prisma = new FakePrisma();
+    const service = crearService(prisma);
+    const buffer = construirBuffer([['DIA-100', 'LOGITECH', 'H390', '', 50000]]);
+
+    await expect(service.importar(buffer, datosBase({ idSede: 99 }), 1, 7)).rejects.toThrow(/sede #99 no existe/);
+    await expect(service.importar(buffer, datosBase({ idSede: 2 }), 1, 7)).rejects.toThrow(/desactivada/);
+    expect(prisma.activosCreados).toHaveLength(0);
+  });
+
+  it('la plantilla avisa que la sede se elige al subir el archivo', () => {
+    const libro = XLSX.read(crearService(new FakePrisma()).generarPlantilla(), { type: 'buffer' });
+    const texto = JSON.stringify(XLSX.utils.sheet_to_json(libro.Sheets['Instrucciones'], { header: 1 }));
+    expect(texto).toMatch(/SEDE/);
   });
 });

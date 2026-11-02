@@ -8,6 +8,7 @@ import {
   EstadoActivo,
   EstadoAsignacion,
   EstadoLaboral,
+  EvidenciaIdentificacion,
   LoteCompra,
   Prisma,
   TipoAsignacion,
@@ -19,11 +20,14 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { ConsecutivoOperacionService } from '../common/services/consecutivo-operacion.service';
 import { EmpleadosService } from '../empleados/empleados.service';
 import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
+import { aplicarReplaqueteoEnFila } from '../solicitudes/replaqueteo.util';
+import { CasosUnidadAjenaService } from '../casos-unidad-ajena/casos-unidad-ajena.service';
+import { IdentificacionesPendientesService } from '../identificaciones-pendientes/identificaciones-pendientes.service';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
 import { CambioDiademaDto } from './dto/cambio-diadema.dto';
 import { DevolucionDto } from './dto/devolucion.dto';
-import { AccionPendiente, ROLES_PLACA, permisosRequeridos } from './devolucion/devolucion.enums';
+import { AccionPendiente, MetodoConfirmacionIdentidad, ROLES_PLACA, permisosRequeridos } from './devolucion/devolucion.enums';
 import {
   AsignacionParaInforme,
   ChecklistDevolucionPersistido,
@@ -34,7 +38,11 @@ import {
   informeDesdeAsignacion,
 } from './devolucion/informe-devolucion';
 import { PREGUNTAS_DEVOLUCION } from './devolucion/preguntas-devolucion';
+import { cerrarPendienteDeReplaqueteo } from './devolucion/replaqueteo-devolucion';
 import { RespuestasDevolucion, normalizarRespuestasDevolucion, paraPersistir } from './devolucion/respuestas-devolucion';
+
+/** Largo mínimo de la observación del técnico cuando entregan una unidad distinta a la asignada. */
+const OBSERVACION_MINIMA_UNIDAD_AJENA = 10;
 
 /** Resultado de identificar qué unidad fue físicamente entregada en una devolución. */
 interface IdentidadRecibida {
@@ -43,6 +51,16 @@ interface IdentidadRecibida {
   // Solo tiene sentido cuando se devolvió sin placa: true = se confirmó que es la misma unidad,
   // false = no se pudo confirmar, null = no aplica (se entregó con placa).
   diademaIdentificada: boolean | null;
+  /**
+   * Solo cuando se confirmó por SERIAL: qué resultó de compararlo con el registrado. Es la diferencia
+   * entre una identidad VERIFICADA y una simplemente DECLARADA por el técnico.
+   *  - COINCIDE: el serial es el de la unidad asignada (identidad verificada).
+   *  - NO_VERIFICABLE: la unidad asignada no tiene serial cargado; se acepta lo declarado, y queda
+   *    anotado que no hubo con qué contrastarlo.
+   *  - OTRA_UNIDAD: el serial es el de otro activo registrado (la unidad recibida es esa).
+   *  - NO_COINCIDE: el registrado es otro y este serial no pertenece a nadie: no es la asignada.
+   */
+  verificacionSerial?: 'COINCIDE' | 'NO_VERIFICABLE' | 'OTRA_UNIDAD' | 'NO_COINCIDE';
 }
 
 /** Activo con las relaciones que asignar() necesita para validar y delegar. */
@@ -78,6 +96,8 @@ export class AsignacionesService {
     private readonly actasGeneradorService: ActasGeneradorService,
     private readonly solicitudesService: SolicitudesService,
     private readonly consecutivoOperacion: ConsecutivoOperacionService,
+    private readonly casosUnidadAjena: CasosUnidadAjenaService,
+    private readonly identificaciones: IdentificacionesPendientesService,
   ) {}
 
   // =========================================================================
@@ -431,6 +451,7 @@ export class AsignacionesService {
             clasificacion,
             estadoFinal: decision.estadoFinal,
             placaCoincide: identidad.placaCoincide,
+            verificacionSerial: identidad.verificacionSerial ?? null,
             idActivoRecibido: identidad.activoRecibido?.id ?? null,
             numeroActivoRecibido: identidad.activoRecibido?.numeroActivo ?? respuestas.numeroPlaca,
             funcional: respuestas.funcionalEfectivo,
@@ -602,6 +623,7 @@ export class AsignacionesService {
             clasificacion,
             estadoFinal: decision.estadoFinal,
             placaCoincide: identidad.placaCoincide,
+            verificacionSerial: identidad.verificacionSerial ?? null,
             idActivoRecibido: identidad.activoRecibido?.id ?? null,
             numeroActivoRecibido: identidad.activoRecibido?.numeroActivo ?? respuestas.numeroPlaca,
             funcional: respuestas.funcionalEfectivo,
@@ -740,6 +762,50 @@ export class AsignacionesService {
    * nada: solo lee. La coincidencia la decide SIEMPRE el backend comparando el identificador
    * recibido contra el activo asignado; ninguna respuesta del cliente puede alterarla.
    */
+  /**
+   * Reglas que valen siempre que la unidad recibida es de OTRO activo (se haya sabido por la placa o
+   * por el serial): la misma categoría, y la observación del técnico como constancia.
+   */
+  private validarUnidadAjena(activoRecibido: Activo, activoOriginal: Activo, respuestas: RespuestasDevolucion) {
+    if (activoRecibido.id === activoOriginal.id) return;
+    // Una unidad de otra categoría (p. ej. un monitor) no es una "diadema diferente": es un dato
+    // equivocado, y tratarlo como devolución irregular generaría descuento y baja injustos.
+    if (activoRecibido.idCategoriaActivo !== activoOriginal.idCategoriaActivo) {
+      throw new BadRequestException(
+        `La unidad recibida (${activoRecibido.numeroActivo}) pertenece a un activo de otra categoría; no puede entregarse en lugar de "${activoOriginal.numeroActivo}". Verifica los datos.`,
+      );
+    }
+    // La entrega de una unidad ajena genera descuento y baja: debe quedar escrito por qué.
+    if ((respuestas.observacionesDevolucion?.length ?? 0) < OBSERVACION_MINIMA_UNIDAD_AJENA) {
+      throw new BadRequestException(
+        `La unidad recibida (${activoRecibido.numeroActivo}) no es la asignada (${activoOriginal.numeroActivo}): ` +
+          `"observacionesDevolucion" es obligatoria (mínimo ${OBSERVACION_MINIMA_UNIDAD_AJENA} caracteres) para dejar constancia.`,
+      );
+    }
+  }
+
+  /** Compara el serial leído con el inventario (sin distinguir mayúsculas ni espacios de los bordes). */
+  private async verificarPorSerial(activoOriginal: Activo, respuestas: RespuestasDevolucion): Promise<IdentidadRecibida> {
+    const serial = (respuestas.serialRecibido ?? '').trim();
+    const dueno = serial
+      ? await this.prisma.activo.findFirst({ where: { serial: { equals: serial, mode: 'insensitive' } } })
+      : null;
+
+    if (dueno && dueno.id === activoOriginal.id) {
+      return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true, verificacionSerial: 'COINCIDE' };
+    }
+    if (dueno) {
+      // El serial es de otro activo registrado: la unidad que llegó es esa, no la asignada.
+      this.validarUnidadAjena(dueno, activoOriginal, respuestas);
+      return { activoRecibido: dueno, placaCoincide: false, diademaIdentificada: null, verificacionSerial: 'OTRA_UNIDAD' };
+    }
+    if (activoOriginal.serial) {
+      // La asignada tiene otro serial y este no es de nadie: contradice lo que el técnico confirmó.
+      return { activoRecibido: null, placaCoincide: false, diademaIdentificada: false, verificacionSerial: 'NO_COINCIDE' };
+    }
+    return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true, verificacionSerial: 'NO_VERIFICABLE' };
+  }
+
   private async identificarUnidadRecibida(
     activoOriginal: Activo,
     respuestas: RespuestasDevolucion,
@@ -749,6 +815,10 @@ export class AsignacionesService {
       // explícitamente por un método declarado (serial, inspección u otro autorizado) — la
       // marca/modelo por sí solos NUNCA son suficientes.
       if (respuestas.identidadConfirmada) {
+        // Confirmar "por serial" no es una afirmación: se contrasta con el inventario.
+        if (respuestas.metodoConfirmacion === MetodoConfirmacionIdentidad.SERIAL) {
+          return this.verificarPorSerial(activoOriginal, respuestas);
+        }
         return { activoRecibido: activoOriginal, placaCoincide: false, diademaIdentificada: true };
       }
       return { activoRecibido: null, placaCoincide: false, diademaIdentificada: false };
@@ -765,6 +835,8 @@ export class AsignacionesService {
     if (!activoRecibido) {
       throw new BadRequestException(`No existe ningún activo registrado con la placa "${respuestas.numeroPlaca}".`);
     }
+
+    this.validarUnidadAjena(activoRecibido, activoOriginal, respuestas);
 
     return {
       activoRecibido,
@@ -805,7 +877,11 @@ export class AsignacionesService {
           if (!ROLES_PLACA.includes(rolUsuario)) {
             throw new ForbiddenException('Solo ADMIN_ACTIVOS_TI puede registrar o modificar una placa.');
           }
-          await this.aplicarReplaqueteoEnLaMismaFila(tx, activoOriginal, respuestas.nuevaPlaca, usuarioId, operacion.codigoOperacion);
+          await this.aplicarReplaqueteoEnLaMismaFila(tx, activoOriginal, EstadoActivo.ASIGNADO, respuestas.nuevaPlaca, usuarioId, {
+            idAsignacion: asignacion.id,
+            tipoMovimiento,
+            codigoOperacion: operacion.codigoOperacion,
+          });
           return {
             clasificacion: ClasificacionMovimiento.DEVOLUCION_OK,
             solicitudesGeneradas: [],
@@ -820,6 +896,15 @@ export class AsignacionesService {
         // (PATCH /asignaciones/:id/replaquetear). No genera Solicitudes: no hay baja ni descuento.
         const estadoEnRevision = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.EN_REVISION } });
         await tx.activo.update({ where: { id: activoOriginal.id }, data: { idEstado: estadoEnRevision.id } });
+        // La espera de la placa del área queda como una solicitud REPLAQUETEO, igual que la baja:
+        // ADMIN_ACTIVOS_TI la aprueba con la placa (nueva o la misma) cuando el área la entregue.
+        const solicitudReplaqueteo = await this.solicitudesService.crearReplaqueteoPendienteTx(tx, {
+          idActivo: activoOriginal.id,
+          idUsuario: usuarioId,
+          placaAnterior: activoOriginal.numeroActivo,
+          motivo: `Devuelta sin placa, identidad confirmada (${respuestas.metodoConfirmacion}) y funcional: queda pendiente la placa del área encargada.`,
+          idAsignacionOrigen: asignacion.id,
+        });
         await tx.historialActivo.create({
           data: {
             idActivo: activoOriginal.id,
@@ -832,12 +917,13 @@ export class AsignacionesService {
               motivo: 'Sin placa visible, identidad confirmada y unidad funcional: queda pendiente que ADMIN_ACTIVOS_TI registre la nueva placa.',
               metodoConfirmacion: respuestas.metodoConfirmacion,
               accionesPendientes: [AccionPendiente.REGISTRAR_NUEVA_PLACA],
+              idSolicitudReplaqueteo: solicitudReplaqueteo.id,
             },
           },
         });
         return {
           clasificacion: ClasificacionMovimiento.SIN_PLACA_CONFIRMADA,
-          solicitudesGeneradas: [],
+          solicitudesGeneradas: [solicitudReplaqueteo],
           estadoFinal: EstadoActivo.EN_REVISION,
           accionesPendientes: [AccionPendiente.REGISTRAR_NUEVA_PLACA],
           placaCambiada: null,
@@ -913,6 +999,47 @@ export class AsignacionesService {
       clasificacion = ClasificacionMovimiento.DIADEMA_DIFERENTE;
     }
 
+    // Llegó sin placa y no se pudo confirmar cuál es: no hay evidencia de pérdida ni de culpa, solo de
+    // que no se sabe. Se deja la identificación pendiente (con lo observado, para compararla después)
+    // y la unidad asignada en revisión; la baja y el descuento solo proceden si la validación
+    // descarta que sea la asignada. Antes se generaban solos.
+    if (clasificacion === ClasificacionMovimiento.SIN_PLACA_NO_IDENTIFICADA) {
+      const identificacion = await this.identificaciones.abrirTx(tx, {
+        idAsignacionOrigen: asignacion.id,
+        activoEsperado: activoOriginal,
+        idEmpleadoEntrega: asignacion.idEmpleado,
+        descripcion: respuestas.descripcionUnidadRecibida ?? null,
+        serialObservado: respuestas.serialRecibido ?? null,
+        observacionTecnico: respuestas.observacionesDevolucion,
+        evidencia:
+          identidad.verificacionSerial === 'NO_COINCIDE' ? EvidenciaIdentificacion.SERIAL_NO_COINCIDE : EvidenciaIdentificacion.NO_CONCLUYENTE,
+        usuarioId,
+        codigoOperacion: operacion.codigoOperacion,
+      });
+      await tx.historialActivo.create({
+        data: {
+          idActivo: activoOriginal.id,
+          idUsuario: usuarioId,
+          accion: 'DEVOLUCION_IRREGULAR_EN_REVISION',
+          tipoMovimiento,
+          codigoOperacion: operacion.codigoOperacion,
+          detalles: {
+            codigoOperacion: operacion.codigoOperacion,
+            clasificacion,
+            idIdentificacion: identificacion.id,
+            verificacionSerial: identidad.verificacionSerial ?? null,
+          },
+        },
+      });
+      return {
+        clasificacion,
+        solicitudesGeneradas: [],
+        estadoFinal: EstadoActivo.EN_REVISION,
+        accionesPendientes: [AccionPendiente.VALIDAR_IDENTIDAD],
+        placaCambiada: null,
+      };
+    }
+
     // El motivo de las Solicitudes es la misma observación que verá el acta: sale de las respuestas.
     const motivoBase = generarObservaciones(paraPersistir(respuestas), {
       placaEsperada: activoOriginal.numeroActivo,
@@ -921,6 +1048,10 @@ export class AsignacionesService {
       placaNueva: null,
       decision: { resultado: clasificacion, estadoFinal: EstadoActivo.EN_REVISION, accionesPendientes: [] },
     });
+
+    // Si entregó la unidad de otro, el caso de revisión debe resolverse antes de que la baja y el
+    // descuento puedan aprobarse; por eso ni siquiera un administrador las deja aprobadas de entrada.
+    const esUnidadAjena = Boolean(activoRecibido && !placaCoincide && diademaIdentificada !== true);
 
     const solicitudBaja = await this.solicitudesService.crearParaTx(
       tx,
@@ -932,6 +1063,7 @@ export class AsignacionesService {
         idAsignacionOrigen: asignacion.id,
       },
       rolUsuario,
+      { esperarCaso: esUnidadAjena },
     );
     const solicitudDescuento = await this.solicitudesService.crearParaTx(
       tx,
@@ -943,6 +1075,7 @@ export class AsignacionesService {
         idAsignacionOrigen: asignacion.id,
       },
       rolUsuario,
+      { esperarCaso: esUnidadAjena },
     );
     const solicitudesGeneradas = [solicitudBaja, solicitudDescuento];
 
@@ -969,6 +1102,17 @@ export class AsignacionesService {
     // a la original en la trazabilidad), salvo que ya esté dada de baja (irreversible: no se toca)
     // o que tenga otra asignación abierta (anomalía que exige revisión manual).
     if (activoRecibido && !placaCoincide && diademaIdentificada !== true) {
+      // Primero el caso: guarda el estado y el titular de la unidad recibida tal como llegó, antes
+      // de que registrarActivoRecibidoDiferente() la pase a revisión.
+      await this.casosUnidadAjena.abrirTx(tx, {
+        idAsignacionOrigen: asignacion.id,
+        idEmpleadoEntrega: asignacion.idEmpleado,
+        activoAsignado: activoOriginal,
+        activoRecibido,
+        usuarioId,
+        observacion: respuestas.observacionesDevolucion ?? '',
+        codigoOperacion: operacion.codigoOperacion,
+      });
       await this.registrarActivoRecibidoDiferente(
         tx,
         activoRecibido,
@@ -1023,39 +1167,32 @@ export class AsignacionesService {
       throw new BadRequestException('La devolución no tiene el registro de inspección esperado; no se puede completar el replaquetado.');
     }
 
+    // Si la devolución ya abrió su solicitud REPLAQUETEO (lo normal), el atajo del administrador la
+    // aprueba: así no queda una solicitud pendiente de una unidad que ya tiene placa.
+    const pendiente = await this.solicitudesService.buscarReplaqueteoPendienteDeAsignacion(asignacionId);
+    if (pendiente) {
+      await this.solicitudesService.aprobar(pendiente.id, usuarioId, {
+        placa,
+        observacionesRespuesta: 'Placa registrada desde la devolución.',
+      });
+      return this.obtenerInformeDevolucion(asignacionId);
+    }
+
+    // Devoluciones anteriores a la solicitud automática: no hay solicitud abierta, se registra y se
+    // aplica directo (el atajo deja igualmente una solicitud ya aprobada).
     await this.prisma.$transaction(async (tx) => {
-      // Se reclama la devolución con un update condicional: dos administradores registrando placas
-      // distintas a la vez no pueden ganar los dos.
-      const reclamada = await tx.asignacion.updateMany({
-        where: { id: asignacionId, placaNueva: null },
-        data: { placaAnterior: asignacion.activo.numeroActivo, placaNueva: placa, idUsuarioPlaca: usuarioId, fechaCambioPlaca: new Date() },
+      await this.aplicarReplaqueteoEnLaMismaFila(tx, asignacion.activo, asignacion.activo.estado.nombreEstado, placa, usuarioId, {
+        idAsignacion: asignacionId,
+        tipoMovimiento: TipoMovimiento.DEVOLUCION,
+        codigoOperacion: asignacion.codigoOperacion,
       });
-      if (reclamada.count === 0) throw new BadRequestException('Esta devolución ya fue replaquetada.');
-
-      await this.aplicarReplaqueteoEnLaMismaFila(tx, asignacion.activo, placa, usuarioId, asignacion.codigoOperacion);
-
-      const decisionBase = {
-        resultado: checklist.decision.resultado,
-        estadoFinal: EstadoActivo.DISPONIBLE,
-        accionesPendientes: [] as AccionPendiente[],
-      };
-      const decision: DecisionDevolucion = {
-        ...decisionBase,
-        observacionesGeneradas: generarObservaciones(checklist.respuestas, {
-          placaEsperada: asignacion.activo.numeroActivo,
-          placaRecibida: checklist.respuestas.numeroPlaca,
-          placaCoincide: false,
-          placaNueva: placa,
-          decision: decisionBase,
-        }),
-      };
-      await tx.asignacion.update({
-        where: { id: asignacionId },
-        data: {
-          checklistDevolucion: { ...checklist, decision } as unknown as Prisma.InputJsonValue,
-          observacionesDevolucion: decision.observacionesGeneradas,
-        },
+      const cerrada = await cerrarPendienteDeReplaqueteo(tx, {
+        asignacionId,
+        placaAnterior: asignacion.activo.numeroActivo,
+        placa,
+        usuarioId,
       });
+      if (!cerrada) throw new BadRequestException('Esta devolución ya fue replaquetada.');
     });
 
     return this.obtenerInformeDevolucion(asignacionId);
@@ -1132,12 +1269,31 @@ export class AsignacionesService {
 
     const asignacionAbiertaAjena = await tx.asignacion.findFirst({
       where: { idActivo: activoRecibido.id, fechaDevolucion: null },
+      include: { empleado: true },
     });
     if (asignacionAbiertaAjena) {
-      throw new BadRequestException(
-        `La placa "${activoRecibido.numeroActivo}" entregada corresponde a un activo con una asignación abierta ` +
-          `(asignación #${asignacionAbiertaAjena.id}). Esto es una anomalía que requiere revisión manual antes de continuar.`,
-      );
+      // La unidad sigue asignada a otro empleado: su asignación y su estado NO se tocan (el titular
+      // se conserva hasta que una persona autorizada decida). Antes esto lanzaba un 400 y revertía
+      // la devolución completa, dejando sin evidencia la entrega equivocada.
+      await tx.historialActivo.create({
+        data: {
+          idActivo: activoRecibido.id,
+          idUsuario: usuarioId,
+          accion: 'RECIBIDA_EN_DEVOLUCION_AJENA',
+          tipoMovimiento,
+          codigoOperacion,
+          detalles: {
+            idAsignacionOrigen,
+            codigoOperacion,
+            sigueAsignada: true,
+            idAsignacionTitular: asignacionAbiertaAjena.id,
+            idEmpleadoTitular: asignacionAbiertaAjena.idEmpleado,
+            nombreEmpleadoTitular: asignacionAbiertaAjena.empleado?.nombre ?? null,
+            nota: 'Unidad entregada por otro empleado mientras sigue asignada a su titular; requiere revisión.',
+          },
+        },
+      });
+      return;
     }
 
     const estadoEnRevision = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.EN_REVISION } });
@@ -1172,38 +1328,37 @@ export class AsignacionesService {
 
   /**
    * Replaqueteo de una unidad que NUNCA fue dada de baja (ej. devuelta sin placa, confirmada,
-   * funcional): se renombra numeroActivo en la MISMA fila y pasa a DISPONIBLE. Distinto del
-   * replaqueteo por reaparición (ver DiademasService.reaparicion()), que sí requiere fila nueva
-   * porque parte de una unidad ya DADO_DE_BAJA (irreversible).
+   * funcional): se aplica sobre la MISMA fila y pasa a DISPONIBLE. Usa la misma lógica que la
+   * aprobación de una Solicitud REPLAQUETEO (`aplicarReplaqueteoEnFila`) y deja el mismo registro
+   * de solicitud, ya aprobada: aquí quien lo hace es el propio ADMIN_ACTIVOS_TI, que ya tiene la
+   * placa. La placa puede ser nueva o la misma.
    */
   private async aplicarReplaqueteoEnLaMismaFila(
     tx: Prisma.TransactionClient,
     activo: Activo,
+    estadoActual: EstadoActivo,
     nuevaPlaca: string,
     usuarioId: number,
-    codigoOperacion: string | null,
+    contexto: { idAsignacion: number; tipoMovimiento: TipoMovimiento; codigoOperacion: string | null },
   ) {
-    const yaExiste = await tx.activo.findUnique({ where: { numeroActivo: nuevaPlaca } });
-    if (yaExiste) {
-      throw new BadRequestException(`La placa "${nuevaPlaca}" ya está en uso por otro activo.`);
-    }
-
-    const estadoDisponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
-    const placaAnterior = activo.numeroActivo;
-    await tx.activo.update({
-      where: { id: activo.id },
-      data: { numeroActivo: nuevaPlaca, idEstado: estadoDisponible.id },
+    const motivo = 'Devuelta sin placa, confirmada y funcional';
+    const solicitud = await this.solicitudesService.registrarReplaqueteoAprobadoTx(tx, {
+      idActivo: activo.id,
+      idUsuario: usuarioId,
+      placaAnterior: activo.numeroActivo,
+      placaNueva: nuevaPlaca,
+      motivo,
+      idAsignacionOrigen: contexto.idAsignacion,
     });
-
-    await tx.historialActivo.create({
-      data: {
-        idActivo: activo.id,
-        idUsuario: usuarioId,
-        accion: 'REPLAQUETEO',
-        tipoMovimiento: TipoMovimiento.DEVOLUCION,
-        codigoOperacion,
-        detalles: { placaAnterior, placaNueva: nuevaPlaca, codigoOperacion, motivo: 'Devuelta sin placa, confirmada y funcional' },
-      },
+    await aplicarReplaqueteoEnFila(tx, {
+      idActivo: activo.id,
+      placaActual: activo.numeroActivo,
+      estadoActual,
+      placa: nuevaPlaca,
+      usuarioId,
+      idSolicitud: solicitud.id,
+      motivo,
+      desdeDevolucion: { tipoMovimiento: contexto.tipoMovimiento, codigoOperacion: contexto.codigoOperacion },
     });
   }
 
@@ -1411,8 +1566,10 @@ export class AsignacionesService {
 
   private async leerFirmaBase64(rutaRelativa: string): Promise<string | undefined> {
     try {
-      const storagePath = process.env.ACTAS_STORAGE_PATH || './storage';
-      const rutaAbsoluta = path.resolve(storagePath, rutaRelativa);
+      const raiz = path.resolve(process.env.ACTAS_STORAGE_PATH || './storage');
+      const rutaAbsoluta = path.resolve(raiz, rutaRelativa);
+      // La ruta sale de la BD, pero se confina igual que en StorageService.resolverRutaAbsoluta.
+      if (!rutaAbsoluta.startsWith(raiz + path.sep)) return undefined;
       const buffer = await fs.readFile(rutaAbsoluta);
       const ext = rutaRelativa.endsWith('.png') ? 'png' : 'jpeg';
       return `data:image/${ext};base64,${buffer.toString('base64')}`;

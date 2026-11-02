@@ -33,8 +33,9 @@ export class PermisosController {
   actualizar(
     @Param('nombre', new ParseEnumPipe(RolNombre)) nombre: RolNombre,
     @Body() dto: ActualizarPermisosDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.permisosService.actualizarRol(nombre, dto.permisos);
+    return this.permisosService.actualizarRol(nombre, dto.permisos, user.id);
   }
 
   /** Opciones del rol del usuario, marcadas según lo que ese usuario tiene hoy. */
@@ -46,7 +47,11 @@ export class PermisosController {
 
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Put('usuarios/:id')
-  actualizarUsuario(@Param('id', ParseIntPipe) id: number, @Body() dto: ActualizarPermisosDto) {
-    return this.permisosService.actualizarUsuario(id, dto.permisos);
+  actualizarUsuario(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarPermisosDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.permisosService.actualizarUsuario(id, dto.permisos, user.id);
   }
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { PaginacionQueryDto } from '../../common/pagination/paginacion.dto';
@@ -6,7 +6,6 @@ import { LIMITE_DEFECTO } from '../../common/pagination/paginacion.util';
 import { paginarListas } from '../../common/pagination/paginar-listas.util';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
-import { CreateEmpleadoDto } from './dto/create-empleado.dto';
 import { EmployeeSearchDto } from './dto/employee-search.dto';
 import { EmpleadosService } from './empleados.service';
 import { SqlServerEmpleadosService } from './integrations/sql-server-empleados.service';
@@ -35,26 +34,20 @@ export class EmpleadosController {
     return this.empleadosService.buscar(dto);
   }
 
-  // Alta manual, útil para pruebas mientras se define la conexión real al cubo de RRHH.
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('EMPLEADOS_CREAR')
-  @Post()
-  create(@Body() dto: CreateEmpleadoDto) {
-    return this.empleadosService.create(dto);
-  }
-
-  // Lee el cubo SQL Server, compara y actualiza empleados, detecta retiros y cruza los
+  // No hay alta manual de empleados: la única forma de que entren es esta sincronización con la base
+  // de datos de empleados. Lee esa base, compara y actualiza empleados, detecta retiros y cruza los
   // retirados con sus diademas para proponer casos de posible descuento.
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Post('sincronizar')
   async sincronizar() {
     const sincronizacionCubo = await this.sqlServerEmpleadosService.sincronizarDesdeSqlServer();
     const analisisDescuentos = await this.revisarDescuentosService.analizarCasosDescuento();
+    // La clave sigue llamándose sincronizacionCubo: es contrato con el frontend (ver API_FRONTEND.md).
     return { sincronizacionCubo, analisisDescuentos };
   }
 
   // Re-corre solo el cruce empleados-retirados/diademas contra lo que ya hay en BD,
-  // sin volver a leer el Excel (útil si cambiaste las palabras clave de clasificación).
+  // sin volver a leer la base de empleados (útil si cambiaste las palabras clave de clasificación).
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('DESCUENTOS_VER_ANALISIS')
   @Get('casos-descuento')

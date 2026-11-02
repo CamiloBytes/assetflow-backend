@@ -140,6 +140,8 @@ function crearService(prisma: FakePrisma, empleadosServiceMock: any = {}) {
     {
       generarParaTx: jest.fn(async () => 'MOV-2026-000001'),
     } as any, // ConsecutivoOperacionService: asignar() solo pide el código, no lo usa para decidir
+    {} as any, // CasosUnidadAjenaService: no lo usa asignar()
+    {} as any, // IdentificacionesPendientesService: no lo usa asignar()
   );
 }
 

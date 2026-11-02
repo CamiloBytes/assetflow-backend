@@ -96,6 +96,7 @@ const ETIQUETA_ESTADO_FINAL: Record<EstadoActivo, string> = {
 
 const ETIQUETA_ACCION: Record<AccionPendiente, string> = {
   [AccionPendiente.REGISTRAR_NUEVA_PLACA]: 'registrar la nueva placa (replaquetado)',
+  [AccionPendiente.VALIDAR_IDENTIDAD]: 'validar la identidad de la unidad recibida (sin placa)',
 };
 
 function listar(valores: string[]): string {
@@ -165,6 +166,8 @@ export function generarObservaciones(r: RespuestasPersistidas, ctx: ContextoObse
       frases.push(`La identidad de la unidad se confirmó por otro medio (${ETIQUETA_METODO[r.metodoConfirmacion]}${obs}).`);
     } else {
       frases.push('No fue posible confirmar la identidad de la unidad.');
+      if (r.descripcionUnidadRecibida) frases.push(`Descripción de la unidad recibida: ${r.descripcionUnidadRecibida}.`);
+      if (r.serialRecibido) frases.push(`Serial visible: ${r.serialRecibido}.`);
     }
   }
 

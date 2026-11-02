@@ -4,7 +4,8 @@ import { EstadoLaboral, Prisma } from '@prisma/client';
 import sql from 'mssql';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { EmpleadosService } from '../empleados.service';
-import { EmpleadoCubo, FuenteEmpleadoSqlServer, ResumenSincronizacionCubo } from '../types';
+import { OBJETO_SQL_EMPLEADOS_DEFECTO, normalizarObjetoSql } from './objeto-sql.util';
+import { EmpleadoFuente, FuenteEmpleadoSqlServer, ResumenSincronizacion } from '../types';
 
 function limpiar(valor: unknown): string {
   return (valor ?? '').toString().trim();
@@ -15,7 +16,7 @@ function limpiarONull(valor: unknown): string | null {
   return v ? v : null;
 }
 
-// El cubo no tiene una "identificacion" 100% consistente entre fuentes (ceros a la izquierda
+// La fuente no tiene una "identificacion" 100% consistente entre fuentes (ceros a la izquierda
 // distintos según el sistema de origen); se normaliza SOLO para matchear, nunca para guardar.
 function normalizarIdentificacion(valor: string): string {
   const soloDigitos = valor.replace(/\D/g, '');
@@ -23,9 +24,9 @@ function normalizarIdentificacion(valor: string): string {
   return sinCeros || soloDigitos || valor.trim().toUpperCase();
 }
 
-// Fechas del cubo vienen como texto "M/D/YY". "1/1/80" es un valor centinela de "sin fecha"
+// Las fechas de la fuente vienen como texto "M/D/YY". "1/1/80" es un valor centinela de "sin fecha"
 // usado por el sistema de origen, no una fecha real.
-function parseFechaCubo(valor: unknown): Date | null {
+function parseFechaFuente(valor: unknown): Date | null {
   if (valor instanceof Date) return Number.isNaN(valor.getTime()) ? null : valor;
   const texto = limpiar(valor);
   const m = texto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
@@ -56,14 +57,18 @@ export class SqlServerEmpleadosService {
     private readonly empleadosService: EmpleadosService,
   ) {}
 
-  private async leerCuboSqlServer(): Promise<FuenteEmpleadoSqlServer[]> {
+  private objetoEmpleados(): string {
+    return normalizarObjetoSql(this.config.get<string>('RRHH_SQL_OBJETO') ?? OBJETO_SQL_EMPLEADOS_DEFECTO);
+  }
+
+  private async leerEmpleadosSqlServer(): Promise<FuenteEmpleadoSqlServer[]> {
     const server = this.config.get<string>('RRHH_SQL_SERVER');
     const database = this.config.get<string>('RRHH_SQL_DATABASE');
     const user = this.config.get<string>('RRHH_SQL_USER');
     const password = this.config.get<string>('RRHH_SQL_PASSWORD');
     if (!server || !database || !user || !password) {
       throw new BadRequestException(
-        'Falta configurar RRHH_SQL_SERVER, RRHH_SQL_DATABASE, RRHH_SQL_USER y RRHH_SQL_PASSWORD para leer el cubo SQL Server.',
+        'Falta configurar RRHH_SQL_SERVER, RRHH_SQL_DATABASE, RRHH_SQL_USER y RRHH_SQL_PASSWORD para leer la base de datos de empleados.',
       );
     }
 
@@ -89,7 +94,7 @@ export class SqlServerEmpleadosService {
           [Area],
           [Centro Costo],
           [Linea Servicio]
-        FROM [assesflow].[vw_employees_app_assesflow]
+        FROM ${this.objetoEmpleados()}
       `);
       return resultado.recordset;
     } finally {
@@ -111,9 +116,9 @@ export class SqlServerEmpleadosService {
     filas: FuenteEmpleadoSqlServer[],
     origen: string,
     totalFilas: number,
-  ): Promise<ResumenSincronizacionCubo> {
+  ): Promise<ResumenSincronizacion> {
     const inconsistencias: string[] = [];
-    const registros: EmpleadoCubo[] = [];
+    const registros: EmpleadoFuente[] = [];
     const vistasEnArchivo = new Set<string>();
 
     filas.forEach((fila, i) => {
@@ -144,13 +149,13 @@ export class SqlServerEmpleadosService {
         centroCosto: limpiarONull(fila['Centro Costo']),
         lineaServicio: limpiarONull(fila['Linea Servicio']),
         estadoLaboral,
-        fechaRetiro: parseFechaCubo(fila.FechaRetiro),
-        fechaContratacion: parseFechaCubo(fila.FechaIngreso),
+        fechaRetiro: parseFechaFuente(fila.FechaRetiro),
+        fechaContratacion: parseFechaFuente(fila.FechaIngreso),
       });
     });
 
     // Últimas filas ganan si la identificacion se repite dentro del mismo archivo.
-    const porIdentificacion = new Map<string, EmpleadoCubo>();
+    const porIdentificacion = new Map<string, EmpleadoFuente>();
     for (const r of registros) porIdentificacion.set(normalizarIdentificacion(r.identificacion), r);
 
     const existentes = await this.prisma.empleado.findMany({
@@ -241,7 +246,7 @@ export class SqlServerEmpleadosService {
       await Promise.all(lote.map((u) => this.prisma.empleado.update({ where: { id: u.id }, data: u.data })));
     }
 
-    const resumen: ResumenSincronizacionCubo = {
+    const resumen: ResumenSincronizacion = {
       origen,
       totalFilas,
       nuevos: aCrear.length,
@@ -254,7 +259,7 @@ export class SqlServerEmpleadosService {
     };
 
     this.logger.log(
-      `Cubo sincronizado: ${resumen.nuevos} nuevos, ${resumen.actualizados} actualizados (${resumen.retirados} retiros detectados), ${resumen.sinCambios} sin cambios, ${inconsistencias.length} inconsistencias.`,
+      `Empleados sincronizados: ${resumen.nuevos} nuevos, ${resumen.actualizados} actualizados (${resumen.retirados} retiros detectados), ${resumen.sinCambios} sin cambios, ${inconsistencias.length} inconsistencias.`,
     );
 
     const detectados = await this.empleadosService.detectarContratacionesTemporales();
@@ -264,11 +269,11 @@ export class SqlServerEmpleadosService {
     return resumen;
   }
 
-  async sincronizarDesdeSqlServer(): Promise<ResumenSincronizacionCubo> {
-    const filas = await this.leerCuboSqlServer();
+  async sincronizarDesdeSqlServer(): Promise<ResumenSincronizacion> {
+    const filas = await this.leerEmpleadosSqlServer();
     return this.sincronizarRegistros(
       filas,
-      `sqlserver://${this.config.get<string>('RRHH_SQL_SERVER')}/${this.config.get<string>('RRHH_SQL_DATABASE')}/assesflow.vw_employees_app_assesflow`,
+      `sqlserver://${this.config.get<string>('RRHH_SQL_SERVER')}/${this.config.get<string>('RRHH_SQL_DATABASE')}/${this.objetoEmpleados()}`,
       filas.length,
     );
   }

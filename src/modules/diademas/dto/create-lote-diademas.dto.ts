@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -51,6 +52,12 @@ export class CreateLoteDiademasDto {
   @IsInt()
   @Type(() => Number)
   idTipoActivo: number;
+
+  // Sede donde quedan los activos (id de GET /sedes: 77-1, 77-2 o TOBERIN). Se elige de la lista.
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  idSede: number;
 
   @IsArray()
   @ArrayMinSize(1)

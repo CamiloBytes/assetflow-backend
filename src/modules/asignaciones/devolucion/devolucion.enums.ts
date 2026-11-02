@@ -27,6 +27,8 @@ export enum MetodoConfirmacionIdentidad {
 /** Acciones que quedan abiertas después de procesar una devolución. */
 export enum AccionPendiente {
   REGISTRAR_NUEVA_PLACA = 'REGISTRAR_NUEVA_PLACA',
+  /** Llegó sin placa y no se pudo confirmar cuál unidad es: alguien debe validarlo. */
+  VALIDAR_IDENTIDAD = 'VALIDAR_IDENTIDAD',
 }
 
 /**
@@ -36,6 +38,7 @@ export enum AccionPendiente {
  */
 export const ROLES_POR_ACCION: Record<AccionPendiente, RolNombre[]> = {
   [AccionPendiente.REGISTRAR_NUEVA_PLACA]: [RolNombre.ADMIN_ACTIVOS_TI],
+  [AccionPendiente.VALIDAR_IDENTIDAD]: [RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI],
 };
 
 /** Roles que pueden registrar/modificar una placa (replaquetado). TECNICO y TECNICO_II NO. */

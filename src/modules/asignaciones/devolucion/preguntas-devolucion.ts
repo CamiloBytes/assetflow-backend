@@ -216,6 +216,37 @@ export const PREGUNTAS_DEVOLUCION: Pregunta[] = [
     obligatoria: true,
   },
   {
+    id: 'serialRecibido',
+    texto: 'Serial de la unidad recibida',
+    tipo: 'TEXTO',
+    visibleSi: [[{ campo: 'metodoConfirmacion', es: MetodoConfirmacionIdentidad.SERIAL }]],
+    obligatoria: true,
+  },
+  {
+    id: 'descripcionUnidadRecibida',
+    texto: 'Describe la unidad que llegó (marca, modelo, color, señas particulares)',
+    tipo: 'TEXTO',
+    visibleSi: [
+      [
+        { campo: 'placaVisible', es: false },
+        { campo: 'identidadConfirmada', es: false },
+      ],
+    ],
+    obligatoria: true,
+  },
+  {
+    id: 'serialObservado',
+    texto: 'Serial visible de la unidad, si lo tiene (opcional)',
+    tipo: 'TEXTO',
+    visibleSi: [
+      [
+        { campo: 'placaVisible', es: false },
+        { campo: 'identidadConfirmada', es: false },
+      ],
+    ],
+    obligatoria: false,
+  },
+  {
     id: 'nuevaPlaca',
     texto: 'Nueva placa (replaquetado)',
     tipo: 'TEXTO',
