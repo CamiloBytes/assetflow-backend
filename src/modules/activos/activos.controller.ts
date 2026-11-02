@@ -34,12 +34,14 @@ export class ActivosController {
     @Query('modelo') modelo?: string,
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
     return this.activosService.findAll(
-      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       { page: page ? Number(page) || undefined : undefined, limit: limit ? Number(limit) || undefined : undefined },
     );
   }
@@ -58,10 +60,12 @@ export class ActivosController {
     @Query('modelo') modelo?: string,
     @Query('idLoteCompra') idLoteCompra?: string,
     @Query('idLoteCarga') idLoteCarga?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('q') q?: string,
   ) {
     return this.activosService.estadisticas(
-      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, q }),
+      this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       agruparPor === 'tipoActivo' ? 'tipoActivo' : 'estado',
     );
   }
@@ -117,7 +121,7 @@ export class ActivosController {
   @Post('carga-historica')
   importarHistorico(@Body() dto: ImportarHistoricoDto) {
     this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/carga-historica');
-    return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo);
+    return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo, dto.idSede);
   }
 
   private rechazarSiEsDiadema(idCategoriaActivo: number, endpointSugerido: string): void {
@@ -135,6 +139,8 @@ export class ActivosController {
     modelo?: string;
     idLoteCompra?: string;
     idLoteCarga?: string;
+    idSede?: string;
+    sinSede?: string;
     q?: string;
   }): FiltrosActivo {
     return {
@@ -146,6 +152,8 @@ export class ActivosController {
       modelo: raw.modelo,
       idLoteCompra: raw.idLoteCompra ? Number(raw.idLoteCompra) : undefined,
       idLoteCarga: raw.idLoteCarga ? Number(raw.idLoteCarga) : undefined,
+      idSede: raw.idSede ? Number(raw.idSede) || undefined : undefined,
+      sinSede: raw.sinSede === 'true' ? true : undefined,
       q: raw.q,
     };
   }

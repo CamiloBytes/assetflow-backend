@@ -10,6 +10,10 @@ class FakePrisma {
   historial: any[] = [];
   falloP2002 = false;
 
+  sede = {
+    findUnique: async ({ where }: any) => ({ 1: { id: 1, codigo: '77-1', estado: true }, 2: { id: 2, codigo: '77-2', estado: true } } as Record<number, any>)[where.id] ?? null,
+  };
+
   activo = {
     findUnique: async ({ where }: any) =>
       where.numeroActivo !== undefined
@@ -28,7 +32,8 @@ class FakePrisma {
       if (this.falloP2002) {
         throw new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' });
       }
-      const actualizado = { ...this.activos.get(where.id), ...data };
+      const { sede, ...resto } = data;
+      const actualizado = { ...this.activos.get(where.id), ...resto, ...(sede?.connect ? { idSede: sede.connect.id } : {}) };
       this.activos.set(where.id, actualizado);
       return actualizado;
     },
@@ -134,5 +139,23 @@ describe('ActivosService.corregir', () => {
   it('traduce un P2002 por carrera a 400 en vez de 500', async () => {
     prisma.falloP2002 = true;
     await expect(service.corregir(1, { numeroActivo: 'D-NUEVA' }, 9, soloDiademas)).rejects.toThrow(BadRequestException);
+  });
+
+  it('completa la sede de un activo que no tiene (anterior a que fuera obligatoria)', async () => {
+    prisma.seed({ id: 5, numeroActivo: 'D-005', idSede: null });
+    const r = await service.corregir(5, { idSede: 2 }, 9, soloDiademas);
+    expect(r.idSede).toBe(2);
+    expect(prisma.historial[0].detalles.cambios.idSede).toEqual({ antes: null, despues: 2 });
+  });
+
+  it('NO cambia la sede de un activo que ya tiene una: eso es un traslado', async () => {
+    prisma.seed({ id: 6, numeroActivo: 'D-006', idSede: 1 });
+    await expect(service.corregir(6, { idSede: 2 }, 9, soloDiademas)).rejects.toThrow(/traslado/);
+    expect(prisma.historial).toHaveLength(0);
+  });
+
+  it('al completar la sede rechaza una sede que no existe', async () => {
+    prisma.seed({ id: 7, numeroActivo: 'D-007', idSede: null });
+    await expect(service.corregir(7, { idSede: 99 }, 9, soloDiademas)).rejects.toThrow(/no existe/);
   });
 });

@@ -511,6 +511,10 @@ Marcar cada punto en el servidor real. Lo que depende del entorno no se puede co
 - [ ] Todos los usuarios tendrán que **iniciar sesión de nuevo una vez** tras el despliegue: el refresh token se guarda con otro formato y los anteriores ya no validan.
 - [ ] Avisar al frontend: el login ya no distingue "cuenta bloqueada" de "credenciales inválidas", y ni la API ni Socket.IO aceptan `Authorization: Bearer` ni `auth.token`.
 
+**Sedes de los activos**
+- [ ] Tras `prisma migrate deploy` (migración `activos_sede`), las sedes `77-1`, `77-2` y `TOBERIN` existen (la migración las crea si faltan) y los activos que venían de una carga histórica con una sede reconocible quedan rellenados. El resto queda **sin sede** y hay que completarlo: lístalos con `GET /diademas?sinSede=true` (o `GET /activos?sinSede=true`) y asigna la sede con `PATCH /diademas/:id` o `PATCH /activos/:id` con `{ "idSede": ... }` (solo funciona mientras el activo no tenga sede). O en BD: `SELECT count(*) FROM activos WHERE id_sede IS NULL;`.
+- [ ] El frontend envía `idSede` en toda alta de activos (individual, lote, Excel y carga histórica genérica); sin él el backend responde `400`.
+
 **Mantenimiento**
 - [ ] `pnpm audit --prod --audit-level=high` en CI o en cada despliegue. Debe salir sin vulnerabilidades high/critical; los `moderate` pendientes (`file-type`, `qs`, `uuid`, `minimatch`, `@nestjs/core`) requieren Nest 11.
 - [ ] `pnpm install --frozen-lockfile` en el build (el `Dockerfile` ya lo hace). Los `overrides` de seguridad están en `pnpm-workspace.yaml`; no los quites al actualizar.

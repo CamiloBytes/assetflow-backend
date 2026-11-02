@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService } from '../activos/activos.service';
 import { DatosLoteExcel, ExcelLoteActivosService } from '../activos/importers/excel-lote.service';
+import { sedeDeActivo } from '../activos/sede-activo.util';
 import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
 import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
@@ -177,6 +178,8 @@ export class DiademasService {
     modelo?: string;
     q?: string;
     custodio?: string;
+    idSede?: number;
+    sinSede?: boolean;
     page?: number;
     limit?: number;
   }) {
@@ -201,6 +204,7 @@ export class DiademasService {
       idCategoriaActivo: CATEGORIA_DIADEMA_ID,
       ...(filtros?.estado ? { estado: { nombreEstado: filtros.estado } } : {}),
       ...(filtros?.idTipoActivo ? { idTipoActivo: filtros.idTipoActivo } : {}),
+      ...(filtros?.sinSede ? { idSede: null } : filtros?.idSede ? { idSede: filtros.idSede } : {}),
       ...(Object.keys(condicionesTipoActivo).length > 0 ? { tipoActivo: condicionesTipoActivo } : {}),
       ...(filtros?.q
         ? {
@@ -238,6 +242,7 @@ export class DiademasService {
         include: {
           estado: true,
           tipoActivo: true,
+          sede: true,
           // La asignación abierta (si existe) es el custodio ACTUAL. Un activo solo puede tener
           // una asignación abierta a la vez (lo garantiza asignar()/devolver()), pero se toma
           // la más reciente por si acaso — nunca un registro histórico ya devuelto.
@@ -259,6 +264,7 @@ export class DiademasService {
         modelo: a.tipoActivo.modelo,
         identificadorPadre: a.tipoActivo.identificadorPadre,
         estado: a.estado.nombreEstado,
+        sede: sedeDeActivo(a.sede),
         custodio: a.asignaciones[0] ? { id: a.asignaciones[0].empleado.id, nombre: a.asignaciones[0].empleado.nombre } : null,
         valorActivo: a.valorActivo,
         fechaIngreso: a.fechaIngreso,
@@ -273,6 +279,7 @@ export class DiademasService {
       include: {
         estado: true,
         tipoActivo: true,
+        sede: true,
         asignaciones: {
           where: { fechaDevolucion: null },
           include: { empleado: true },
@@ -288,6 +295,7 @@ export class DiademasService {
       modelo: activo.tipoActivo.modelo,
       identificadorPadre: activo.tipoActivo.identificadorPadre,
       estado: activo.estado.nombreEstado,
+      sede: sedeDeActivo(activo.sede),
       custodio: activo.asignaciones[0] ? { id: activo.asignaciones[0].empleado.id, nombre: activo.asignaciones[0].empleado.nombre } : null,
       valorActivo: activo.valorActivo,
       fechaIngreso: activo.fechaIngreso,
@@ -295,11 +303,12 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 10) {
+  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number) {
     const skip = (page - 1) * limit;
     const where: Prisma.ActivoWhereInput = {
       idCategoriaActivo: CATEGORIA_DIADEMA_ID,
       estado: { nombreEstado: EstadoActivo.DISPONIBLE },
+      ...(idSede ? { idSede } : {}),
       ...(q
         ? {
             OR: [
@@ -315,7 +324,7 @@ export class DiademasService {
     const [items, total] = await Promise.all([
       this.prisma.activo.findMany({
         where,
-        include: { tipoActivo: true },
+        include: { tipoActivo: true, sede: true },
         skip,
         take: limit,
         orderBy: { numeroActivo: 'asc' },
@@ -331,6 +340,7 @@ export class DiademasService {
         marca: a.tipoActivo.marca,
         modelo: a.tipoActivo.modelo,
         valorActivo: a.valorActivo,
+        sede: sedeDeActivo(a.sede),
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };

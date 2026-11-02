@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsNumber, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 
 const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -28,4 +28,12 @@ export class CorregirActivoDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   valorActivo?: number;
+
+  // SOLO para completar un activo que todavía no tiene sede (anteriores a que fuera obligatoria). Si ya
+  // tiene una, cambiarla es un traslado y se rechaza aquí.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  idSede?: number;
 }

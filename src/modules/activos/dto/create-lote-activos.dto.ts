@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -56,6 +57,12 @@ export class CreateLoteActivosDto {
   @IsInt()
   @Type(() => Number)
   idTipoActivo: number;
+
+  // Sede donde quedan los activos (id de GET /sedes: 77-1, 77-2 o TOBERIN). Se elige de la lista.
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  idSede: number;
 
   // cada unidad conserva su propio número de activo único, aunque el lote sea uno solo
   @IsArray()

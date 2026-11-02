@@ -29,6 +29,12 @@ class FakePrisma {
     findUnique: async ({ where }: any) => this.tiposActivo.get(where.id) ?? null,
   };
 
+  // Sedes del catálogo: la 1 está activa, la 2 desactivada.
+  sede = {
+    findUnique: async ({ where }: any) =>
+      ({ 1: { id: 1, codigo: '77-1', estado: true }, 2: { id: 2, codigo: 'TOBERIN', estado: false } } as Record<number, any>)[where.id] ?? null,
+  };
+
   estado = {
     findUniqueOrThrow: async () => ({ id: 1, nombreEstado: 'DISPONIBLE' }),
   };
@@ -83,7 +89,7 @@ describe('ActivosService.create — no reutilizar placas (puntos 9 y 20 del cicl
     const service = new ActivosService(prisma as any);
 
     const activo = await service.create(
-      { numeroActivo: 'PC-001', idCategoriaActivo: 2, idTipoActivo: 1, fechaIngreso: '2026-01-01' } as any,
+      { numeroActivo: 'PC-001', idCategoriaActivo: 2, idTipoActivo: 1, idSede: 1, fechaIngreso: '2026-01-01' } as any,
       1,
     );
 
@@ -93,7 +99,7 @@ describe('ActivosService.create — no reutilizar placas (puntos 9 y 20 del cicl
 
 describe('ActivosService — serial único (con él se identifica una unidad sin placa)', () => {
   const dtoCon = (numeroActivo: string, serial?: string) =>
-    ({ numeroActivo, serial, idCategoriaActivo: 2, idTipoActivo: 1, fechaIngreso: '2026-01-01' }) as any;
+    ({ numeroActivo, serial, idCategoriaActivo: 2, idTipoActivo: 1, idSede: 1, fechaIngreso: '2026-01-01' }) as any;
 
   it('rechaza con 400 legible un serial ya usado (sin distinguir mayúsculas), y dice en qué activo', async () => {
     const prisma = new FakePrisma();
@@ -113,5 +119,39 @@ describe('ActivosService — serial único (con él se identifica una unidad sin
 
     await expect(service.create(dtoCon('DIA-002'), 1)).resolves.toMatchObject({ numeroActivo: 'DIA-002' });
     await expect(service.create(dtoCon('DIA-003', 'SN-NUEVO'), 1)).resolves.toMatchObject({ serial: 'SN-NUEVO' });
+  });
+});
+
+describe('ActivosService.create — todo activo queda atado a una sede', () => {
+  const dto = (idSede: number) =>
+    ({ numeroActivo: 'PC-001', idCategoriaActivo: 2, idTipoActivo: 1, idSede, fechaIngreso: '2026-01-01' }) as any;
+
+  it('guarda la sede en el activo y en el historial de ingreso', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedTipoActivo({ id: 1, idCategoriaActivo: 2 });
+    const service = new ActivosService(prisma as any);
+
+    const activo = await service.create(dto(1), 1);
+
+    expect(activo.idSede).toBe(1);
+    expect(prisma.historial[0].detalles).toMatchObject({ idSede: 1 });
+  });
+
+  it('rechaza una sede que no existe, sin crear nada', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedTipoActivo({ id: 1, idCategoriaActivo: 2 });
+    const service = new ActivosService(prisma as any);
+
+    await expect(service.create(dto(99), 1)).rejects.toThrow(/sede #99 no existe/);
+    expect(prisma.activos.size).toBe(0);
+  });
+
+  it('rechaza una sede desactivada', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedTipoActivo({ id: 1, idCategoriaActivo: 2 });
+    const service = new ActivosService(prisma as any);
+
+    await expect(service.create(dto(2), 1)).rejects.toThrow(/desactivada/);
+    expect(prisma.activos.size).toBe(0);
   });
 });

@@ -6,6 +6,7 @@ import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
 import { AvailableAssetsDto } from './dto/available-assets.dto';
+import { exigirSedeActiva, sedeDeActivo } from './sede-activo.util';
 
 export interface FiltrosActivo {
   estado?: EstadoActivo;
@@ -16,6 +17,9 @@ export interface FiltrosActivo {
   modelo?: string;
   idLoteCompra?: number;
   idLoteCarga?: number;
+  idSede?: number;
+  /** true = solo activos que todavía no tienen sede (para completarlos). */
+  sinSede?: boolean;
   // Búsqueda libre: numeroActivo, serial, identificadorPadre, marca o modelo (todo "contains",
   // sin distinguir mayúsculas) — permite que "LOGI" encuentre "LOGITECH"/"LOGITECH-H390" y que
   // "DIA-000002" encuentre esa unidad puntual, con el mismo parámetro.
@@ -43,6 +47,7 @@ export class ActivosService {
       idTipoActivo: filtros?.idTipoActivo,
       idLoteCompra: filtros?.idLoteCompra,
       idLoteCarga: filtros?.idLoteCarga,
+      idSede: filtros?.sinSede ? null : filtros?.idSede,
       tipoActivo:
         filtros?.identificadorPadre || filtros?.marca || filtros?.modelo
           ? {
@@ -79,6 +84,7 @@ export class ActivosService {
           tipoActivo: true,
           loteCompra: true,
           loteCarga: true,
+          sede: true,
           asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
         },
         orderBy: { createdAt: 'desc' },
@@ -91,6 +97,7 @@ export class ActivosService {
     return {
       items: activos.map(({ asignaciones, ...activo }) => ({
         ...activo,
+        sede: sedeDeActivo(activo.sede),
         marca: activo.tipoActivo.marca,
         modelo: activo.tipoActivo.modelo,
         identificadorPadre: activo.tipoActivo.identificadorPadre,
@@ -155,6 +162,7 @@ export class ActivosService {
         tipoActivo: true,
         loteCompra: { include: { proveedor: true } },
         loteCarga: true,
+        sede: true,
         asignaciones: {
           include: { empleado: true },
           orderBy: { fechaAsignacion: 'desc' },
@@ -170,6 +178,7 @@ export class ActivosService {
     const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
     return {
       ...activo,
+      sede: sedeDeActivo(activo.sede),
       marca: activo.tipoActivo.marca,
       modelo: activo.tipoActivo.modelo,
       identificadorPadre: activo.tipoActivo.identificadorPadre,
@@ -243,11 +252,13 @@ export class ActivosService {
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
     await this.validarPlacaDisponible(dto.numeroActivo);
     await this.validarSerialDisponible(dto.serial);
+    await exigirSedeActiva(this.prisma, dto.idSede);
 
     return this.prisma.$transaction(async (tx) => {
       const activo = await tx.activo.create({
         data: {
           numeroActivo: dto.numeroActivo,
+          idSede: dto.idSede,
           idCategoriaActivo: dto.idCategoriaActivo,
           idLoteCompra: dto.idLoteCompra,
           idTipoActivo: dto.idTipoActivo,
@@ -265,7 +276,7 @@ export class ActivosService {
           idActivo: activo.id,
           idUsuario: usuarioId,
           accion: 'INGRESO',
-          detalles: { origen: 'individual' },
+          detalles: { origen: 'individual', idSede: dto.idSede },
         },
       });
 
@@ -274,7 +285,8 @@ export class ActivosService {
   }
 
   /**
-   * Corrige placa, serial y/o valor de un activo (errores de digitación). No cambia estado,
+   * Corrige placa, serial y/o valor de un activo (errores de digitación), y completa la sede de los
+   * activos que aún no tienen una. No cambia estado,
    * tipo ni categoría. `alcance` evita que /activos toque diademas y /diademas toque otras
    * categorías (mismo reparto que el alta). Un activo DADO_DE_BAJA no se toca: su fila es
    * definitiva y la placa/serial identifican la unidad en el replaqueteo y las auditorías.
@@ -286,8 +298,8 @@ export class ActivosService {
     usuarioId: number,
     alcance: { soloCategoria?: number; excluirCategoria?: number },
   ) {
-    if (dto.numeroActivo === undefined && dto.serial === undefined && dto.valorActivo === undefined) {
-      throw new BadRequestException('Indica al menos un campo a corregir: numeroActivo, serial o valorActivo.');
+    if (dto.numeroActivo === undefined && dto.serial === undefined && dto.valorActivo === undefined && dto.idSede === undefined) {
+      throw new BadRequestException('Indica al menos un campo a corregir: numeroActivo, serial, valorActivo o idSede.');
     }
 
     try {
@@ -331,6 +343,16 @@ export class ActivosService {
           data.valorActivo = dto.valorActivo;
         }
 
+        if (dto.idSede !== undefined && dto.idSede !== actual.idSede) {
+          // Cambiar la sede de un activo que ya tiene una es un traslado, y eso no se corrige por aquí.
+          if (actual.idSede !== null) {
+            throw new BadRequestException('El activo ya tiene sede. Cambiarla es un traslado, no una corrección.');
+          }
+          await exigirSedeActiva(tx, dto.idSede);
+          cambios.idSede = { antes: null, despues: dto.idSede };
+          data.sede = { connect: { id: dto.idSede } };
+        }
+
         if (Object.keys(cambios).length === 0) {
           throw new BadRequestException('Los valores enviados ya son los que tiene el activo; no hay nada que corregir.');
         }
@@ -358,6 +380,7 @@ export class ActivosService {
   async createLote(dto: CreateLoteActivosDto, usuarioId: number) {
     const estadoDisponible = await this.getEstadoDisponibleId();
     await this.resolverTipoActivo(dto.idTipoActivo, dto.idCategoriaActivo);
+    await exigirSedeActiva(this.prisma, dto.idSede);
     const vistos = new Set<string>();
     for (const unidad of dto.unidades) {
       await this.validarPlacaDisponible(unidad.numeroActivo);
@@ -393,6 +416,7 @@ export class ActivosService {
             idCategoriaActivo: dto.idCategoriaActivo,
             idTipoActivo: dto.idTipoActivo,
             idLoteCompra: lote.id,
+            idSede: dto.idSede,
             fechaIngreso: new Date(dto.fechaIngreso),
             valorActivo: valorUnitario,
             idEstado: estadoDisponible,
@@ -404,7 +428,7 @@ export class ActivosService {
             idActivo: activo.id,
             idUsuario: usuarioId,
             accion: 'INGRESO',
-            detalles: { origen: 'lote', idLoteCompra: lote.id },
+            detalles: { origen: 'lote', idLoteCompra: lote.id, idSede: dto.idSede },
           },
         });
 
@@ -468,6 +492,7 @@ export class ActivosService {
       idEstado: estadoDisponible.id,
       // Igual que en construirWhere(): las diademas se eligen desde /diademas/disponibles.
       idCategoriaActivo: { not: CATEGORIA_DIADEMA_ID },
+      ...(dto.idSede ? { idSede: dto.idSede } : {}),
       ...(dto.q
         ? {
             OR: [
@@ -484,7 +509,7 @@ export class ActivosService {
     const [items, total] = await Promise.all([
       this.prisma.activo.findMany({
         where,
-        include: { tipoActivo: true },
+        include: { tipoActivo: true, sede: true },
         skip,
         take: limit,
         orderBy: { numeroActivo: 'asc' },
@@ -500,6 +525,7 @@ export class ActivosService {
         marca: a.tipoActivo.marca,
         modelo: a.tipoActivo.modelo,
         identificadorPadre: a.tipoActivo.identificadorPadre,
+        sede: sedeDeActivo(a.sede),
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };

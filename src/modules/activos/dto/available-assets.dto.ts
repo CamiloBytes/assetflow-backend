@@ -8,6 +8,13 @@ export class AvailableAssetsDto {
   @IsString()
   q?: string;
 
+  @ApiPropertyOptional({ description: 'Solo activos de esta sede (id de GET /sedes)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  idSede?: number;
+
   @ApiPropertyOptional({ description: 'Número de página', default: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)

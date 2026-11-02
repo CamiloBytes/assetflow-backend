@@ -37,6 +37,15 @@ de sus roles `porDefecto`. Se aplica al guardar (400) y al evaluar (se ignoran f
 Los cambios de permisos quedan en el log con el id de quien los hizo.
 `cobertura-autorizacion.spec.ts` exige `@Roles`/`@Permiso`/`@Public` en toda mutación.
 
+## Sedes de los activos
+
+Todo activo (diadema, CPU, monitor; no las licencias) pertenece a una sede del catálogo `sedes` (`77-1`,
+`77-2`, `TOBERIN`) mediante `Activo.idSede`, porque cada sede maneja su propio stock y será la base del futuro
+traslado. La sede se elige de una lista (`GET /sedes`), nunca se escribe como texto: toda alta (individual,
+lote, Excel, carga histórica genérica) exige `idSede`; la carga histórica de diademas la resuelve desde el texto
+de su Excel por alias. La columna es nullable solo por los activos anteriores a la regla; cambiar la sede de un
+activo que ya tiene una **no** se puede por la corrección (`PATCH`): eso es el traslado, aún sin implementar.
+
 ## Seguridad transversal
 
 - **Sesión:** JWT solo en cookies `HttpOnly` (access corto + refresh). Ya **no** se acepta

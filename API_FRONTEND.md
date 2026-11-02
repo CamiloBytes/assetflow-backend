@@ -487,6 +487,12 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 Cada `Activo` pertenece a un `TipoActivo` (sección 9), opcionalmente a un `LoteCompra` (compra
 formal a proveedor) o `LoteCarga` (carga histórica por sede/Excel), y tiene un `Estado`.
 
+> **Todo activo pertenece a una sede** (diademas, CPU, monitores...; las licencias no). Cada sede maneja su
+> propio stock. La sede se **elige de una lista** —`GET /sedes` devuelve las tres: `77-1`, `77-2` y
+> `TOBERIN`— y se envía como `idSede` en toda alta (individual, lote, Excel, carga histórica). Nunca se
+> escribe como texto, para que no haya variantes. Los listados y detalles devuelven `sede: { id, codigo, nombre }`
+> (o `null` en los activos anteriores a esta regla que aún no se han completado).
+
 ### `GET /activos` — cualquiera autenticado
 
 Filtros combinables (todos opcionales, en query string):
@@ -496,6 +502,8 @@ Filtros combinables (todos opcionales, en query string):
 | `estado` | `DISPONIBLE` | Estado exacto |
 | `idCategoriaActivo` | `1` | Categoría exacta |
 | `idTipoActivo` | `10` | Tipo/padre exacto por id |
+| `idSede` | `1` | Solo los activos de esa sede (id de `GET /sedes`) |
+| `sinSede` | `true` | Solo los activos que todavía no tienen sede (para completarlos con `PATCH /activos/:id`) |
 | `identificadorPadre` | `LOGITECH-H390` | Tipo/padre exacto por nombre |
 | `marca` | `LOGI` | Coincidencia parcial en la marca del tipo |
 | `modelo` | `H390` | Coincidencia parcial en el modelo del tipo |
@@ -519,6 +527,8 @@ También acepta `page` (1 por defecto) y `limit` (10 por defecto, máx. 100). Re
     "idCategoriaActivo": 2,
     "idLoteCompra": null,
     "idLoteCarga": 1,
+    "idSede": 1,
+    "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
     "idTipoActivo": 20,
     "serial": null,
     "fechaIngreso": "2026-09-14T00:00:00.000Z",
@@ -620,20 +630,21 @@ una Diadema — usa `GET /diademas/:id`.
   "numeroActivo": "PC-000026",
   "idCategoriaActivo": 2,
   "idTipoActivo": 20,
+  "idSede": 1,
   "serial": "ABC123",
   "fechaIngreso": "2026-09-17",
   "valorActivo": 150000,
   "especificacionesTecnicas": {}
 }
 ```
-Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
+`idSede` es **obligatorio**: `400` si falta, si no existe o si la sede está desactivada. Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
 si `idCategoriaActivo: 1` (Diademas — usa `POST /diademas`, sección 20).
 
 ### `POST /activos/lote` — `ADMIN_ACTIVOS_TI`
 
 Da de alta un `LoteCompra` (a un proveedor) y todas sus unidades de una sola vez. Todas las
 unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arriba, `400` si
-`idCategoriaActivo: 1` — usa `POST /diademas/lote`.
+`idCategoriaActivo: 1` — usa `POST /diademas/lote`. `idSede` es obligatorio y **todas las unidades del lote quedan en esa sede**.
 
 ```json
 {
@@ -643,6 +654,7 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
   "valorTotal": 1500000,
   "idCategoriaActivo": 2,
   "idTipoActivo": 20,
+  "idSede": 1,
   "unidades": [
     { "numeroActivo": "PC-000030" },
     { "numeroActivo": "PC-000031", "serial": "XYZ987" }
@@ -652,12 +664,12 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
 
 ### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` (capacidad `ACTIVOS_EDITAR`)
 
-Corrige `numeroActivo`, `serial` y/o `valorActivo` de un activo que **no** sea diadema (para diademas es `PATCH /diademas/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
+Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /diademas/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
 
 ### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
 
 Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
-es el flujo diario). `{ filePath, idCategoriaActivo }` — `filePath` debe apuntar a un archivo ya
+es el flujo diario). `{ filePath, idCategoriaActivo, idSede }` (`idSede` obligatorio: los activos que cree la carga quedan en esa sede) — `filePath` debe apuntar a un archivo ya
 depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador. `400` si
 `idCategoriaActivo: 1` — usa `POST /diademas/carga-historica`.
 
@@ -2191,6 +2203,8 @@ GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
 |-----------|------|-----------|-------------|
 | `estado` | `EstadoActivo` | No | Filtrar por estado: `DISPONIBLE`, `ASIGNADO`, `EN_GARANTIA`, `DADO_DE_BAJA` |
 | `q` | `string` | No | Búsqueda libre por número de activo, serial, marca o modelo |
+| `idSede` | `number` | No | Solo las diademas de esa sede (id de `GET /sedes`) |
+| `sinSede` | `boolean` | No | `true` = solo las que todavía no tienen sede |
 | `custodio` | `string` | No | Busca por nombre o identificación del **custodio actual** (quien la tiene asignada ahora mismo, sin devolver). Nunca por historial — ver nota abajo |
 | `page` | `number` | No | Página (default: 1) |
 | `limit` | `number` | No | Elementos por página (default: 20, max: 100) |
@@ -2218,6 +2232,7 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
       "modelo": "H390",
       "identificadorPadre": null,
       "estado": "ASIGNADO",
+      "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
       "custodio": { "id": 100, "nombre": "JUAN PEREZ" },
       "valorActivo": 150000,
       "fechaIngreso": "2026-07-15T10:00:00.000Z"
@@ -2230,10 +2245,10 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
 ### 20.2 Diademas disponibles
 
 ```
-GET /diademas/disponibles?q=LOGI&page=1&limit=20
+GET /diademas/disponibles?q=LOGI&idSede=1&page=1&limit=20
 ```
 
-Solo retorna diademas con estado `DISPONIBLE`.
+Solo retorna diademas con estado `DISPONIBLE`. `idSede` (opcional) limita a las de esa sede: es el stock disponible de la sede. Cada item incluye su `sede`.
 
 ### 20.3 Estadísticas de diademas
 
@@ -2269,6 +2284,7 @@ GET /diademas/:id
   "modelo": "H390",
   "identificadorPadre": null,
   "estado": "ASIGNADO",
+  "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
   "custodio": { "id": 100, "nombre": "Juan Pérez" },
   "valorActivo": 150000,
   "fechaIngreso": "2026-07-15T10:00:00.000Z",
@@ -2295,6 +2311,7 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
 {
   "numeroActivo": "DIA-000026",
   "idTipoActivo": 10,
+  "idSede": 1,
   "serial": "ABC123",
   "fechaIngreso": "2026-09-17",
   "valorActivo": 150000,
@@ -2315,10 +2332,11 @@ Content-Type: application/json
 Para arreglar errores de digitación. **Roles:** `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` y `TECNICO_II` (capacidad `ACTIVOS_EDITAR`, que `ADMIN_SISTEMA` puede ajustar por rol; `INVITADO` nunca la recibe → `403`). Todos los campos son opcionales, pero hay que enviar al menos uno:
 
 ```json
-{ "numeroActivo": "DIA-000026", "serial": "ABC123", "valorActivo": 150000 }
+{ "numeroActivo": "DIA-000026", "serial": "ABC123", "valorActivo": 150000, "idSede": 1 }
 ```
 
-- Solo se aceptan esos tres campos; cualquier otro (`idEstado`, `idTipoActivo`, `idCategoriaActivo`, `fechaIngreso`...) responde `400`. El estado, el tipo y la categoría no se corrigen por aquí.
+- Solo se aceptan esos campos; cualquier otro (`idEstado`, `idTipoActivo`, `idCategoriaActivo`, `fechaIngreso`...) responde `400`. El estado, el tipo y la categoría no se corrigen por aquí.
+- `idSede` **solo sirve para completar** un activo que todavía no tiene sede. Si ya tiene una, cambiarla es un **traslado** y responde `400` (esa función se hará aparte).
 - `numeroActivo` y `serial`: texto sin espacios sobrantes, no vacío. `400` si la placa o el serial ya los tiene **otro** activo (el serial se compara sin distinguir mayúsculas). `valorActivo`: número ≥ 0 con hasta 2 decimales.
 - `400` si los valores enviados ya son los que tiene el activo, y `400` si el activo está **dado de baja** (definitivo, no se edita). `404` si no existe o es de otra categoría.
 - Cada corrección queda en el historial del activo (`accion: "CORRECCION_DATOS"`) con el valor anterior y el nuevo de cada campo y el usuario que la hizo.
@@ -2335,7 +2353,7 @@ Content-Type: application/json
 ```
 
 Igual que el antiguo `POST /activos/lote`, sin `idCategoriaActivo`. Da de alta un `LoteCompra` y
-todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
+todas sus unidades de una sola vez; todas comparten `idTipoActivo` y `idSede`.
 
 ```json
 {
@@ -2344,6 +2362,7 @@ todas sus unidades de una sola vez; todas comparten `idTipoActivo`.
   "fechaIngreso": "2026-09-17",
   "valorTotal": 1500000,
   "idTipoActivo": 10,
+  "idSede": 1,
   "unidades": [
     { "numeroActivo": "DIA-000030" },
     { "numeroActivo": "DIA-000031", "serial": "XYZ987" }
@@ -2367,6 +2386,8 @@ Content-Type: multipart/form-data
 |---|---|---|---|
 | `archivo` | file | sí | Excel `.xlsx`/`.xlsm` con hojas de ASIGNACION y RETORNO |
 | `lote` | number | no (default `1`) | Número de `LoteCarga` destino. TODAS las unidades del archivo caen en ese lote, sin importar la sede (el lote además queda enlazado al proveedor `CARGA HISTÓRICA`, NIT `900.532.450-9`) |
+
+La sede de cada activo se toma del texto de sede que trae el Excel, resuelto contra el catálogo (código o alias, sin distinguir mayúsculas ni tildes). Si un texto no coincide con ninguna sede, esos activos se cargan **sin sede** y quedan visibles con `GET /diademas?sinSede=true` para completarlos con `PATCH /diademas/:id`.
 
 La respuesta es inmediata (no espera el procesamiento):
 
@@ -2527,6 +2548,7 @@ categoría + año, nunca se repite).
 |---|---|---|---|
 | `archivo` | file (.xlsx) | **Sí** | El Excel lleno con la hoja "Datos" de la plantilla. Máximo 5MB. |
 | `idProveedor` | number | Sí | Id de un proveedor existente (`GET /proveedores`). |
+| `idSede` | number | **Sí** | Sede de **todas** las unidades del archivo (id de `GET /sedes`: 77-1, 77-2 o TOBERIN). Se elige en el formulario, no va en el Excel: **un archivo por sede**. |
 | `ordenCompra` | string | No | — |
 | `numeroFactura` | string | No | — |
 | `fechaIngreso` | string (ISO) | Sí | Fecha de ingreso compartida por todas las unidades del lote. |
@@ -2537,6 +2559,7 @@ categoría + año, nunca se repite).
 const form = new FormData();
 form.append('archivo', archivoSeleccionado); // el File del <input type="file">
 form.append('idProveedor', '3');
+form.append('idSede', '1'); // id de la sede elegida en el selector (GET /sedes)
 form.append('fechaIngreso', '2026-09-28');
 form.append('numeroFactura', 'F-00456');
 

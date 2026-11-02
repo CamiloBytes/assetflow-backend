@@ -46,6 +46,8 @@ export class DiademasController {
   @ApiOperation({ summary: 'Listar diademas (inventario)' })
   @ApiQuery({ name: 'estado', required: false, enum: EstadoActivo })
   @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
+  @ApiQuery({ name: 'sinSede', required: false, type: Boolean, description: 'true = solo diademas que aún no tienen sede' })
   @ApiQuery({ name: 'custodio', required: false, type: String, description: 'Busca por nombre o identificación del custodio ACTUAL (asignación abierta), no por historial' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
@@ -53,6 +55,8 @@ export class DiademasController {
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
     @Query('custodio') custodio?: string,
+    @Query('idSede') idSede?: string,
+    @Query('sinSede') sinSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -60,6 +64,8 @@ export class DiademasController {
       estado,
       q,
       custodio,
+      idSede: idSede ? Number(idSede) || undefined : undefined,
+      sinSede: sinSede === 'true' ? true : undefined,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
@@ -68,10 +74,12 @@ export class DiademasController {
   @Get('disponibles')
   @ApiOperation({ summary: 'Diademas disponibles para asignar' })
   @ApiQuery({ name: 'q', required: false, type: String })
+  @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findDisponibles(
     @Query('q') q?: string,
+    @Query('idSede') idSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -79,6 +87,7 @@ export class DiademasController {
       q,
       page ? parseInt(page, 10) : undefined,
       limit ? parseInt(limit, 10) : undefined,
+      idSede ? Number(idSede) || undefined : undefined,
     );
   }
 

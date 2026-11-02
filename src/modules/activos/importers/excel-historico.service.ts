@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { EstadoActivo } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { resolverRutaExcelConfinada } from '../../../common/utils/ruta-excel.util';
+import { exigirSedeActiva } from '../sede-activo.util';
 import { validarArchivoXlsx } from '../../../common/utils/validar-xlsx.util';
 
 interface FilaAsignacionExcel {
@@ -49,7 +50,8 @@ export class ExcelHistoricoActivosService {
     );
   }
 
-  async importar(filePath: string, categoriaActivoId: number) {
+  async importar(filePath: string, categoriaActivoId: number, idSede: number) {
+    await exigirSedeActiva(this.prisma, idSede);
     // El filePath viene del cuerpo de la petición: se confina a la raíz de importaciones antes
     // de tocar el disco, para que un administrador no pueda elegir el archivo que se lee.
     const rutaConfinada = resolverRutaExcelConfinada(filePath, this.raizImportaciones());
@@ -128,6 +130,7 @@ export class ExcelHistoricoActivosService {
           data: {
             numeroActivo,
             idCategoriaActivo: categoriaActivoId,
+            idSede,
             idTipoActivo,
             fechaIngreso: this.parseFecha(filasAsignacion[0].fecha_asignacion),
             idEstado: estadoDisponible.id,

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import * as XLSX from 'xlsx';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { exigirSedeActiva } from '../sede-activo.util';
 import { validarArchivoXlsx } from '../../../common/utils/validar-xlsx.util';
 
 interface FilaLoteExcel {
@@ -20,6 +21,8 @@ interface FilaError {
 
 export interface DatosLoteExcel {
   idProveedor: number;
+  /** Sede de todas las unidades del archivo; se elige en el formulario, no en el Excel. */
+  idSede: number;
   ordenCompra?: string;
   numeroFactura?: string;
   fechaIngreso: string;
@@ -47,6 +50,8 @@ export class ExcelLoteActivosService {
 
     const proveedor = await this.prisma.proveedor.findUnique({ where: { id: datos.idProveedor } });
     if (!proveedor) throw new BadRequestException(`No existe el proveedor con id ${datos.idProveedor}.`);
+
+    await exigirSedeActiva(this.prisma, datos.idSede);
 
     const filas = this.leerFilas(buffer);
     if (filas.length === 0) {
@@ -101,6 +106,7 @@ export class ExcelLoteActivosService {
               idCategoriaActivo,
               idTipoActivo,
               idLoteCompra: lote.id,
+              idSede: datos.idSede,
               fechaIngreso: new Date(datos.fechaIngreso),
               valorActivo: this.parseNumero(fila.valor_unitario),
               idEstado: estadoDisponible.id,
@@ -112,7 +118,7 @@ export class ExcelLoteActivosService {
               idActivo: activo.id,
               idUsuario: usuarioId,
               accion: 'INGRESO',
-              detalles: { origen: 'carga_masiva_excel', idLoteCompra: lote.id, nombreLote },
+              detalles: { origen: 'carga_masiva_excel', idLoteCompra: lote.id, nombreLote, idSede: datos.idSede },
             },
           });
 
@@ -163,7 +169,7 @@ export class ExcelLoteActivosService {
       ['Notas:'],
       ['- No cambies el nombre de la hoja "Datos" ni el de sus columnas.'],
       ['- Cada fila de la hoja "Datos" es una unidad física distinta.'],
-      ['- El proveedor, la factura y la fecha de ingreso se indican al subir el archivo, no en el Excel.'],
+      ['- El proveedor, la factura, la fecha de ingreso y la SEDE (77-1, 77-2 o TOBERIN) se eligen al subir el archivo, no en el Excel. Todas las unidades del archivo quedan en esa sede: sube un archivo por sede.'],
       ['- Si el archivo tiene errores, no se carga nada (todo o nada); revisa el detalle fila por fila que devuelve el sistema.'],
     ];
     const hojaInstrucciones = XLSX.utils.aoa_to_sheet(instrucciones);

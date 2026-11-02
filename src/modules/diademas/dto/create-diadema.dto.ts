@@ -18,6 +18,12 @@ export class CreateDiademaDto {
   @Type(() => Number)
   idTipoActivo: number;
 
+  // Sede donde queda el activo (id de GET /sedes: 77-1, 77-2 o TOBERIN). Se elige de la lista.
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  idSede: number;
+
   @IsOptional()
   @IsString()
   serial?: string;

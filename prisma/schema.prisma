@@ -510,6 +510,10 @@ model Activo {
   categoria                CategoriaActivo @relation(fields: [idCategoriaActivo], references: [id])
   idLoteCompra             Int?            @map("id_lote_compra")
   loteCompra               LoteCompra?     @relation(fields: [idLoteCompra], references: [id])
+  // Sede donde está el stock del activo (cada sede maneja el suyo). Nullable solo por los activos
+  // anteriores a esta columna que no se pudieron resolver; el alta por API exige una sede.
+  idSede                   Int?            @map("id_sede")
+  sede                     Sede?           @relation(fields: [idSede], references: [id])
   idLoteCarga              Int?            @map("id_lote_carga")
   loteCarga                LoteCarga?      @relation(fields: [idLoteCarga], references: [id])
   idTipoActivo             Int             @map("id_tipo_activo")
@@ -538,6 +542,7 @@ model Activo {
   identificacionesPendientes IdentificacionPendiente[]
 
   @@index([idTipoActivo, idEstado])
+  @@index([idSede, idEstado])
   @@index([idLoteCarga, idTipoActivo])
   @@index([idLoteCompra, idTipoActivo])
   @@map("activos")
@@ -922,6 +927,7 @@ model Sede {
 
   alias       SedeAlias[]
   inventarios ChecklistSede[]
+  activos     Activo[]
 
   @@map("sedes")
 }
