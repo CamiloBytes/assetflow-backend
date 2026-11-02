@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActivosService } from '../activos/activos.service';
 import { DatosLoteExcel, ExcelLoteActivosService } from '../activos/importers/excel-lote.service';
+import { loteDeActivo } from '../activos/lote-activo.util';
 import { sedeDeActivo } from '../activos/sede-activo.util';
 import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
 import { CreateDiademaDto } from './dto/create-diadema.dto';
@@ -243,6 +244,7 @@ export class DiademasService {
           estado: true,
           tipoActivo: true,
           sede: true,
+          loteCompra: { include: { proveedor: true } },
           // La asignación abierta (si existe) es el custodio ACTUAL. Un activo solo puede tener
           // una asignación abierta a la vez (lo garantiza asignar()/devolver()), pero se toma
           // la más reciente por si acaso — nunca un registro histórico ya devuelto.
@@ -265,6 +267,7 @@ export class DiademasService {
         identificadorPadre: a.tipoActivo.identificadorPadre,
         estado: a.estado.nombreEstado,
         sede: sedeDeActivo(a.sede),
+        lote: loteDeActivo(a.loteCompra),
         custodio: a.asignaciones[0] ? { id: a.asignaciones[0].empleado.id, nombre: a.asignaciones[0].empleado.nombre } : null,
         valorActivo: a.valorActivo,
         fechaIngreso: a.fechaIngreso,
@@ -280,6 +283,7 @@ export class DiademasService {
         estado: true,
         tipoActivo: true,
         sede: true,
+        loteCompra: { include: { proveedor: true } },
         asignaciones: {
           where: { fechaDevolucion: null },
           include: { empleado: true },
@@ -296,6 +300,7 @@ export class DiademasService {
       identificadorPadre: activo.tipoActivo.identificadorPadre,
       estado: activo.estado.nombreEstado,
       sede: sedeDeActivo(activo.sede),
+      lote: loteDeActivo(activo.loteCompra),
       custodio: activo.asignaciones[0] ? { id: activo.asignaciones[0].empleado.id, nombre: activo.asignaciones[0].empleado.nombre } : null,
       valorActivo: activo.valorActivo,
       fechaIngreso: activo.fechaIngreso,

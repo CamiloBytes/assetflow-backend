@@ -2233,6 +2233,7 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
       "identificadorPadre": null,
       "estado": "ASIGNADO",
       "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
+      "lote": { "id": 1, "nombre": "LOTE-DIADEMAS-2026-001", "numeroFactura": "F-00123", "fechaIngreso": "2026-09-17T00:00:00.000Z", "proveedor": { "id": 3, "nombre": "LOGITECH S.A." } },
       "custodio": { "id": 100, "nombre": "JUAN PEREZ" },
       "valorActivo": 150000,
       "fechaIngreso": "2026-07-15T10:00:00.000Z"
@@ -2241,6 +2242,12 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
   "pagination": { "page": 1, "limit": 20, "total": 3831, "totalPages": 192 }
 }
 ```
+
+> **Lote:** cada diadema trae `lote`, el lote con el que se anexó (`{ id, nombre, numeroFactura, fechaIngreso,
+> proveedor: { id, nombre } }`), tanto en el listado como en `GET /diademas/:id`. Para mostrarlo basta `lote?.nombre`
+> (ej. `LOTE-DIADEMAS-2026-001`, el que genera la carga por lote desde Excel). Es `null` si la diadema no tiene lote
+> (por ejemplo, una dada de alta una a una sin `idLoteCompra`); `lote.nombre` también puede ser `null` en los lotes
+> creados por `POST /diademas/lote`, que no lo autogenera.
 
 ### 20.2 Diademas disponibles
 
@@ -2285,6 +2292,7 @@ GET /diademas/:id
   "identificadorPadre": null,
   "estado": "ASIGNADO",
   "sede": { "id": 1, "codigo": "77-1", "nombre": "Calle 77 - 1" },
+  "lote": { "id": 1, "nombre": "LOTE-DIADEMAS-2026-001", "numeroFactura": "F-00123", "fechaIngreso": "2026-09-17T00:00:00.000Z", "proveedor": { "id": 3, "nombre": "LOGITECH S.A." } },
   "custodio": { "id": 100, "nombre": "Juan Pérez" },
   "valorActivo": 150000,
   "fechaIngreso": "2026-07-15T10:00:00.000Z",
