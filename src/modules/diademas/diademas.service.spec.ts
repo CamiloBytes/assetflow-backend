@@ -24,7 +24,7 @@ class FakePrisma {
   activo = {
     findFirst: async ({ where }: any) => {
       const activo = this.activos.get(where.id);
-      if (!activo || activo.idCategoriaActivo !== where.idCategoriaActivo) return null;
+      if (!activo || activo.idCategoriaActivo !== (where.idCategoriaActivo ?? 1)) return null;
       return { ...activo, estado: this.estadoPorId(activo.idEstado) };
     },
     findUnique: async ({ where }: any) => {

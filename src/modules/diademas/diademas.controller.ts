@@ -5,6 +5,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseEnumPipe,
   ParseIntPipe,
   Patch,
   Post,
@@ -22,6 +23,7 @@ import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { TipoDispositivo } from '../../common/constants/categorias-activo.constant';
 import { DiademasService } from './diademas.service';
 import { CargaHistoricaService } from './carga-historica/carga-historica.service';
 import { CorregirActivoDto } from '../activos/dto/corregir-activo.dto';
@@ -44,6 +46,7 @@ export class DiademasController {
 
   @Get()
   @ApiOperation({ summary: 'Listar diademas (inventario)' })
+  @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo, description: 'DIADEMA (por defecto) o YUBIKEY' })
   @ApiQuery({ name: 'estado', required: false, enum: EstadoActivo })
   @ApiQuery({ name: 'q', required: false, type: String })
   @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
@@ -52,6 +55,7 @@ export class DiademasController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findAll(
+    @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
     @Query('custodio') custodio?: string,
@@ -61,6 +65,7 @@ export class DiademasController {
     @Query('limit') limit?: string,
   ) {
     return this.diademasService.findAll({
+      tipoDispositivo,
       estado,
       q,
       custodio,
@@ -77,7 +82,9 @@ export class DiademasController {
   @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
   findDisponibles(
+    @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('q') q?: string,
     @Query('idSede') idSede?: string,
     @Query('page') page?: string,
@@ -88,13 +95,15 @@ export class DiademasController {
       page ? parseInt(page, 10) : undefined,
       limit ? parseInt(limit, 10) : undefined,
       idSede ? Number(idSede) || undefined : undefined,
+      tipoDispositivo,
     );
   }
 
   @Get('estadisticas')
   @ApiOperation({ summary: 'Estadísticas de diademas' })
-  estadisticas() {
-    return this.diademasService.estadisticas();
+  @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
+  estadisticas(@Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo) {
+    return this.diademasService.estadisticas(tipoDispositivo);
   }
 
   // Debe ir ANTES de ":id" para evitar conflicto de ruta.

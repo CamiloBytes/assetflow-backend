@@ -30,6 +30,13 @@ export interface DatosLoteExcel {
   fechaFinGarantia?: string;
 }
 
+export interface OpcionesImportacion {
+  /** Devuelve un mensaje de error si la placa no cumple el formato del tipo de dispositivo. */
+  validarPlaca?: (placa: string) => string | null;
+  /** Marca a usar cuando la fila no la trae (ej. YUBICO). */
+  marcaPorDefecto?: string;
+}
+
 const ENCABEZADOS = ['numero_activo', 'marca', 'modelo', 'serial', 'valor_unitario'] as const;
 
 /**
@@ -44,7 +51,13 @@ const ENCABEZADOS = ['numero_activo', 'marca', 'modelo', 'serial', 'valor_unitar
 export class ExcelLoteActivosService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async importar(buffer: Buffer, datos: DatosLoteExcel, idCategoriaActivo: number, usuarioId: number) {
+  async importar(
+    buffer: Buffer,
+    datos: DatosLoteExcel,
+    idCategoriaActivo: number,
+    usuarioId: number,
+    opciones: OpcionesImportacion = {},
+  ) {
     const categoria = await this.prisma.categoriaActivo.findUnique({ where: { id: idCategoriaActivo } });
     if (!categoria) throw new BadRequestException('Categoría de activo no encontrada.');
 
@@ -60,7 +73,12 @@ export class ExcelLoteActivosService {
       );
     }
 
-    const errores = await this.validarFilas(filas);
+    // Marca por defecto (ej. YUBICO para YubiKey) cuando la fila no la trae.
+    if (opciones.marcaPorDefecto) {
+      for (const fila of filas) if (!fila.marca?.toString().trim()) fila.marca = opciones.marcaPorDefecto;
+    }
+
+    const errores = await this.validarFilas(filas, opciones.validarPlaca);
     if (errores.length > 0) {
       throw new BadRequestException({
         statusCode: 400,
@@ -202,7 +220,7 @@ export class ExcelLoteActivosService {
     return filas.filter((fila) => ENCABEZADOS.some((col) => String(fila[col] ?? '').trim() !== ''));
   }
 
-  private async validarFilas(filas: FilaLoteExcel[]): Promise<FilaError[]> {
+  private async validarFilas(filas: FilaLoteExcel[], validarPlaca?: (placa: string) => string | null): Promise<FilaError[]> {
     const errores: FilaError[] = [];
     const numerosVistos = new Map<string, number>();
     const serialesVistos = new Map<string, number>();
@@ -221,6 +239,8 @@ export class ExcelLoteActivosService {
         });
       } else {
         numerosVistos.set(numeroActivo, numeroFila);
+        const errorFormato = validarPlaca?.(numeroActivo);
+        if (errorFormato) errores.push({ fila: numeroFila, columna: 'numero_activo', mensaje: errorFormato });
       }
 
       const marca = fila.marca?.toString().trim();

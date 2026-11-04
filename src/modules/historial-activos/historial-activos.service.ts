@@ -201,7 +201,7 @@ export class HistorialActivosService {
 
     const actasDocumento = idsAsignacionParaActaDocumento.size
       ? await this.prisma.actaDocumento.findMany({
-          where: { idRegistro: { in: [...idsAsignacionParaActaDocumento] }, tipoActivo: 'DIADEMA' },
+          where: { idRegistro: { in: [...idsAsignacionParaActaDocumento] }, tipoActivo: { in: ['DIADEMA', 'YUBIKEY'] } },
           select: { id: true, idRegistro: true, tipoOperacion: true, consecutivo: true, nombreArchivo: true, estado: true },
         })
       : [];

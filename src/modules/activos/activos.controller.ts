@@ -6,7 +6,7 @@ import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
-import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import { CATEGORIA_DIADEMA_ID, NOMBRES_CATEGORIAS_DISPOSITIVO } from '../../common/constants/categorias-activo.constant';
 import { ActivosService, FiltrosActivo } from './activos.service';
 import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
@@ -89,8 +89,8 @@ export class ActivosController {
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_CREAR')
   @Post()
-  create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
-    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas');
+  async create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas');
     return this.activosService.create(dto, user.id);
   }
 
@@ -101,14 +101,14 @@ export class ActivosController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Patch(':id')
   corregir(@Param('id', ParseIntPipe) id: number, @Body() dto: CorregirActivoDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.activosService.corregir(id, dto, user.id, { excluirCategoria: CATEGORIA_DIADEMA_ID });
+    return this.activosService.corregir(id, dto, user.id, { excluirCategoria: CATEGORIA_DIADEMA_ID, excluirNombresCategoria: NOMBRES_CATEGORIAS_DISPOSITIVO });
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_CREAR')
   @Post('lote')
-  createLote(@Body() dto: CreateLoteActivosDto, @CurrentUser() user: AuthenticatedUser) {
-    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/lote');
+  async createLote(@Body() dto: CreateLoteActivosDto, @CurrentUser() user: AuthenticatedUser) {
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas/lote');
     return this.activosService.createLote(dto, user.id);
   }
 
@@ -119,15 +119,9 @@ export class ActivosController {
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @Post('carga-historica')
-  importarHistorico(@Body() dto: ImportarHistoricoDto) {
-    this.rechazarSiEsDiadema(dto.idCategoriaActivo, '/diademas/carga-historica');
+  async importarHistorico(@Body() dto: ImportarHistoricoDto) {
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas/carga-historica');
     return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo, dto.idSede);
-  }
-
-  private rechazarSiEsDiadema(idCategoriaActivo: number, endpointSugerido: string): void {
-    if (idCategoriaActivo === CATEGORIA_DIADEMA_ID) {
-      throw new BadRequestException(`Las diademas se gestionan desde ${endpointSugerido}, no desde /activos.`);
-    }
   }
 
   private parsearFiltros(raw: {

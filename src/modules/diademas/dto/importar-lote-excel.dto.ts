@@ -1,11 +1,17 @@
+import { TipoDispositivo } from '../../../common/constants/categorias-activo.constant';
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsDateString, IsInt, IsOptional, IsString, Min, IsEnum } from 'class-validator';
 
 /**
  * Campos del formulario (multipart/form-data) que acompañan al archivo .xlsx en
  * POST /diademas/importar. El archivo en sí llega por separado (@UploadedFile()), no en el DTO.
  */
 export class ImportarLoteExcelDto {
+  /** Selector del tipo de activo gestionado: DIADEMA (por defecto) o YUBIKEY. */
+  @IsOptional()
+  @IsEnum(TipoDispositivo)
+  tipoDispositivo?: TipoDispositivo;
+
   @Type(() => Number)
   @IsInt()
   idProveedor: number;

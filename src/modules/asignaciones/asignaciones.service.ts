@@ -1460,7 +1460,7 @@ export class AsignacionesService {
       try {
         const actaExistente = await this.prisma.actaDocumento.findFirst({
           where: {
-            tipoActivo: 'DIADEMA',
+            tipoActivo: { in: ['DIADEMA', 'YUBIKEY'] },
             tipoOperacion: 'ASIGNACION',
             idRegistro: asignacionId,
           },
@@ -1477,7 +1477,7 @@ export class AsignacionesService {
 
           await this.actasGeneradorService.generarActa(
             {
-              tipoActivo: 'DIADEMA',
+              tipoActivo: actaExistente.tipoActivo,
               tipoOperacion: 'ASIGNACION',
               sede: asignacion.empleado.sede || 'SIN_SEDE',
               idRegistro: asignacionId,

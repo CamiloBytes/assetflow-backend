@@ -413,7 +413,7 @@ Notas:
 
 ## 7. Categorías de activo
 
-Hoy solo existe la categoría "Diademas" (Etapa 1); el modelo ya soporta agregar más para PC/Pantallas en etapas futuras.
+Hoy existen "Diademas" (Etapa 1) y "YubiKey" (la crea la migración `20261104120000_yubikey`); el modelo ya soporta agregar más para PC/Pantallas en etapas futuras. Ambas se gestionan por `/diademas` (sección 20), no por `/activos`.
 
 | Método | Ruta | Rol | Body |
 |---|---|---|---|
@@ -2188,6 +2188,33 @@ API dedicada para inventario, consulta **y alta** de diademas, filtrando/fijando
 la categoría "Diademas" (ID 1). Antes, dar de alta una diadema pasaba por `POST /activos`; ya no
 — `/activos` rechaza esa categoría (ver aviso en la sección 11) y la creación vive aquí.
 
+### 20.0 YubiKey: mismo módulo, selector `tipoDispositivo`
+
+Las **YubiKey** se gestionan con estos mismos endpoints y el mismo ciclo de vida (alta, asignación,
+devolución, baja, reaparición) y la misma acta (IT-F-44 / IT-F-49). Se elige con el campo
+**`tipoDispositivo`**: `DIADEMA` (por defecto, si se omite) o `YUBIKEY`.
+
+| Dónde va | Endpoints |
+|---|---|
+| **Query** | `GET /diademas`, `GET /diademas/disponibles`, `GET /diademas/estadisticas` |
+| **Body / formulario** | `POST /diademas`, `POST /diademas/lote`, `POST /diademas/importar` |
+| **No lo necesitan** (trabajan por id y sirven para ambos tipos) | `GET /diademas/:id`, `PATCH /diademas/:id`, `POST /diademas/:id/reaparicion` |
+
+- **Placa YubiKey:** formato obligatorio `EC-Y` + 5 dígitos (ej. `EC-Y00001`). Si no cumple: `400`
+  (`La placa "X" no tiene el formato de YUBIKEY (EC-Y00000).`; en lote/Excel se listan todos los errores).
+  Las diademas no tienen formato obligatorio.
+- **Categoría:** las YubiKey viven en la categoría "YubiKey" (distinta a Diademas), así que un empleado
+  puede tener **una diadema y una YubiKey** a la vez (la exclusividad es por categoría).
+- **`idTipoActivo`:** debe pertenecer a la categoría YubiKey (crear antes con `POST /tipos-activo`, ej. marca `YUBICO`).
+  En el Excel de carga masiva, si la columna `marca` va vacía se usa `YUBICO`.
+- **Lote automático:** el nombre sale `LOTE-YUBIKEY-<año>-<nnn>`.
+- **Acta:** al llamar `POST /actas-generador/generar` envía `tipoActivo: "YUBIKEY"` (en vez de `"DIADEMA"`); el PDF
+  muestra `YUBIKEY` en la columna ELEMENTO. `tipoActivo` ahora acepta `DIADEMA` y `YUBIKEY` (más los reservados `PC`, `PANTALLA`, `OTRO` sin generador aún).
+  Al aprobar una asignación temporal, el acta regenerada conserva el tipo de la original.
+- **`/activos` rechaza YubiKey** igual que diademas (`400`, usar `/diademas`), y las excluye de sus listados.
+- **Aún solo para diademas:** carga masiva de asignaciones temporales, carga histórica y los textos del cuestionario de devolución
+  (siguen diciendo "diadema"; pendiente de definición de negocio).
+
 > **Acceso lectura (GET):** Todos los roles autenticados.
 > **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_CREAR`/`DIADEMAS_IMPORTAR`).
 > La carga histórica (sección 20.7) es la excepción: solo `ADMIN_SISTEMA` la puede lanzar y ver su
@@ -2326,8 +2353,8 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
   "especificacionesTecnicas": {}
 }
 ```
-Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o no pertenece a la categoría
-Diademas. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
+Queda en estado `DISPONIBLE`. Para una YubiKey agrega `"tipoDispositivo": "YUBIKEY"` y una placa `EC-Y00000`
+(ver 20.0). `400` si `idTipoActivo` no existe o no pertenece a la categoría del dispositivo. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
 
 ### Corregir placa, serial o valor de un activo
 

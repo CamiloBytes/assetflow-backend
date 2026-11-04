@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import { CATEGORIA_DIADEMA_ID, NOMBRES_CATEGORIAS_DISPOSITIVO } from '../../common/constants/categorias-activo.constant';
 import { CorregirActivoDto } from './dto/corregir-activo.dto';
 import { CreateActivoDto } from './dto/create-activo.dto';
 import { CreateLoteActivosDto } from './dto/create-lote-activos.dto';
@@ -43,7 +43,8 @@ export class ActivosService {
 
     return {
       estado: filtros?.estado ? { nombreEstado: filtros.estado } : undefined,
-      idCategoriaActivo: filtros?.idCategoriaActivo ?? { not: CATEGORIA_DIADEMA_ID },
+      idCategoriaActivo: filtros?.idCategoriaActivo,
+      categoria: { nombreCategoria: { notIn: NOMBRES_CATEGORIAS_DISPOSITIVO } },
       idTipoActivo: filtros?.idTipoActivo,
       idLoteCompra: filtros?.idLoteCompra,
       idLoteCarga: filtros?.idLoteCarga,
@@ -153,6 +154,14 @@ export class ActivosService {
     };
   }
 
+  /** Diademas y YubiKey tienen puerta de entrada propia (`/diademas`); `/activos` las rechaza. */
+  async rechazarSiEsDispositivo(idCategoriaActivo: number, endpointSugerido: string): Promise<void> {
+    const categoria = await this.prisma.categoriaActivo.findUnique({ where: { id: idCategoriaActivo } });
+    if (idCategoriaActivo === CATEGORIA_DIADEMA_ID || (categoria && NOMBRES_CATEGORIAS_DISPOSITIVO.includes(categoria.nombreCategoria))) {
+      throw new BadRequestException(`Las diademas y YubiKey se gestionan desde ${endpointSugerido}, no desde /activos.`);
+    }
+  }
+
   async findOne(id: number) {
     const activo = await this.prisma.activo.findUnique({
       where: { id },
@@ -171,8 +180,8 @@ export class ActivosService {
       },
     });
     if (!activo) throw new NotFoundException('Activo no encontrado');
-    if (activo.idCategoriaActivo === CATEGORIA_DIADEMA_ID) {
-      throw new NotFoundException('Las diademas se consultan desde /diademas/:id, no desde /activos/:id.');
+    if (NOMBRES_CATEGORIAS_DISPOSITIVO.includes(activo.categoria.nombreCategoria)) {
+      throw new NotFoundException('Las diademas y YubiKey se consultan desde /diademas/:id, no desde /activos/:id.');
     }
 
     const asignacionAbierta = activo.asignaciones.find((a) => a.fechaDevolucion === null);
@@ -198,7 +207,7 @@ export class ActivosService {
     nombreCategoria: string,
     nombreEmpleadoAsignado: string | null,
   ): { responsable: string; puesto: string } {
-    if (nombreCategoria === 'Diademas') {
+    if (NOMBRES_CATEGORIAS_DISPOSITIVO.includes(nombreCategoria)) {
       return {
         responsable: nombreEmpleadoAsignado ?? 'Sin asignar',
         puesto: 'No aplica',
@@ -296,7 +305,7 @@ export class ActivosService {
     id: number,
     dto: CorregirActivoDto,
     usuarioId: number,
-    alcance: { soloCategoria?: number; excluirCategoria?: number },
+    alcance: { soloCategoria?: number; excluirCategoria?: number; excluirNombresCategoria?: string[] },
   ) {
     if (dto.numeroActivo === undefined && dto.serial === undefined && dto.valorActivo === undefined && dto.idSede === undefined) {
       throw new BadRequestException('Indica al menos un campo a corregir: numeroActivo, serial, valorActivo o idSede.');
@@ -307,10 +316,11 @@ export class ActivosService {
         const [activo] = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM activos WHERE id = ${id} FOR UPDATE`;
         if (!activo) throw new NotFoundException('Activo no encontrado');
 
-        const actual = await tx.activo.findUniqueOrThrow({ where: { id }, include: { estado: true } });
+        const actual = await tx.activo.findUniqueOrThrow({ where: { id }, include: { estado: true, categoria: true } });
         const fueraDeAlcance =
           (alcance.soloCategoria !== undefined && actual.idCategoriaActivo !== alcance.soloCategoria) ||
-          (alcance.excluirCategoria !== undefined && actual.idCategoriaActivo === alcance.excluirCategoria);
+          (alcance.excluirCategoria !== undefined && actual.idCategoriaActivo === alcance.excluirCategoria) ||
+          (alcance.excluirNombresCategoria?.includes(actual.categoria.nombreCategoria) ?? false);
         if (fueraDeAlcance) throw new NotFoundException('Activo no encontrado');
 
         if (actual.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
@@ -491,7 +501,7 @@ export class ActivosService {
     const where: Prisma.ActivoWhereInput = {
       idEstado: estadoDisponible.id,
       // Igual que en construirWhere(): las diademas se eligen desde /diademas/disponibles.
-      idCategoriaActivo: { not: CATEGORIA_DIADEMA_ID },
+      categoria: { nombreCategoria: { notIn: NOMBRES_CATEGORIAS_DISPOSITIVO } },
       ...(dto.idSede ? { idSede: dto.idSede } : {}),
       ...(dto.q
         ? {
