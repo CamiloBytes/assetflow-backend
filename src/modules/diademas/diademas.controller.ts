@@ -36,8 +36,8 @@ import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
 
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-@ApiTags('Diademas')
-@Controller({ path: 'diademas', version: '1' })
+@ApiTags('Dispositivos (diademas y YubiKey)')
+@Controller({ path: 'dispositivos', version: '1' })
 export class DiademasController {
   constructor(
     private readonly diademasService: DiademasService,
@@ -126,7 +126,7 @@ export class DiademasController {
   // --- Alta de diademas (antes vivía en /activos; ver diademas.service.ts) ---
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('DIADEMAS_CREAR')
+  @Permiso('DISPOSITIVOS_CREAR')
   @Post()
   @ApiOperation({ summary: 'Dar de alta una diadema individual' })
   create(@Body() dto: CreateDiademaDto, @CurrentUser() user: AuthenticatedUser) {
@@ -144,7 +144,7 @@ export class DiademasController {
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('DIADEMAS_CREAR')
+  @Permiso('DISPOSITIVOS_CREAR')
   @Post('lote')
   @ApiOperation({ summary: 'Dar de alta un lote de diademas (compra formal)' })
   createLote(@Body() dto: CreateLoteDiademasDto, @CurrentUser() user: AuthenticatedUser) {
@@ -153,9 +153,9 @@ export class DiademasController {
 
   // Carga histórica (conciliación ASIGNACION<->RETORNO de los Excel viejos). ASÍNCRONA: responde
   // de inmediato con el registro EN_ESPERA y el trabajo corre en segundo plano; el frontend hace
-  // polling a GET /diademas/carga-historica/:id (ver CargaHistoricaService).
+  // polling a GET /dispositivos/carga-historica/:id (ver CargaHistoricaService).
   @Roles(RolNombre.ADMIN_SISTEMA)
-  @Permiso('DIADEMAS_CARGA_HISTORICA')
+  @Permiso('DISPOSITIVOS_CARGA_HISTORICA')
   @Throttle({ default: { limit: 3, ttl: 60_000 } }) // inflar y conciliar un Excel de 30MB es lo más caro de la API
   @Post('carga-historica')
   @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
@@ -190,7 +190,7 @@ export class DiademasController {
 
   // Debe ir ANTES de ":id" para evitar conflicto de ruta.
   @Roles(RolNombre.ADMIN_SISTEMA)
-  @Permiso('DIADEMAS_CARGA_HISTORICA')
+  @Permiso('DISPOSITIVOS_CARGA_HISTORICA')
   @Get('carga-historica/:id')
   @ApiOperation({ summary: 'Estado de una carga histórica (polling hasta CARGADO/ERROR)' })
   estadoCargaHistorica(@Param('id', ParseIntPipe) id: number) {
@@ -200,7 +200,7 @@ export class DiademasController {
   // --- Carga masiva de inventario NUEVO (multipart, el archivo lo sube el propio frontend) ---
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('DIADEMAS_IMPORTAR')
+  @Permiso('DISPOSITIVOS_IMPORTAR')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('importar')
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
@@ -232,7 +232,7 @@ export class DiademasController {
   // --- Ciclo de vida de devoluciones: reaparición de una unidad ya dada de baja ---
 
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
-  @Permiso('DIADEMAS_REPORTAR_REAPARICION')
+  @Permiso('DISPOSITIVOS_REPORTAR_REAPARICION')
   @Post(':id/reaparicion')
   @ApiOperation({ summary: 'Registrar la reaparición física de una diadema ya dada de baja' })
   reaparicion(

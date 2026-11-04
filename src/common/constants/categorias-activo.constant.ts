@@ -1,6 +1,6 @@
 /**
  * Diademas es hoy la única categoría con datos reales (Etapa 1), pero ya tiene su propio
- * módulo dedicado (`/diademas`, lectura y escritura). El módulo genérico `/activos` queda
+ * módulo dedicado (`/dispositivos`, lectura y escritura). El módulo genérico `/activos` queda
  * reservado para las categorías que se agreguen en Etapa 2 (PC, Pantallas, etc.) y por eso
  * excluye Diademas de sus listados/creación — ver `activos.service.ts`/`activos.controller.ts`.
  * Constante centralizada para no repetir el id "1" en cada módulo que necesita distinguirla.
@@ -8,7 +8,7 @@
 export const CATEGORIA_DIADEMA_ID = 1;
 
 /**
- * Dispositivos que se gestionan desde `/diademas` (mismo ciclo de vida y misma acta).
+ * Dispositivos que se gestionan desde `/dispositivos` (mismo ciclo de vida y misma acta).
  * Diademas conserva su id fijo; YubiKey se resuelve por nombre de categoría porque su id
  * lo asigna la base de datos (la migración 20261104120000 la crea).
  */

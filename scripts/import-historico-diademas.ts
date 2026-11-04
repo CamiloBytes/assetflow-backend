@@ -5,7 +5,7 @@
  *
  * Toda la lógica de negocio vive AHORA en
  * src/modules/diademas/carga-historica/carga-historica-diademas.service.ts, que es el MISMO
- * servicio que ejecuta el endpoint HTTP POST /diademas/carga-historica. Este script es solo un
+ * servicio que ejecuta el endpoint HTTP POST /dispositivos/carga-historica. Este script es solo un
  * wrapper delgado: lee los archivos de disco y, en modo real, delega en ese servicio. Así el CLI
  * y la API aplican exactamente las mismas reglas (ver motor.ts para el detalle de conciliación).
  *

@@ -973,7 +973,7 @@ export class AsignacionesService {
 
         // Sin Solicitudes a propósito: no hay pérdida que registrar (el equipo no se da de baja) ni
         // incumplimiento del empleado (el defecto es de fábrica, no de uso). La resolución la
-        // decide un humano con PATCH /diademas/:id/estado.
+        // decide un humano con PATCH /dispositivos/:id/estado.
         return {
           clasificacion: ClasificacionMovimiento.DANO_FISICO,
           solicitudesGeneradas: [],

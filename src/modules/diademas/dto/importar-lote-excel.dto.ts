@@ -4,7 +4,7 @@ import { IsDateString, IsInt, IsOptional, IsString, Min, IsEnum } from 'class-va
 
 /**
  * Campos del formulario (multipart/form-data) que acompañan al archivo .xlsx en
- * POST /diademas/importar. El archivo en sí llega por separado (@UploadedFile()), no en el DTO.
+ * POST /dispositivos/importar. El archivo en sí llega por separado (@UploadedFile()), no en el DTO.
  */
 export class ImportarLoteExcelDto {
   /** Selector del tipo de activo gestionado: DIADEMA (por defecto) o YUBIKEY. */

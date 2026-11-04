@@ -18,7 +18,7 @@ export interface EstadoCargaHistoricaDto {
 /**
  * Orquesta la carga histórica como operación ASÍNCRONA con estado persistido, igual que
  * ActasGeneradorService: el endpoint responde de inmediato con el registro en EN_ESPERA y el
- * trabajo pesado corre en segundo plano; el frontend hace polling a GET /diademas/carga-historica/:id
+ * trabajo pesado corre en segundo plano; el frontend hace polling a GET /dispositivos/carga-historica/:id
  * hasta que el estado pasa a CARGADO o ERROR (barra de progreso de 4 fases: subida, EN_ESPERA,
  * EN_PROCESO, CARGADO|ERROR).
  *

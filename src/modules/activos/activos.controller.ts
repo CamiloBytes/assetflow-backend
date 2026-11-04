@@ -84,18 +84,18 @@ export class ActivosController {
   }
 
   // Solo el Administrador de Activos de TI puede dar de alta activos individuales.
-  // Diademas tiene su propio POST /diademas: se rechaza aquí para que no exista doble puerta
+  // Diademas tiene su propio POST /dispositivos: se rechaza aquí para que no exista doble puerta
   // de entrada al mismo inventario (ver CATEGORIA_DIADEMA_ID).
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_CREAR')
   @Post()
   async create(@Body() dto: CreateActivoDto, @CurrentUser() user: AuthenticatedUser) {
-    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas');
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/dispositivos');
     return this.activosService.create(dto, user.id);
   }
 
   // Corregir errores de digitación (placa, serial, valor). Todos los roles operativos; INVITADO
-  // queda fuera por el techo del catálogo. Las diademas se corrigen en PATCH /diademas/:id.
+  // queda fuera por el techo del catálogo. Las diademas se corrigen en PATCH /dispositivos/:id.
   @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
   @Permiso('ACTIVOS_EDITAR')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -108,7 +108,7 @@ export class ActivosController {
   @Permiso('ACTIVOS_CREAR')
   @Post('lote')
   async createLote(@Body() dto: CreateLoteActivosDto, @CurrentUser() user: AuthenticatedUser) {
-    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas/lote');
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/dispositivos/lote');
     return this.activosService.createLote(dto, user.id);
   }
 
@@ -120,7 +120,7 @@ export class ActivosController {
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @Post('carga-historica')
   async importarHistorico(@Body() dto: ImportarHistoricoDto) {
-    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/diademas/carga-historica');
+    await this.activosService.rechazarSiEsDispositivo(dto.idCategoriaActivo, '/dispositivos/carga-historica');
     return this.excelHistoricoService.importar(dto.filePath, dto.idCategoriaActivo, dto.idSede);
   }
 
