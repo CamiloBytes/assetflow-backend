@@ -38,7 +38,9 @@ const CUOTAS_DESCUENTO = '3';
  */
 @Injectable()
 export class EntregaDiademaGenerator implements ActaGenerator {
-  readonly tipoActivo = TipoActivoActa.DIADEMA;
+  readonly tipoActivo: TipoActivoActa = TipoActivoActa.DIADEMA;
+  /** Texto de la columna ELEMENTO; las subclases (YubiKey) lo sobreescriben. */
+  protected readonly etiquetaElemento: string = 'DIADEMA';
   readonly tipoOperacion = TipoOperacionActa.ASIGNACION;
 
   validar(dto: GenerarActaDto): void {
@@ -85,7 +87,7 @@ export class EntregaDiademaGenerator implements ActaGenerator {
       this.parrafoActivosAsignados(),
       this.barraInformacionActivo(),
       tablaInfoActivo([
-        { encabezado: 'ELEMENTO', ancho: 70, italico: true, valor: 'DIADEMA' },
+        { encabezado: 'ELEMENTO', ancho: 70, italico: true, valor: this.etiquetaElemento },
         { encabezado: 'MARCA', ancho: 90, valor: dto.activo.marca },
         { encabezado: 'NÚMERO SERIAL', ancho: 130, valor: dto.activo.serial || 'N/A' },
         { encabezado: 'PLACA DE ACTIVO', ancho: 180, valor: dto.activo.placaActivo },

@@ -129,7 +129,7 @@ describe('ActivosService.corregir', () => {
     await expect(service.corregir(99, { valorActivo: 1 }, 9, soloDiademas)).rejects.toThrow(NotFoundException);
   });
 
-  it('respeta el reparto: /diademas no toca otras categorías y /activos no toca diademas', async () => {
+  it('respeta el reparto: /dispositivos no toca otras categorías y /activos no toca diademas', async () => {
     prisma.seed({ id: 4, numeroActivo: 'PC-1', idCategoriaActivo: OTRA_CATEGORIA });
     await expect(service.corregir(4, { valorActivo: 1 }, 9, soloDiademas)).rejects.toThrow(NotFoundException);
     await expect(service.corregir(1, { valorActivo: 1 }, 9, { excluirCategoria: CATEGORIA_DIADEMA_ID })).rejects.toThrow(NotFoundException);

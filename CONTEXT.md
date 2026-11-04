@@ -153,13 +153,13 @@ src/
 
 ```
 1. GET  /empleados/buscar?q=nombre        → buscar empleado receptor
-2. GET  /diademas/disponibles             → elegir diadema disponible
+2. GET  /dispositivos/disponibles             → elegir diadema disponible
 3. POST /asignaciones                     → registra (PERMANENTE o TEMPORAL)
 4. POST /actas-generador/generar          → genera PDF firmado (async, polling)
-5. GET  /diademas/estadisticas            → refrescar dashboard
+5. GET  /dispositivos/estadisticas            → refrescar dashboard
 ```
 
-> Pasos 2 y 5 usan `/diademas`, no `/activos`: desde esta iteración `/activos` excluye Diademas
+> Pasos 2 y 5 usan `/dispositivos`, no `/activos`: desde esta iteración `/activos` excluye Diademas
 > (lectura y escritura) y queda reservado para las categorías de Etapa 2 (PC, Pantallas, etc.).
 > Hoy, sin esas categorías creadas, `/activos` devuelve vacío/cero en todo. Ver "Módulo Activos"
 > más abajo.
@@ -232,7 +232,7 @@ PENDIENTE → (TECNICO_II) → APROBADA_NIVEL_1 → (ADMIN_ACTIVOS_TI/ADMIN_SIST
   (nuevo) → `Activo` → `DISPONIBLE`. Rechazar cualquiera de las dos deja el activo tal cual
   (`EN_REVISION`) para que alguien decida manualmente qué hacer.
 
-### Reaparición y replaqueteo (`POST /diademas/:id/reaparicion`)
+### Reaparición y replaqueteo (`POST /dispositivos/:id/reaparicion`)
 
 Una diadema `DADO_DE_BAJA` **nunca revive su fila** (`activos.service.ts: cambiarEstado()` ya
 hacía la baja irreversible, y esto se respeta). Si reaparece:
@@ -252,7 +252,7 @@ CRUD genérico sobre `Activo`, pensado para las categorías que se agreguen en E
 Pantallas, etc.). **Excluye Diademas por completo** (lectura y escritura): con solo Diademas
 existiendo hoy, `GET /activos` devuelve `[]`, `/activos/disponibles` devuelve vacío,
 `/activos/estadisticas` devuelve todo en 0, y `POST /activos`/`/activos/lote`/`/activos/carga-historica`
-rechazan `idCategoriaActivo: 1` con `400` señalando el endpoint de `/diademas` equivalente.
+rechazan `idCategoriaActivo: 1` con `400` señalando el endpoint de `/dispositivos` equivalente.
 Esto evita que el mismo inventario aparezca duplicado, con forma distinta, en dos endpoints.
 
 Constante compartida `CATEGORIA_DIADEMA_ID` en `src/common/constants/categorias-activo.constant.ts`
@@ -267,16 +267,16 @@ lógica transaccional de alta — ver `diademas.module.ts` importando `ActivosMo
 
 | Endpoint | Método | Rol | Descripción |
 |---|---|---|---|
-| `/diademas` | GET | Todos (lectura) | Listar diademas (paginado, filtros por estado, búsqueda libre) |
-| `/diademas/disponibles` | GET | Todos (lectura) | Solo disponibles |
-| `/diademas/estadisticas` | GET | Todos (lectura) | Total, disponibles, asignados, valor |
-| `/diademas/:id` | GET | Todos (lectura) | Detalle con asignación actual |
-| `/diademas` | POST | `ADMIN_ACTIVOS_TI` | Alta individual (antes `POST /activos`) |
-| `/diademas/lote` | POST | `ADMIN_ACTIVOS_TI` | Alta por lote de compra (antes `POST /activos/lote`) |
-| `/diademas/importar` | POST | `ADMIN_ACTIVOS_TI` | Carga masiva de inventario NUEVO desde Excel (multipart; crea el `LoteCompra`) |
-| `/diademas/carga-historica` | POST | `ADMIN_SISTEMA` | **Carga histórica** (multipart, async): concilia ASIGNACION<->RETORNO de los Excel viejos. Responde `EN_ESPERA`; polling en `GET /diademas/carga-historica/:id`. Requiere permiso `DIADEMAS_CARGA_HISTORICA` (por defecto solo `ADMIN_SISTEMA`) |
-| `/diademas/carga-historica/:id` | GET | `ADMIN_SISTEMA` | Estado de una carga histórica (`EN_ESPERA`→`EN_PROCESO`→`CARGADO`\|`ERROR`) + resumen |
-| `/diademas/:id/reaparicion` | POST | `TECNICO`/`TECNICO_II`/`ADMIN_ACTIVOS_TI` | Reaparición de una unidad `DADO_DE_BAJA` (ver "Ciclo de Vida de Devoluciones") |
+| `/dispositivos` | GET | Todos (lectura) | Listar diademas (paginado, filtros por estado, búsqueda libre) |
+| `/dispositivos/disponibles` | GET | Todos (lectura) | Solo disponibles |
+| `/dispositivos/estadisticas` | GET | Todos (lectura) | Total, disponibles, asignados, valor |
+| `/dispositivos/:id` | GET | Todos (lectura) | Detalle con asignación actual |
+| `/dispositivos` | POST | `ADMIN_ACTIVOS_TI` | Alta individual (antes `POST /activos`) |
+| `/dispositivos/lote` | POST | `ADMIN_ACTIVOS_TI` | Alta por lote de compra (antes `POST /activos/lote`) |
+| `/dispositivos/importar` | POST | `ADMIN_ACTIVOS_TI` | Carga masiva de inventario NUEVO desde Excel (multipart; crea el `LoteCompra`) |
+| `/dispositivos/carga-historica` | POST | `ADMIN_SISTEMA` | **Carga histórica** (multipart, async): concilia ASIGNACION<->RETORNO de los Excel viejos. Responde `EN_ESPERA`; polling en `GET /dispositivos/carga-historica/:id`. Requiere permiso `DISPOSITIVOS_CARGA_HISTORICA` (por defecto solo `ADMIN_SISTEMA`) |
+| `/dispositivos/carga-historica/:id` | GET | `ADMIN_SISTEMA` | Estado de una carga histórica (`EN_ESPERA`→`EN_PROCESO`→`CARGADO`\|`ERROR`) + resumen |
+| `/dispositivos/:id/reaparicion` | POST | `TECNICO`/`TECNICO_II`/`ADMIN_ACTIVOS_TI` | Reaparición de una unidad `DADO_DE_BAJA` (ver "Ciclo de Vida de Devoluciones") |
 
 ## Módulo Licencias (API Dedicada)
 
@@ -363,11 +363,11 @@ Strategy pattern: cada tipo de activo tiene su generador.
   Prisma se invoca con `node node_modules/prisma/build/index.js`. `openssl` se instala en build
   **antes** de `prisma generate`, si no el Query Engine se genera para la libssl equivocada.
 - **Documentación:** API_FRONTEND.md actualizada con todos los endpoints de licencias y del
-  ciclo de vida de devoluciones; separación `/activos` (genérico, hoy vacío) vs `/diademas`
+  ciclo de vida de devoluciones; separación `/activos` (genérico, hoy vacío) vs `/dispositivos`
 - **Carga histórica (endpoint async):** desplegada y probada end-to-end en producción. Los CSV de
   auditoría se escriben en `<ACTAS_STORAGE_PATH>/reportes/diademas` (NO en `cwd`: el contenedor
   corre como `aqi` (uid 1001) y `/app` no es escribible) y un fallo al escribir el reporte **no**
-  aborta la carga. El permiso `DIADEMAS_CARGA_HISTORICA` es por defecto solo de `ADMIN_SISTEMA`
+  aborta la carga. El permiso `DISPOSITIVOS_CARGA_HISTORICA` es por defecto solo de `ADMIN_SISTEMA`
   (lanzar y consultar progreso), y en producción ya se le retiró a `ADMIN_ACTIVOS_TI` (la siembra
   de permisos solo corre con `rol_permisos` vacía; en una BD con permisos ya poblados hay que
   ajustarlo con `PUT /permisos/roles/:nombre`).
@@ -384,7 +384,7 @@ Strategy pattern: cada tipo de activo tiene su generador.
   cambio de contrato que el frontend tiene que adoptar, ver API_FRONTEND.md sección 12/13/20
 - Si algo del frontend todavía llama `/activos/disponibles`, `/activos/estadisticas`,
   `/activos/:id` o `POST /activos*` para diademas, hay que migrarlo a los equivalentes en
-  `/diademas` — es un cambio de contrato, no solo de datos (ver API_FRONTEND.md sección 11/20)
+  `/dispositivos` — es un cambio de contrato, no solo de datos (ver API_FRONTEND.md sección 11/20)
 - Crear generadores de actas para nuevos tipos de activo
 - Migrar datos de licencias existentes si los hay
 - Endpoints de reportes/exportación

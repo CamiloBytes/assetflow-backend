@@ -198,7 +198,7 @@ Listas paginadas por endpoint: `inventario` (`porTipoActivo`, `porCategoria`), `
 del mismo endpoint a la vez.
 
 **Listados que ya paginaban con `page`/`limit`** (se mantienen sus nombres y su objeto `pagination: { page, limit, total, totalPages }`;
-solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas/disponibles`, `/activos`, `/activos/disponibles`, `/licencias`,
+solo cambió el tamaño por defecto de 20 a **10**): `GET /dispositivos`, `/dispositivos/disponibles`, `/activos`, `/activos/disponibles`, `/licencias`,
 `/licencias/:id/consumo`, `/asignaciones-temporales/carga-masiva`; `GET /empleados/buscar` ya usaba 10.
 
 ---
@@ -206,7 +206,7 @@ solo cambió el tamaño por defecto de 20 a **10**): `GET /diademas`, `/diademas
 ### Límites de subida y de frecuencia
 
 - Los Excel se validan por contenido, no por nombre ni `Content-Type`: si el archivo no es un zip `.xlsx` real, o su contenido descomprimido supera ~100 MB, responde `400`. Cada subida admite **un solo archivo** (campo `archivo`) y hasta 20 campos de formulario.
-- Límite global: 100 peticiones por minuto por IP (`429` si se excede). Más estrictos por IP: `POST /diademas/carga-historica` y `POST /activos/carga-historica` 3/min; `POST /diademas/importar` y `POST /asignaciones-temporales/validar` 10/min; `POST /actas-generador/generar` 20/min. Ante un `429`, espera un minuto antes de reintentar.
+- Límite global: 100 peticiones por minuto por IP (`429` si se excede). Más estrictos por IP: `POST /dispositivos/carga-historica` y `POST /activos/carga-historica` 3/min; `POST /dispositivos/importar` y `POST /asignaciones-temporales/validar` 10/min; `POST /actas-generador/generar` 20/min. Ante un `429`, espera un minuto antes de reintentar.
 - `POST /actas-generador/generar`: los textos libres tienen tope (200 caracteres; `observaciones`, 2000) y responden `400` si lo superan.
 
 ## 2. Autenticación
@@ -413,7 +413,7 @@ Notas:
 
 ## 7. Categorías de activo
 
-Hoy solo existe la categoría "Diademas" (Etapa 1); el modelo ya soporta agregar más para PC/Pantallas en etapas futuras.
+Hoy existen "Diademas" (Etapa 1) y "YubiKey" (la crea la migración `20261104120000_yubikey`); el modelo ya soporta agregar más para PC/Pantallas en etapas futuras. Ambas se gestionan por `/dispositivos` (sección 20), no por `/activos`.
 
 | Método | Ruta | Rol | Body |
 |---|---|---|---|
@@ -471,15 +471,15 @@ sección 11 — no hay un `POST /lotes-compras` independiente.)
 
 > ⚠️ **Cambio importante:** hasta ahora este módulo **era** el inventario de diademas — Diademas
 > es la única categoría que existe, así que `/activos` devolvía exactamente lo mismo que
-> `/diademas`. Ya no: **`/activos` excluye Diademas** (lectura y escritura) y queda reservado
+> `/dispositivos`. Ya no: **`/activos` excluye Diademas** (lectura y escritura) y queda reservado
 > para las categorías de Etapa 2 (PC, Pantallas, etc.). Hoy, sin esas categorías todavía creadas,
 > **todo este módulo devuelve vacío** (`GET /activos` → `{ items: [], ... }`, `GET /activos/disponibles` →
 > `{ items: [], ... }`, `GET /activos/estadisticas` → todo en `0`) y sus `POST` rechazan
-> `idCategoriaActivo: 1` con `400` ("Las diademas se gestionan desde /diademas...").
+> `idCategoriaActivo: 1` con `400` ("Las diademas y YubiKey se gestionan desde /dispositivos...").
 >
-> **Para diademas, usa la sección 20 (`/diademas`)** — tiene los mismos endpoints de lectura que
-> tenía aquí (`disponibles`, `estadisticas`, `:id`) más `POST /diademas`, `POST /diademas/lote` y
-> `POST /diademas/carga-historica`, que reemplazan a los de este módulo para esa categoría.
+> **Para diademas, usa la sección 20 (`/dispositivos`)** — tiene los mismos endpoints de lectura que
+> tenía aquí (`disponibles`, `estadisticas`, `:id`) más `POST /dispositivos`, `POST /dispositivos/lote` y
+> `POST /dispositivos/carga-historica`, que reemplazan a los de este módulo para esa categoría.
 >
 > El contrato de filtros/paginación de esta sección sigue siendo válido — es lo que usará
 > cualquier categoría nueva que se agregue — solo que hoy no tiene datos que mostrar.
@@ -599,7 +599,7 @@ GET /activos/estadisticas
 GET /activos/estadisticas?estado=DISPONIBLE&idCategoriaActivo=2
 GET /activos/estadisticas?q=DELL
 ```
-`idCategoriaActivo=1` (Diademas) responde `400` — usa `GET /diademas/estadisticas`.
+`idCategoriaActivo=1` (Diademas) responde `400` — usa `GET /dispositivos/estadisticas`.
 
 **Cuando `agruparPor=tipoActivo`:** retorna el desglose por tipo (compatibilidad con usos
 avanzados de filtrado):
@@ -621,7 +621,7 @@ GET /activos/estadisticas?idLoteCarga=1&agruparPor=tipoActivo
 
 Igual que un elemento de la lista, pero además incluye `asignaciones` (historial completo,
 `empleado` incluido) y `historial` (bitácora de acciones sobre el activo). `404` si el activo es
-una Diadema — usa `GET /diademas/:id`.
+una Diadema — usa `GET /dispositivos/:id`.
 
 ### `POST /activos` — `ADMIN_ACTIVOS_TI`
 
@@ -638,13 +638,13 @@ una Diadema — usa `GET /diademas/:id`.
 }
 ```
 `idSede` es **obligatorio**: `400` si falta, si no existe o si la sede está desactivada. Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o pertenece a otra categoría, o
-si `idCategoriaActivo: 1` (Diademas — usa `POST /diademas`, sección 20).
+si `idCategoriaActivo: 1` (Diademas — usa `POST /dispositivos`, sección 20).
 
 ### `POST /activos/lote` — `ADMIN_ACTIVOS_TI`
 
 Da de alta un `LoteCompra` (a un proveedor) y todas sus unidades de una sola vez. Todas las
 unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arriba, `400` si
-`idCategoriaActivo: 1` — usa `POST /diademas/lote`. `idSede` es obligatorio y **todas las unidades del lote quedan en esa sede**.
+`idCategoriaActivo: 1` — usa `POST /dispositivos/lote`. `idSede` es obligatorio y **todas las unidades del lote quedan en esa sede**.
 
 ```json
 {
@@ -664,19 +664,19 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
 
 ### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` (capacidad `ACTIVOS_EDITAR`)
 
-Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /diademas/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
+Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /dispositivos/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
 
 ### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
 
 Carga histórica genérica desde un Excel con hojas "Asignaciones"/"Devoluciones" (uso puntual, no
 es el flujo diario). `{ filePath, idCategoriaActivo, idSede }` (`idSede` obligatorio: los activos que cree la carga quedan en esa sede) — `filePath` debe apuntar a un archivo ya
 depositado en el servidor, nunca a una ruta arbitraria enviada por el navegador. `400` si
-`idCategoriaActivo: 1` — usa `POST /diademas/carga-historica`.
+`idCategoriaActivo: 1` — usa `POST /dispositivos/carga-historica`.
 
 ### `GET /activos/disponibles` — cualquiera autenticado
 
 Devuelve **únicamente** activos con estado `DISPONIBLE` (listos para asignación), con paginación.
-**Para diademas usa `GET /diademas/disponibles`** (sección 20) — este endpoint ya no las incluye.
+**Para diademas usa `GET /dispositivos/disponibles`** (sección 20) — este endpoint ya no las incluye.
 No uses `GET /activos?estado=DISPONIBLE` para esto tampoco — este endpoint está optimizado
 y paginado.
 
@@ -796,8 +796,8 @@ GET /activos/disponibles?q=DELL&limit=50
 - `404` — `"Activo no encontrado"`, `"Empleado no encontrado"` o `"Formador no encontrado"`
 
 > **Flujo en el frontend después de un 201:** refresca las estadísticas
-> (`GET /diademas/estadisticas` si `idActivo` era una diadema; `GET /activos/estadisticas` para
-> cualquier otra categoría) y la lista de disponibles (`GET /diademas/disponibles` /
+> (`GET /dispositivos/estadisticas` si `idActivo` era una diadema; `GET /activos/estadisticas` para
+> cualquier otra categoría) y la lista de disponibles (`GET /dispositivos/disponibles` /
 > `GET /activos/disponibles`, según corresponda). Los números habrán cambiado automáticamente.
 
 ### Devolución guiada por preguntas (cuestionario de inspección)
@@ -1176,7 +1176,7 @@ esperan nivel 1 no aparecen aquí — ver `GET /solicitudes/pendientes-nivel1`.
 Decisión **final**. Si se **aprueba** una `BAJA`, el activo pasa a `DADO_DE_BAJA`: desde el
 sistema no se cambia con `PATCH /activos/:id/estado` ni con ninguna otra solicitud. **La única
 excepción** es una solicitud `REPLAQUETEO` aprobada (más abajo), que es como se reactiva una
-unidad que reaparece (ver `POST /diademas/:id/reaparicion`, sección 20.8). Si se **aprueba** una
+unidad que reaparece (ver `POST /dispositivos/:id/reaparicion`, sección 20.8). Si se **aprueba** una
 `REVISION`, el activo pasa a `DISPONIBLE`.
 Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
 
@@ -1847,7 +1847,7 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
 
 ```
 1. GET /empleados/buscar?q=nombre                → buscar y seleccionar el empleado receptor
-2. GET /diademas/disponibles?q=LOGI               → elegir la unidad física disponible a entregar
+2. GET /dispositivos/disponibles?q=LOGI               → elegir la unidad física disponible a entregar
 3. POST /asignaciones                             → registra la asignación en el sistema
      { idActivo, idEmpleado, tipoAsignacion }
 4. Capturar en el frontend (canvas) la firma de quien entrega y de quien recibe
@@ -1856,10 +1856,10 @@ window.open(url); // o asignarlo a un <a download> / <iframe>
        activo: {...}, asignacion: { tipo }, empleadoEntrega, empleadoRecibe,
        firmaQuienEntrega, firmaQuienRecibe }
 6. Usar la "urlDescarga" de la respuesta para mostrar/descargar el PDF al usuario
-7. GET /diademas/estadisticas                     → refrescar las tarjetas del dashboard
+7. GET /dispositivos/estadisticas                     → refrescar las tarjetas del dashboard
 ```
 
-> Este flujo es específico de diademas (paso 2 y 7 usan `/diademas`, no `/activos` — ver aviso
+> Este flujo es específico de diademas (paso 2 y 7 usan `/dispositivos`, no `/activos` — ver aviso
 > en la sección 11). Cuando exista otra categoría con acta implementada, el mismo patrón usa
 > `/activos/disponibles` y `/activos/estadisticas` en su lugar.
 
@@ -2182,21 +2182,102 @@ GET /estadisticas/actas?desde=2026-07-01&hasta=2026-09-30
 
 ---
 
-## 20. Diademas (API dedicada)
+## 20. Dispositivos: diademas y YubiKey (`/dispositivos`)
 
-API dedicada para inventario, consulta **y alta** de diademas, filtrando/fijando automáticamente
-la categoría "Diademas" (ID 1). Antes, dar de alta una diadema pasaba por `POST /activos`; ya no
-— `/activos` rechaza esa categoría (ver aviso en la sección 11) y la creación vive aquí.
+> ⚠️ **Cambio que rompe compatibilidad (breaking change):** `/diademas` **ya no existe**. Todo lo que
+> estaba bajo `/diademas` ahora está bajo **`/dispositivos`**, sin alias. Además, las capacidades de
+> permiso `DIADEMAS_*` se renombraron a `DISPOSITIVOS_*` (ver 20.0.1).
+
+API dedicada para inventario, consulta **y alta** de **diademas y YubiKey**. Sin `tipoDispositivo` opera
+sobre diademas (categoría "Diademas", ID 1), así que el comportamiento anterior se conserva. Antes, dar
+de alta una diadema pasaba por `POST /activos`; ya no — `/activos` rechaza estas categorías (ver aviso
+en la sección 11) y la creación vive aquí.
+
+### 20.0.1 Guía de migración para el frontend
+
+**1. Cambiar la URL base** (mismo método, mismo body, mismo response):
+
+| Antes | Ahora |
+|---|---|
+| `GET /diademas` | `GET /dispositivos` |
+| `GET /diademas/disponibles` | `GET /dispositivos/disponibles` |
+| `GET /diademas/estadisticas` | `GET /dispositivos/estadisticas` |
+| `GET /diademas/plantilla` | `GET /dispositivos/plantilla` |
+| `GET /diademas/:id` | `GET /dispositivos/:id` |
+| `POST /diademas` | `POST /dispositivos` |
+| `PATCH /diademas/:id` | `PATCH /dispositivos/:id` |
+| `POST /diademas/lote` | `POST /dispositivos/lote` |
+| `POST /diademas/importar` | `POST /dispositivos/importar` |
+| `POST /diademas/carga-historica` | `POST /dispositivos/carga-historica` |
+| `GET /diademas/carga-historica/:id` | `GET /dispositivos/carga-historica/:id` |
+| `POST /diademas/:id/reaparicion` | `POST /dispositivos/:id/reaparicion` |
+
+Un `GET /diademas` ahora responde `404`. Busca y reemplaza en el front todas las llamadas y rutas que
+apunten a `/diademas` (incluye los textos de error del backend que ya mencionan `/dispositivos`).
+
+**2. Renombrar las capacidades de permiso** (`GET /permisos`, `GET /auth/me`, gestión de roles y de
+permisos denegados por usuario). La migración `20261104130000_permisos_dispositivos` conserva las
+asignaciones existentes; solo cambia la clave:
+
+| Antes | Ahora |
+|---|---|
+| `DIADEMAS_CREAR` | `DISPOSITIVOS_CREAR` |
+| `DIADEMAS_IMPORTAR` | `DISPOSITIVOS_IMPORTAR` |
+| `DIADEMAS_REPORTAR_REAPARICION` | `DISPOSITIVOS_REPORTAR_REAPARICION` |
+| `DIADEMAS_CARGA_HISTORICA` | `DISPOSITIVOS_CARGA_HISTORICA` |
+
+Cualquier `if (permisos.includes('DIADEMAS_CREAR'))` (mostrar/ocultar botones) debe usar la clave nueva.
+
+**3. Agregar el selector de tipo** en las pantallas de inventario: un campo "Tipo de activo"
+(`DIADEMA` | `YUBIKEY`), que viaja como `tipoDispositivo` (ver 20.0). Si no se envía, es `DIADEMA`.
+
+**4. Actas:** al generar el PDF usa `tipoActivo: "YUBIKEY"` para una YubiKey y `"DIADEMA"` para una diadema
+(`POST /actas-generador/generar`, sección 16.2).
+
+**5. Flujo mínimo para empezar con YubiKey:**
+1. Crear un tipo de activo en la categoría "YubiKey" (sección 9; marca `YUBICO`). El id de la categoría sale de `GET /categorias-activo`.
+2. `POST /dispositivos` con `tipoDispositivo: "YUBIKEY"`, `numeroActivo: "EC-Y00001"`, `idTipoActivo`, `idSede`, `fechaIngreso`
+   (o `POST /dispositivos/lote`, o `POST /dispositivos/importar` con el Excel).
+3. `GET /dispositivos/disponibles?tipoDispositivo=YUBIKEY` para elegir la unidad al asignar.
+4. `POST /asignaciones` con el `idActivo` (sin cambios), y `POST /actas-generador/generar` con `tipoActivo: "YUBIKEY"`.
+5. Devolución, cambio, baja y reaparición usan los mismos endpoints de siempre (`/asignaciones/...`, `/solicitudes`, `POST /dispositivos/:id/reaparicion`).
+
+### 20.0 YubiKey: mismo módulo, selector `tipoDispositivo`
+
+Las **YubiKey** se gestionan con estos mismos endpoints y el mismo ciclo de vida (alta, asignación,
+devolución, baja, reaparición) y la misma acta (IT-F-44 / IT-F-49). Se elige con el campo
+**`tipoDispositivo`**: `DIADEMA` (por defecto, si se omite) o `YUBIKEY`.
+
+| Dónde va | Endpoints |
+|---|---|
+| **Query** | `GET /dispositivos`, `GET /dispositivos/disponibles`, `GET /dispositivos/estadisticas` |
+| **Body / formulario** | `POST /dispositivos`, `POST /dispositivos/lote`, `POST /dispositivos/importar` |
+| **No lo necesitan** (trabajan por id y sirven para ambos tipos) | `GET /dispositivos/:id`, `PATCH /dispositivos/:id`, `POST /dispositivos/:id/reaparicion` |
+
+- **Placa YubiKey:** formato obligatorio `EC-Y` + 5 dígitos (ej. `EC-Y00001`). Si no cumple: `400`
+  (`La placa "X" no tiene el formato de YUBIKEY (EC-Y00000).`; en lote/Excel se listan todos los errores).
+  Las diademas no tienen formato obligatorio.
+- **Categoría:** las YubiKey viven en la categoría "YubiKey" (distinta a Diademas), así que un empleado
+  puede tener **una diadema y una YubiKey** a la vez (la exclusividad es por categoría).
+- **`idTipoActivo`:** debe pertenecer a la categoría YubiKey (crear antes con `POST /tipos-activo`, ej. marca `YUBICO`).
+  En el Excel de carga masiva, si la columna `marca` va vacía se usa `YUBICO`.
+- **Lote automático:** el nombre sale `LOTE-YUBIKEY-<año>-<nnn>`.
+- **Acta:** al llamar `POST /actas-generador/generar` envía `tipoActivo: "YUBIKEY"` (en vez de `"DIADEMA"`); el PDF
+  muestra `YUBIKEY` en la columna ELEMENTO. `tipoActivo` ahora acepta `DIADEMA` y `YUBIKEY` (más los reservados `PC`, `PANTALLA`, `OTRO` sin generador aún).
+  Al aprobar una asignación temporal, el acta regenerada conserva el tipo de la original.
+- **`/activos` rechaza YubiKey** igual que diademas (`400`, usar `/dispositivos`), y las excluye de sus listados.
+- **Aún solo para diademas:** carga masiva de asignaciones temporales, carga histórica y los textos del cuestionario de devolución
+  (siguen diciendo "diadema"; pendiente de definición de negocio).
 
 > **Acceso lectura (GET):** Todos los roles autenticados.
-> **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_CREAR`/`DIADEMAS_IMPORTAR`).
+> **Acceso escritura (POST):** Solo `ADMIN_ACTIVOS_TI` (permiso `DISPOSITIVOS_CREAR`/`DISPOSITIVOS_IMPORTAR`).
 > La carga histórica (sección 20.7) es la excepción: solo `ADMIN_SISTEMA` la puede lanzar y ver su
-> progreso (permiso `DIADEMAS_CARGA_HISTORICA`).
+> progreso (permiso `DISPOSITIVOS_CARGA_HISTORICA`).
 
 ### 20.1 Listar diademas
 
 ```
-GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
+GET /dispositivos?estado=DISPONIBLE&q=LOGI&page=1&limit=20
 ```
 
 | Parámetro | Tipo | Requerido | Descripción |
@@ -2217,7 +2298,7 @@ GET /diademas?estado=DISPONIBLE&q=LOGI&page=1&limit=20
 > (o el nombre de quien la tenga ahora), jamás "Juan Pérez".
 
 ```
-GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
+GET /dispositivos?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
 ```
 
 **Response:**
@@ -2244,15 +2325,15 @@ GET /diademas?estado=ASIGNADO&custodio=Juan%20Perez&page=1&limit=20
 ```
 
 > **Lote:** cada diadema trae `lote`, el lote con el que se anexó (`{ id, nombre, numeroFactura, fechaIngreso,
-> proveedor: { id, nombre } }`), tanto en el listado como en `GET /diademas/:id`. Para mostrarlo basta `lote?.nombre`
+> proveedor: { id, nombre } }`), tanto en el listado como en `GET /dispositivos/:id`. Para mostrarlo basta `lote?.nombre`
 > (ej. `LOTE-DIADEMAS-2026-001`, el que genera la carga por lote desde Excel). Es `null` si la diadema no tiene lote
 > (por ejemplo, una dada de alta una a una sin `idLoteCompra`); `lote.nombre` también puede ser `null` en los lotes
-> creados por `POST /diademas/lote`, que no lo autogenera.
+> creados por `POST /dispositivos/lote`, que no lo autogenera.
 
 ### 20.2 Diademas disponibles
 
 ```
-GET /diademas/disponibles?q=LOGI&idSede=1&page=1&limit=20
+GET /dispositivos/disponibles?q=LOGI&idSede=1&page=1&limit=20
 ```
 
 Solo retorna diademas con estado `DISPONIBLE`. `idSede` (opcional) limita a las de esa sede: es el stock disponible de la sede. Cada item incluye su `sede`.
@@ -2260,7 +2341,7 @@ Solo retorna diademas con estado `DISPONIBLE`. `idSede` (opcional) limita a las 
 ### 20.3 Estadísticas de diademas
 
 ```
-GET /diademas/estadisticas
+GET /dispositivos/estadisticas
 ```
 
 **Response:**
@@ -2278,7 +2359,7 @@ GET /diademas/estadisticas
 ### 20.4 Obtener diadema por ID
 
 ```
-GET /diademas/:id
+GET /dispositivos/:id
 ```
 
 **Response:**
@@ -2309,7 +2390,7 @@ que el frontend tenga que manejar dos formas distintas de leer "quién la tiene 
 ### 20.5 Dar de alta una diadema individual
 
 ```
-POST /diademas
+POST /dispositivos
 Content-Type: application/json
 ```
 
@@ -2326,13 +2407,13 @@ Igual que el antiguo `POST /activos`, pero sin `idCategoriaActivo` (siempre Diad
   "especificacionesTecnicas": {}
 }
 ```
-Queda en estado `DISPONIBLE`. `400` si `idTipoActivo` no existe o no pertenece a la categoría
-Diademas. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
+Queda en estado `DISPONIBLE`. Para una YubiKey agrega `"tipoDispositivo": "YUBIKEY"` y una placa `EC-Y00000`
+(ver 20.0). `400` si `idTipoActivo` no existe o no pertenece a la categoría del dispositivo. **Response:** objeto `Activo` completo (mismo shape que devolvía `POST /activos`).
 
 ### Corregir placa, serial o valor de un activo
 
 ```
-PATCH /diademas/:id        (diademas)
+PATCH /dispositivos/:id        (diademas)
 PATCH /activos/:id         (el resto de categorías; rechaza diademas con 404)
 Content-Type: application/json
 ```
@@ -2356,7 +2437,7 @@ Para arreglar errores de digitación. **Roles:** `ADMIN_SISTEMA`, `ADMIN_ACTIVOS
 ### 20.6 Dar de alta un lote de diademas
 
 ```
-POST /diademas/lote
+POST /dispositivos/lote
 Content-Type: application/json
 ```
 
@@ -2380,13 +2461,13 @@ todas sus unidades de una sola vez; todas comparten `idTipoActivo` y `idSede`.
 
 ### 20.7 Carga histórica de diademas desde Excel (multipart, asíncrona)
 
-> Solo `ADMIN_SISTEMA` (permiso `DIADEMAS_CARGA_HISTORICA`). Es la
+> Solo `ADMIN_SISTEMA` (permiso `DISPOSITIVOS_CARGA_HISTORICA`). Es la
 > conciliación real ASIGNACION<->RETORNO de los Excel históricos viejos (varias sedes), NO el alta
-> de inventario nuevo — para eso está `POST /diademas/importar`. Solo el admin puede **lanzar** la
-> carga y **consultar** su progreso (`GET /diademas/carga-historica/:id`).
+> de inventario nuevo — para eso está `POST /dispositivos/importar`. Solo el admin puede **lanzar** la
+> carga y **consultar** su progreso (`GET /dispositivos/carga-historica/:id`).
 
 ```
-POST /diademas/carga-historica
+POST /dispositivos/carga-historica
 Content-Type: multipart/form-data
 ```
 
@@ -2395,7 +2476,7 @@ Content-Type: multipart/form-data
 | `archivo` | file | sí | Excel `.xlsx`/`.xlsm` con hojas de ASIGNACION y RETORNO |
 | `lote` | number | no (default `1`) | Número de `LoteCarga` destino. TODAS las unidades del archivo caen en ese lote, sin importar la sede (el lote además queda enlazado al proveedor `CARGA HISTÓRICA`, NIT `900.532.450-9`) |
 
-La sede de cada activo se toma del texto de sede que trae el Excel, resuelto contra el catálogo (código o alias, sin distinguir mayúsculas ni tildes). Si un texto no coincide con ninguna sede, esos activos se cargan **sin sede** y quedan visibles con `GET /diademas?sinSede=true` para completarlos con `PATCH /diademas/:id`.
+La sede de cada activo se toma del texto de sede que trae el Excel, resuelto contra el catálogo (código o alias, sin distinguir mayúsculas ni tildes). Si un texto no coincide con ninguna sede, esos activos se cargan **sin sede** y quedan visibles con `GET /dispositivos?sinSede=true` para completarlos con `PATCH /dispositivos/:id`.
 
 La respuesta es inmediata (no espera el procesamiento):
 
@@ -2416,7 +2497,7 @@ La respuesta es inmediata (no espera el procesamiento):
 El frontend hace **polling** sobre el estado hasta que salga de `EN_ESPERA`/`EN_PROCESO`:
 
 ```
-GET /diademas/carga-historica/:id
+GET /dispositivos/carga-historica/:id
 ```
 
 ```json
@@ -2447,10 +2528,10 @@ un wrapper delgado del mismo servicio).
 
 ### 20.8 Reaparición de una diadema que se daba por perdida
 
-> Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DIADEMAS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
+> Solo `TECNICO_II` y `ADMIN_ACTIVOS_TI` (permiso `DISPOSITIVOS_REPORTAR_REAPARICION`); el `TECNICO` recibe 403 y no debe ver la acción.
 
 ```
-POST /diademas/:id/reaparicion
+POST /dispositivos/:id/reaparicion
 Content-Type: application/json
 ```
 
@@ -2504,7 +2585,7 @@ solicitud queda `APROBADA`. `400` si la placa la usa otro activo.
 ### 20.9 Descargar la plantilla oficial de Excel
 
 ```
-GET /diademas/plantilla
+GET /dispositivos/plantilla
 ```
 
 Roles: cualquiera autenticado. Devuelve el binario del archivo (`Content-Type:
@@ -2513,7 +2594,7 @@ filename="plantilla-carga-diademas.xlsx"`) — igual que la descarga de un acta 
 En el navegador:
 
 ```js
-const res = await fetch(`${BASE_URL}/diademas/plantilla`, { credentials: 'include' });
+const res = await fetch(`${BASE_URL}/dispositivos/plantilla`, { credentials: 'include' });
 const blob = await res.blob();
 const url = URL.createObjectURL(blob);
 const a = document.createElement('a');
@@ -2541,7 +2622,7 @@ Excel** — se mandan como campos del formulario al subir el archivo (sección 2
 ### 20.10 Carga masiva de diademas nuevas (sube el Excel ya lleno)
 
 ```
-POST /diademas/importar
+POST /dispositivos/importar
 Content-Type: multipart/form-data
 ```
 
@@ -2571,7 +2652,7 @@ form.append('idSede', '1'); // id de la sede elegida en el selector (GET /sedes)
 form.append('fechaIngreso', '2026-09-28');
 form.append('numeroFactura', 'F-00456');
 
-const res = await fetch(`${BASE_URL}/diademas/importar`, {
+const res = await fetch(`${BASE_URL}/dispositivos/importar`, {
   method: 'POST',
   credentials: 'include',
   body: form, // NUNCA fijar Content-Type manualmente: el navegador pone el boundary correcto
@@ -3064,9 +3145,9 @@ Un `403` con "No tienes permisos para realizar esta acción" significa que el ro
 cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
 temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
 
-**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (todos los roles menos `INVITADO`) · `DIADEMAS_CREAR` crear diademas y lotes ·
-`DIADEMAS_IMPORTAR` importar Excel · `DIADEMAS_CARGA_HISTORICA` ejecutar/consultar la carga
-histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DIADEMAS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (todos los roles menos `INVITADO`) · `DISPOSITIVOS_CREAR` crear diademas y lotes ·
+`DISPOSITIVOS_IMPORTAR` importar Excel · `DISPOSITIVOS_CARGA_HISTORICA` ejecutar/consultar la carga
+histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DISPOSITIVOS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
 `TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.
 
 **Bajas y descuentos**: `SOLICITUDES_CREAR` · `SOLICITUDES_VER_COLAS` · `SOLICITUDES_APROBAR_NIVEL1` ·

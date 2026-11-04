@@ -134,6 +134,7 @@ enum RolNombre {
 
 enum TipoActivoActa {
   DIADEMA
+  YUBIKEY
   PC
   PANTALLA
   OTRO

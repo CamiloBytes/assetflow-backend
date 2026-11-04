@@ -1,11 +1,17 @@
+import { TipoDispositivo } from '../../../common/constants/categorias-activo.constant';
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsDateString, IsInt, IsNumber, IsOptional, IsString, Min, IsEnum } from 'class-validator';
 
 /**
  * Igual que CreateActivoDto (activos/dto/create-activo.dto.ts) pero sin idCategoriaActivo:
  * aquí siempre es CATEGORIA_DIADEMA_ID, lo fija el service, no el caller.
  */
 export class CreateDiademaDto {
+  /** Selector del tipo de activo gestionado: DIADEMA (por defecto) o YUBIKEY. */
+  @IsOptional()
+  @IsEnum(TipoDispositivo)
+  tipoDispositivo?: TipoDispositivo;
+
   @IsString()
   numeroActivo: string;
 

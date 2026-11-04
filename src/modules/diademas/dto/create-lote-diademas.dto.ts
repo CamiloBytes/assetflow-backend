@@ -1,3 +1,4 @@
+import { TipoDispositivo } from '../../../common/constants/categorias-activo.constant';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -9,6 +10,7 @@ import {
   IsString,
   Min,
   ValidateNested,
+  IsEnum,
 } from 'class-validator';
 
 class UnidadLoteDiademaDto {
@@ -22,6 +24,11 @@ class UnidadLoteDiademaDto {
 
 /** Igual que CreateLoteActivosDto (activos/dto/create-lote-activos.dto.ts), sin idCategoriaActivo. */
 export class CreateLoteDiademasDto {
+  /** Selector del tipo de activo gestionado: DIADEMA (por defecto) o YUBIKEY. */
+  @IsOptional()
+  @IsEnum(TipoDispositivo)
+  tipoDispositivo?: TipoDispositivo;
+
   @IsInt()
   @Type(() => Number)
   idProveedor: number;

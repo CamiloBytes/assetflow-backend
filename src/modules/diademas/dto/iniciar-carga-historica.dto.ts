@@ -3,7 +3,7 @@ import { IsInt, IsOptional, Min } from 'class-validator';
 
 /**
  * Campos del formulario (multipart/form-data) que acompañan al archivo Excel en
- * POST /diademas/carga-historica. El archivo llega por separado (@UploadedFile()).
+ * POST /dispositivos/carga-historica. El archivo llega por separado (@UploadedFile()).
  */
 export class IniciarCargaHistoricaDto {
   @Type(() => Number)

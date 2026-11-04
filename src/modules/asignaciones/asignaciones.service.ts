@@ -973,7 +973,7 @@ export class AsignacionesService {
 
         // Sin Solicitudes a propósito: no hay pérdida que registrar (el equipo no se da de baja) ni
         // incumplimiento del empleado (el defecto es de fábrica, no de uso). La resolución la
-        // decide un humano con PATCH /diademas/:id/estado.
+        // decide un humano con PATCH /dispositivos/:id/estado.
         return {
           clasificacion: ClasificacionMovimiento.DANO_FISICO,
           solicitudesGeneradas: [],
@@ -1460,7 +1460,7 @@ export class AsignacionesService {
       try {
         const actaExistente = await this.prisma.actaDocumento.findFirst({
           where: {
-            tipoActivo: 'DIADEMA',
+            tipoActivo: { in: ['DIADEMA', 'YUBIKEY'] },
             tipoOperacion: 'ASIGNACION',
             idRegistro: asignacionId,
           },
@@ -1477,7 +1477,7 @@ export class AsignacionesService {
 
           await this.actasGeneradorService.generarActa(
             {
-              tipoActivo: 'DIADEMA',
+              tipoActivo: actaExistente.tipoActivo,
               tipoOperacion: 'ASIGNACION',
               sede: asignacion.empleado.sede || 'SIN_SEDE',
               idRegistro: asignacionId,

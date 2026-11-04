@@ -5,7 +5,13 @@ import { ROLES_PLACA } from '../asignaciones/devolucion/devolucion.enums';
 import { aplicarReplaqueteoEnFila } from '../solicitudes/replaqueteo.util';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
+import {
+  CATEGORIA_DIADEMA_ID,
+  CONFIG_DISPOSITIVO,
+  NOMBRES_CATEGORIAS_DISPOSITIVO,
+  TipoDispositivo,
+  validarPlacaDispositivo,
+} from '../../common/constants/categorias-activo.constant';
 import { ActivosService } from '../activos/activos.service';
 import { DatosLoteExcel, ExcelLoteActivosService } from '../activos/importers/excel-lote.service';
 import { loteDeActivo } from '../activos/lote-activo.util';
@@ -25,31 +31,68 @@ export class DiademasService {
   ) {}
 
   /**
-   * Creación de diademas: reutiliza ActivosService.create/createLote (misma lógica
-   * transaccional + historial que el resto de categorías tendrán en Etapa 2), solo fijando
-   * idCategoriaActivo = CATEGORIA_DIADEMA_ID en vez de dejarlo elegir al caller. Es la
-   * contraparte de que /activos ahora rechace explícitamente idCategoriaActivo = Diademas
-   * (ver activos.controller.ts).
+   * Creación de diademas y YubiKey: reutiliza ActivosService.create/createLote, fijando la
+   * categoría según `tipoDispositivo` (DIADEMA por defecto) en vez de dejarla elegir al caller.
+   * Es la contraparte de que /activos rechace esas categorías (ver activos.controller.ts).
    */
+  /** Id de la categoría del dispositivo (se resuelve por nombre; YubiKey la crea la migración). */
+  private async idCategoria(tipo: TipoDispositivo): Promise<number> {
+    if (tipo === TipoDispositivo.DIADEMA) return CATEGORIA_DIADEMA_ID;
+    const { nombreCategoria } = CONFIG_DISPOSITIVO[tipo];
+    const categoria = await this.prisma.categoriaActivo.upsert({
+      where: { nombreCategoria },
+      update: {},
+      create: { nombreCategoria },
+    });
+    return categoria.id;
+  }
+
+  private exigirPlacas(tipo: TipoDispositivo, placas: string[]) {
+    const errores = placas.map((p) => validarPlacaDispositivo(tipo, p)).filter((e): e is string => e !== null);
+    if (errores.length > 0) throw new BadRequestException(errores.length === 1 ? errores[0] : { message: 'Placas con formato inválido.', errores });
+  }
+
   async create(dto: CreateDiademaDto, usuarioId: number) {
-    return this.activosService.create({ ...dto, idCategoriaActivo: CATEGORIA_DIADEMA_ID }, usuarioId);
+    const { tipoDispositivo = TipoDispositivo.DIADEMA, ...resto } = dto;
+    this.exigirPlacas(tipoDispositivo, [dto.numeroActivo]);
+    return this.activosService.create({ ...resto, idCategoriaActivo: await this.idCategoria(tipoDispositivo) }, usuarioId);
   }
 
   async createLote(dto: CreateLoteDiademasDto, usuarioId: number) {
-    return this.activosService.createLote({ ...dto, idCategoriaActivo: CATEGORIA_DIADEMA_ID }, usuarioId);
+    const { tipoDispositivo = TipoDispositivo.DIADEMA, ...resto } = dto;
+    this.exigirPlacas(tipoDispositivo, dto.unidades.map((u) => u.numeroActivo));
+    return this.activosService.createLote({ ...resto, idCategoriaActivo: await this.idCategoria(tipoDispositivo) }, usuarioId);
   }
 
   /**
-   * Carga masiva de diademas NUEVAS desde un Excel subido por el frontend (multipart).
-   * Crea automáticamente el LoteCompra (nombre tipo "LOTE-DIADEMAS-2026-001") y cada
-   * combinación marca/modelo que traiga el archivo. Todo o nada: ver ExcelLoteActivosService.
+   * Carga masiva de unidades NUEVAS desde un Excel subido por el frontend (multipart).
+   * Crea automáticamente el LoteCompra (nombre tipo "LOTE-DIADEMAS-2026-001" o "LOTE-YUBIKEY-...")
+   * y cada combinación marca/modelo que traiga el archivo. Todo o nada: ver ExcelLoteActivosService.
    */
-  async importarLoteExcel(buffer: Buffer, datos: DatosLoteExcel, usuarioId: number) {
-    return this.excelLoteService.importar(buffer, datos, CATEGORIA_DIADEMA_ID, usuarioId);
+  async importarLoteExcel(buffer: Buffer, datos: DatosLoteExcel & { tipoDispositivo?: TipoDispositivo }, usuarioId: number) {
+    const { tipoDispositivo = TipoDispositivo.DIADEMA, ...resto } = datos;
+    const config = CONFIG_DISPOSITIVO[tipoDispositivo];
+    return this.excelLoteService.importar(buffer, resto, await this.idCategoria(tipoDispositivo), usuarioId, {
+      validarPlaca: (placa) => validarPlacaDispositivo(tipoDispositivo, placa),
+      marcaPorDefecto: config.marcaPorDefecto,
+    });
   }
 
   async corregir(id: number, dto: CorregirActivoDto, usuarioId: number) {
-    return this.activosService.corregir(id, dto, usuarioId, { soloCategoria: CATEGORIA_DIADEMA_ID });
+    const activo = await this.prisma.activo.findFirst({
+      where: { id, categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
+      include: { categoria: true },
+    });
+    if (!activo) throw new NotFoundException('Activo no encontrado');
+    const tipo = this.tipoDeCategoria(activo.categoria.nombreCategoria);
+    if (dto.numeroActivo !== undefined) this.exigirPlacas(tipo, [dto.numeroActivo]);
+    return this.activosService.corregir(id, dto, usuarioId, { soloCategoria: activo.idCategoriaActivo });
+  }
+
+  private tipoDeCategoria(nombreCategoria: string): TipoDispositivo {
+    return nombreCategoria === CONFIG_DISPOSITIVO[TipoDispositivo.YUBIKEY].nombreCategoria
+      ? TipoDispositivo.YUBIKEY
+      : TipoDispositivo.DIADEMA;
   }
 
   generarPlantillaExcel(): Buffer {
@@ -70,10 +113,10 @@ export class DiademasService {
    */
   async reaparicion(id: number, dto: ReaparicionDiademaDto, usuarioId: number, rolUsuario: RolNombre) {
     const activo = await this.prisma.activo.findFirst({
-      where: { id, idCategoriaActivo: CATEGORIA_DIADEMA_ID },
+      where: { id, categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
       include: { estado: true },
     });
-    if (!activo) throw new NotFoundException('Diadema no encontrada');
+    if (!activo) throw new NotFoundException('Diadema o YubiKey no encontrada');
 
     const estado = activo.estado.nombreEstado;
     const bajaPendiente =
@@ -173,6 +216,7 @@ export class DiademasService {
   }
 
   async findAll(filtros?: {
+    tipoDispositivo?: TipoDispositivo;
     estado?: EstadoActivo;
     idTipoActivo?: number;
     marca?: string;
@@ -202,7 +246,7 @@ export class DiademasService {
     };
 
     const where: Prisma.ActivoWhereInput = {
-      idCategoriaActivo: CATEGORIA_DIADEMA_ID,
+      idCategoriaActivo: await this.idCategoria(filtros?.tipoDispositivo ?? TipoDispositivo.DIADEMA),
       ...(filtros?.estado ? { estado: { nombreEstado: filtros.estado } } : {}),
       ...(filtros?.idTipoActivo ? { idTipoActivo: filtros.idTipoActivo } : {}),
       ...(filtros?.sinSede ? { idSede: null } : filtros?.idSede ? { idSede: filtros.idSede } : {}),
@@ -278,7 +322,7 @@ export class DiademasService {
 
   async findOne(id: number) {
     const activo = await this.prisma.activo.findFirst({
-      where: { id, idCategoriaActivo: CATEGORIA_DIADEMA_ID },
+      where: { id, categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
       include: {
         estado: true,
         tipoActivo: true,
@@ -290,7 +334,7 @@ export class DiademasService {
         },
       },
     });
-    if (!activo) throw new NotFoundException('Diadema no encontrada');
+    if (!activo) throw new NotFoundException('Diadema o YubiKey no encontrada');
     return {
       id: activo.id,
       numeroActivo: activo.numeroActivo,
@@ -308,10 +352,10 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number) {
+  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA) {
     const skip = (page - 1) * limit;
     const where: Prisma.ActivoWhereInput = {
-      idCategoriaActivo: CATEGORIA_DIADEMA_ID,
+      idCategoriaActivo: await this.idCategoria(tipoDispositivo),
       estado: { nombreEstado: EstadoActivo.DISPONIBLE },
       ...(idSede ? { idSede } : {}),
       ...(q
@@ -351,14 +395,15 @@ export class DiademasService {
     };
   }
 
-  async estadisticas() {
+  async estadisticas(tipoDispositivo = TipoDispositivo.DIADEMA) {
+    const idCategoriaActivo = await this.idCategoria(tipoDispositivo);
     const [total, disponibles, asignados, enGarantia, dadosDeBaja, valorTotal] = await Promise.all([
-      this.prisma.activo.count({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
-      this.prisma.activo.aggregate({ where: { idCategoriaActivo: CATEGORIA_DIADEMA_ID }, _sum: { valorActivo: true } }),
+      this.prisma.activo.count({ where: { idCategoriaActivo } }),
+      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
+      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
+      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
+      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
+      this.prisma.activo.aggregate({ where: { idCategoriaActivo }, _sum: { valorActivo: true } }),
     ]);
 
     return {

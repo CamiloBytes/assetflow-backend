@@ -22,7 +22,7 @@ class FakePrisma {
     },
     count: async ({ where }: any) => this.activos.filter((a) => this.coincide(a, where)).length,
     findFirst: async ({ where }: any) => {
-      const activo = this.activos.find((a) => a.id === where.id && a.idCategoriaActivo === where.idCategoriaActivo);
+      const activo = this.activos.find((a) => a.id === where.id && a.idCategoriaActivo === (where.idCategoriaActivo ?? 1));
       return activo ? this.conRelaciones(activo) : null;
     },
   };

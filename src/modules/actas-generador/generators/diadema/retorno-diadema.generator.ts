@@ -35,7 +35,9 @@ import {
  */
 @Injectable()
 export class RetornoDiademaGenerator implements ActaGenerator {
-  readonly tipoActivo = TipoActivoActa.DIADEMA;
+  readonly tipoActivo: TipoActivoActa = TipoActivoActa.DIADEMA;
+  /** Texto de la columna ELEMENTO; las subclases (YubiKey) lo sobreescriben. */
+  protected readonly etiquetaElemento: string = 'DIADEMA';
   readonly tipoOperacion = TipoOperacionActa.DEVOLUCION;
 
   validar(dto: GenerarActaDto): void {
@@ -78,7 +80,7 @@ export class RetornoDiademaGenerator implements ActaGenerator {
         layout: BORDES_FORMULARIO,
       },
       tablaInfoActivo([
-        { encabezado: 'ELEMENTO', ancho: 60, italico: true, valor: 'DIADEMA' },
+        { encabezado: 'ELEMENTO', ancho: 60, italico: true, valor: this.etiquetaElemento },
         { encabezado: 'MARCA', ancho: 75, valor: dto.activo.marca },
         { encabezado: 'NÚMERO SERIAL', ancho: 100, valor: dto.activo.serial || 'N/A' },
         { encabezado: 'PLACA DE ACTIVO', ancho: 140, valor: dto.activo.placaActivo },

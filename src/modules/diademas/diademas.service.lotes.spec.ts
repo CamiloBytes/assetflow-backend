@@ -38,7 +38,7 @@ function crear(a: any) {
 }
 
 describe('Diademas: el lote con el que se anexó cada una', () => {
-  it('GET /diademas devuelve `lote` (compacto) y no expone loteCompra/loteCarga', async () => {
+  it('GET /dispositivos devuelve `lote` (compacto) y no expone loteCompra/loteCarga', async () => {
     const { service, llamadas } = crear(activo());
 
     const { items } = await service.findAll({});
@@ -66,7 +66,7 @@ describe('Diademas: el lote con el que se anexó cada una', () => {
     expect(items[0].lote).toBeNull();
   });
 
-  it('GET /diademas/:id también trae el lote', async () => {
+  it('GET /dispositivos/:id también trae el lote', async () => {
     const { service, llamadas } = crear(activo());
 
     const detalle = await service.findOne(1);
