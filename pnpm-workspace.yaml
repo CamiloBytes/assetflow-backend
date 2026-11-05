@@ -13,6 +13,17 @@ overrides:
   body-parser: '>=1.20.9 <2'
   brace-expansion: '>=1.1.21 <2'
   '@azure/msal-node': '>=7.1.2'
+  # pnpm audit (nov-2026): transitivas de @nestjs/cli, ts-jest y express, parcheadas dentro de
+  # la misma major que usa el padre. Las de herramientas de desarrollo no llegan a la imagen.
+  handlebars: '>=4.7.10'
+  tmp: '>=0.2.6'
+  glob: '>=14.0.2'
+  minimatch: '>=11.0.1'
+  'picomatch@4': '>=4.0.4 <5'
+  'ajv@8': '>=8.18.0 <9'
+  'qs@6': '>=6.16.1 <7'
+  'fast-uri@3': '>=3.1.9 <4'
+  'webpack@5': '>=5.104.1 <6'
 
 allowBuilds:
   '@nestjs/core': true
@@ -29,3 +40,9 @@ allowBuilds:
   prisma: true
   # Resuelve el binding nativo via optionalDependencies precompilados por plataforma.
   unrs-resolver: false
+
+# deepmerge (GHSA-gcqx-w48m-w2h4, baja): sin versión parcheada upstream. Solo llega por
+# @nestjs/cli y jest (herramientas de desarrollo); no está en el árbol de producción.
+auditConfig:
+  ignoreGhsas:
+    - GHSA-gcqx-w48m-w2h4

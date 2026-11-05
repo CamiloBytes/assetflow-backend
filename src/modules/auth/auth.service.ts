@@ -4,7 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { huellaRefreshToken, refreshTokenCoincide } from './refresh-token.util';
@@ -207,12 +207,12 @@ export class AuthService {
 
     const accessToken = this.jwt.sign(payload, {
       secret: this.config.get<string>('JWT_ACCESS_SECRET'),
-      expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN'),
+      expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES_IN') as JwtSignOptions['expiresIn'],
     });
 
     const refreshToken = this.jwt.sign(payload, {
       secret: this.config.get<string>('JWT_REFRESH_SECRET'),
-      expiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES_IN'),
+      expiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES_IN') as JwtSignOptions['expiresIn'],
     });
 
     const refreshTokenHash = huellaRefreshToken(refreshToken);
