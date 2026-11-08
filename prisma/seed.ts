@@ -83,8 +83,10 @@ async function main() {
     for (const u of usuariosPorRol) {
       const rol = await prisma.rol.findUniqueOrThrow({ where: { nombre: u.rol } });
       await prisma.usuarioSistema.upsert({
-        where: { email: u.email },
-        update: { documento: u.documento },
+        // Por documento (único y fijo): si el correo de la cuenta de prueba cambió entre versiones del
+        // seed, se actualiza la fila existente en vez de chocar con la restricción de documento.
+        where: { documento: u.documento },
+        update: { email: u.email },
         create: {
           email: u.email,
           nombre: u.nombre,
