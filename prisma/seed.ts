@@ -68,11 +68,11 @@ async function main() {
   const esProduccion = process.env.NODE_ENV === 'production';
   const passwordSeedUsuarios = process.env.SEED_USERS_PASSWORD;
   const usuariosPorRol: { rol: RolNombre; email: string; nombre: string; documento: string }[] = [
-    { rol: RolNombre.ADMIN_SISTEMA, email: 'seed.admin-sistema@aqiassesflow.local', nombre: 'Seed Admin Sistema', documento: '1000000001' },
-    { rol: RolNombre.ADMIN_ACTIVOS_TI, email: 'seed.admin-activos@aqiassesflow.local', nombre: 'Seed Admin Activos TI', documento: '1000000002' },
-    { rol: RolNombre.TECNICO, email: 'seed.tecnico@aqiassesflow.local', nombre: 'Seed Técnico', documento: '1000000003' },
-    { rol: RolNombre.TECNICO_II, email: 'seed.tecnico2@aqiassesflow.local', nombre: 'Seed Técnico II', documento: '1000000004' },
-    { rol: RolNombre.INVITADO, email: 'seed.invitado@aqiassesflow.local', nombre: 'Seed Invitado', documento: '1000000005' },
+    { rol: RolNombre.ADMIN_SISTEMA, email: 'admin-sistema@aqiassesflow.local', nombre: 'Seed Admin Sistema', documento: '1000000001' },
+    { rol: RolNombre.ADMIN_ACTIVOS_TI, email: 'admin-activos@aqiassesflow.local', nombre: 'Seed Admin Activos TI', documento: '1000000002' },
+    { rol: RolNombre.TECNICO, email: 'tecnico@aqiassesflow.local', nombre: 'Seed Técnico', documento: '1000000003' },
+    { rol: RolNombre.TECNICO_II, email: 'tecnico2@aqiassesflow.local', nombre: 'Seed Técnico II', documento: '1000000004' },
+    { rol: RolNombre.INVITADO, email: 'invitado@aqiassesflow.local', nombre: 'Seed Invitado', documento: '1000000005' },
   ];
 
   const crearUsuariosDePrueba = !esProduccion && Boolean(passwordSeedUsuarios && passwordSeedUsuarios.length >= 12);
@@ -83,8 +83,10 @@ async function main() {
     for (const u of usuariosPorRol) {
       const rol = await prisma.rol.findUniqueOrThrow({ where: { nombre: u.rol } });
       await prisma.usuarioSistema.upsert({
-        where: { email: u.email },
-        update: { documento: u.documento },
+        // Por documento (único y fijo): si el correo de la cuenta de prueba cambió entre versiones del
+        // seed, se actualiza la fila existente en vez de chocar con la restricción de documento.
+        where: { documento: u.documento },
+        update: { email: u.email },
         create: {
           email: u.email,
           nombre: u.nombre,
