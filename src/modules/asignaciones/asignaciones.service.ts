@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -15,6 +15,7 @@ import {
   TipoMovimiento,
   TipoSolicitud,
 } from '@prisma/client';
+import { ReservasActivoService } from '../reservas-activo/reservas-activo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { ConsecutivoOperacionService } from '../common/services/consecutivo-operacion.service';
@@ -98,6 +99,7 @@ export class AsignacionesService {
     private readonly consecutivoOperacion: ConsecutivoOperacionService,
     private readonly casosUnidadAjena: CasosUnidadAjenaService,
     private readonly identificaciones: IdentificacionesPendientesService,
+    private readonly reservas: ReservasActivoService,
   ) {}
 
   // =========================================================================
@@ -116,16 +118,19 @@ export class AsignacionesService {
     if (activo.estado.nombreEstado !== EstadoActivo.DISPONIBLE) {
       throw new BadRequestException('El activo no está disponible para asignación');
     }
+    // Bloqueo temporal: si otro técnico lo está asignando ahora, 409 antes de tocar nada.
+    await this.reservas.exigirLibrePara(dto.idActivo, usuarioId);
 
     const estadoAsignado = await this.prisma.estado.findUniqueOrThrow({
       where: { nombreEstado: EstadoActivo.ASIGNADO },
     });
 
-    if (tipoAsignacion === TipoAsignacion.PERMANENTE) {
-      return this.asignarPermanente(dto, usuarioId, activo, estadoAsignado);
-    }
-
-    return this.asignarTemporal(dto, usuarioId, activo, estadoAsignado);
+    const resultado =
+      tipoAsignacion === TipoAsignacion.PERMANENTE
+        ? await this.asignarPermanente(dto, usuarioId, activo, estadoAsignado)
+        : await this.asignarTemporal(dto, usuarioId, activo, estadoAsignado);
+    this.reservas.notificarAsignadas([dto.idActivo]);
+    return resultado;
   }
 
   private async asignarPermanente(
@@ -148,6 +153,9 @@ export class AsignacionesService {
     return this.prisma.$transaction(async (tx) => {
       await this.validarExclusividadPorCategoria(tx, dto.idEmpleado!, activo);
 
+      // Primero el claim atómico: si otro técnico ganó, se aborta sin gastar consecutivo.
+      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id);
+
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
 
       const asignacion = await tx.asignacion.create({
@@ -162,10 +170,6 @@ export class AsignacionesService {
         },
       });
 
-      await tx.activo.update({
-        where: { id: dto.idActivo },
-        data: { idEstado: estadoAsignado.id },
-      });
 
       const acta = await tx.acta.create({
         data: {
@@ -250,6 +254,9 @@ export class AsignacionesService {
       // categoría de activo, sin importar si la asignación existente es TEMPORAL o PERMANENTE.
       await this.validarExclusividadPorCategoria(tx, empleadoId, activo);
 
+      // Primero el claim atómico: si otro técnico ganó, se aborta sin gastar consecutivo.
+      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id);
+
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
 
       const asignacion = await tx.asignacion.create({
@@ -267,10 +274,6 @@ export class AsignacionesService {
         },
       });
 
-      await tx.activo.update({
-        where: { id: dto.idActivo },
-        data: { idEstado: estadoAsignado.id },
-      });
 
       const acta = await tx.acta.create({
         data: {
@@ -317,6 +320,27 @@ export class AsignacionesService {
         },
       };
     });
+  }
+
+  /**
+   * Pasa el activo de DISPONIBLE a ASIGNADO solo si SIGUE disponible (UPDATE condicional): si dos
+   * técnicos intentan asignar la misma unidad a la vez, a uno le afecta 0 filas y recibe 409 en vez
+   * de dejar dos asignaciones abiertas. Además consume la reserva temporal del activo.
+   */
+  private async reclamarActivoDisponible(
+    tx: Prisma.TransactionClient,
+    idActivo: number,
+    idEstadoDisponible: number,
+    idEstadoAsignado: number,
+  ) {
+    const reclamado = await tx.activo.updateMany({
+      where: { id: idActivo, idEstado: idEstadoDisponible },
+      data: { idEstado: idEstadoAsignado },
+    });
+    if (reclamado.count === 0) {
+      throw new ConflictException('El activo ya fue asignado por otro usuario');
+    }
+    await tx.reservaActivo.deleteMany({ where: { idActivo } });
   }
 
   /**
@@ -392,6 +416,7 @@ export class AsignacionesService {
         `El activo a entregar no está disponible (estado actual: ${activoNuevo.estado.nombreEstado}).`,
       );
     }
+    await this.reservas.exigirLibrePara(dto.idActivoNuevo, usuarioId);
     // El cambio solo tiene sentido dentro de una categoría: entregar un PC a cambio de una diadema
     // no es un cambio de diadema y rompería la exclusividad por categoría que valida asignar().
     if (activoNuevo.idCategoriaActivo !== asignacion.activo.idCategoriaActivo) {
@@ -406,7 +431,7 @@ export class AsignacionesService {
       where: { nombreEstado: EstadoActivo.ASIGNADO },
     });
 
-    return this.prisma.$transaction(async (tx) => {
+    const resultado = await this.prisma.$transaction(async (tx) => {
       // Un solo código para toda la operación: es lo que hace que salida y entrada sean el mismo
       // hecho y no dos movimientos independientes.
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
@@ -478,10 +503,7 @@ export class AsignacionesService {
         },
       });
 
-      await tx.activo.update({
-        where: { id: dto.idActivoNuevo },
-        data: { idEstado: estadoAsignado.id },
-      });
+      await this.reclamarActivoDisponible(tx, dto.idActivoNuevo, activoNuevo.idEstado, estadoAsignado.id);
 
       const actaEntrega = await tx.acta.create({
         data: {
@@ -539,6 +561,8 @@ export class AsignacionesService {
         })),
       };
     });
+    this.reservas.notificarAsignadas([dto.idActivoNuevo]);
+    return resultado;
   }
 
   // =========================================================================

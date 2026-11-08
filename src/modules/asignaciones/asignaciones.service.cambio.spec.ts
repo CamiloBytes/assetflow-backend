@@ -51,7 +51,16 @@ class FakePrisma {
       }
       return activo;
     },
+    updateMany: async ({ where, data }: any) => {
+      const activo = this.activos.get(where.id);
+      if (!activo || (where.idEstado !== undefined && activo.idEstado !== where.idEstado)) return { count: 0 };
+      Object.assign(activo, data);
+      if (data.idEstado !== undefined) activo.estado = [...this.estadosPorNombre.values()].find((e) => e.id === data.idEstado);
+      return { count: 1 };
+    },
   };
+
+  reservaActivo = { deleteMany: async () => ({ count: 0 }) };
 
   asignacion = {
     findUnique: async ({ where, include }: any) => {
@@ -177,6 +186,7 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     consecutivoMock as any,
     { abrirTx: jest.fn(async () => ({ id: 500 })) } as any, // CasosUnidadAjenaService
     { abrirTx: jest.fn(async () => ({ id: 700 })) } as any, // IdentificacionesPendientesService
+    { exigirLibrePara: jest.fn(async () => undefined), notificarAsignadas: jest.fn() } as any, // ReservasActivoService
   );
 
   return { service, solicitudesMock, codigosEmitidos };

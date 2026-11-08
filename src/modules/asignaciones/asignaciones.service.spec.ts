@@ -176,6 +176,7 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     consecutivoOperacionMock as any,
     casosUnidadAjenaMock as any,
     identificacionesMock as any,
+    {} as any, // ReservasActivoService: no lo usa devolver()
   );
 
   return { service, solicitudesServiceMock, consecutivoOperacionMock, casosUnidadAjenaMock, identificacionesMock, codigosEmitidos };

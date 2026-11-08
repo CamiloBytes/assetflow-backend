@@ -77,7 +77,7 @@ export class DiademasController {
   }
 
   @Get('disponibles')
-  @ApiOperation({ summary: 'Diademas disponibles para asignar' })
+  @ApiOperation({ summary: 'Diademas disponibles para asignar (marca las bloqueadas temporalmente por otro técnico)' })
   @ApiQuery({ name: 'q', required: false, type: String })
   @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -89,6 +89,7 @@ export class DiademasController {
     @Query('idSede') idSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.diademasService.findDisponibles(
       q,
@@ -96,6 +97,7 @@ export class DiademasController {
       limit ? parseInt(limit, 10) : undefined,
       idSede ? Number(idSede) || undefined : undefined,
       tipoDispositivo,
+      user?.id,
     );
   }
 

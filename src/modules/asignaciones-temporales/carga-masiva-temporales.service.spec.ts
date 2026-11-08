@@ -44,7 +44,7 @@ describe('CargaMasivaTemporalesService.evaluarFilas', () => {
 
   const servicio = (activos: unknown[], empleados: unknown[] = []) => {
     const db = { activo: { findMany: jest.fn().mockResolvedValue(activos) }, empleado: { findMany: jest.fn().mockResolvedValue(empleados) } };
-    return { db, service: new CargaMasivaTemporalesService({} as never, {} as never, {} as never) };
+    return { db, service: new CargaMasivaTemporalesService({} as never, {} as never, {} as never, {} as never) };
   };
 
   it('marca cada causa de error y consulta una sola vez por tabla', async () => {

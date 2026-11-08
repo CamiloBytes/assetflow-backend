@@ -2713,6 +2713,50 @@ listar los errores en una tabla.
 
 ---
 
+## 20b. Bloqueo temporal al asignar (estilo "asiento de cine")
+
+Cuando un técnico elige una diadema/YubiKey para asignarla, se **bloquea 5 minutos** para los demás.
+Varias personas pueden ver la misma unidad en la lista; la primera que la selecciona se la queda.
+
+| Endpoint | Qué hace |
+|---|---|
+| `POST /reservas-activo/:idActivo` | Bloquea el activo 5 min. Llamarlo otra vez (el mismo usuario) **renueva** los 5 min. Responde `200 { idActivo, expiraEn, segundosRestantes }`. |
+| `DELETE /reservas-activo/:idActivo` | Libera el bloqueo propio (cancelar / cerrar el formulario). Idempotente; no toca el de otro. |
+
+Permiso: `ASIGNACIONES_CREAR` (roles técnico, técnico II, admin activos TI).
+
+**Errores 409** (siempre mostrar el mensaje y refrescar la lista):
+- `code: "ACTIVO_RESERVADO"` → `{ message, reservadoPor, expiraEn }`: otro técnico la tiene bloqueada.
+- Activo ya no disponible, o `POST /asignaciones` / `POST /asignaciones/:id/cambio` con
+  "El activo ya fue asignado por otro usuario" (dos personas confirmaron a la vez; gana una).
+
+**`GET /dispositivos/disponibles`** ahora trae por cada item:
+`bloqueada` (true = la tiene OTRO, deshabilitarla), `reservadaPorMi` y `reserva: { reservadoPor, expiraEn } | null`.
+No se ocultan: pintarlas deshabilitadas con "Siendo asignada por X".
+
+**Tiempo real (WebSocket)** — mismo socket de notificaciones (namespace `/notificaciones`, cookie de sesión).
+Evento `dispositivo:disponibilidad` para técnico, técnico II y admin activos TI:
+
+```json
+{ "idActivo": 12, "accion": "RESERVADA", "idUsuario": 5, "reservadoPor": "Ana Pérez", "expiraEn": "2026-11-07T15:05:00.000Z" }
+{ "idActivo": 12, "accion": "LIBERADA" }
+{ "idActivo": 12, "accion": "ASIGNADA" }
+```
+- `RESERVADA`: si `idUsuario` no es el tuyo, deshabilita la unidad con "Siendo asignada por X" hasta `expiraEn`.
+- `LIBERADA`: vuelve a ser seleccionable. `ASIGNADA`: quítala de la lista (también cuando entra por carga masiva temporal).
+- **No hay evento cuando el bloqueo vence solo**: el front debe tratar como libre una reserva cuyo `expiraEn` ya pasó.
+- Al (re)conectar el socket, recarga `GET /dispositivos/disponibles` por si se perdieron eventos. Mantén un refresco lento (~30 s) como respaldo.
+- La carga masiva temporal responde 409 `ACTIVO_RESERVADO` (con `placas`) si alguna diadema está bloqueada por otro técnico.
+
+**Flujo recomendado en el front**
+1. Al seleccionar la unidad → `POST /reservas-activo/:id`. Si 409, avisar y recargar la lista.
+2. Mostrar cuenta regresiva con `expiraEn`; renovar (mismo POST) cuando falten ~60 s si el formulario sigue abierto.
+3. Confirmar con `POST /asignaciones` (consume el bloqueo solo). Si se cancela o se cambia de unidad → `DELETE`.
+4. Si cierra la pestaña sin liberar, el bloqueo vence solo a los 5 min.
+5. Escuchar `dispositivo:disponibilidad` para ver bloqueos al instante (arriba); el refresco periódico queda de respaldo.
+
+---
+
 ## 21. Licencias (API dedicada)
 
 API para gestión de licencias de software: inventario, consumos, renovaciones y costos.
