@@ -1903,7 +1903,7 @@ Todas las respuestas traen `categoria: { id, clave, nombre }`.
 | Endpoint | Para qué | Respuesta clave |
 |---|---|---|
 | `GET /estadisticas/activos/:categoria/asignaciones-por-mes` | mes con más asignaciones y promedio mensual | `{ categoria, sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
-| `GET /estadisticas/activos/:categoria/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
+| `GET /estadisticas/activos/:categoria/compras-recomendadas` (todos los roles, incluido `INVITADO`, solo lectura) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
 | `GET /estadisticas/activos/:categoria/retirados-por-campana` | campañas con más retirados que tuvieron activos de la categoría | `{ categoria, periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConActivoPendiente, activosPendientesDevolucion, porcentaje }] }` |
 
 Alias retrocompatibles (deprecados): `/estadisticas/diademas/{asignaciones-por-mes,compras-recomendadas,retirados-por-campana}`
