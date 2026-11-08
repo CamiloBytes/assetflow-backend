@@ -91,7 +91,7 @@ export class EstadisticasController {
   }
 
   @Get('activos/:categoria/compras-recomendadas')
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.INVITADO)
   @ApiOperation({ summary: 'Unidades y monto recomendado a pedir a compras el próximo mes y semestre (por categoría)' })
   async activosCompras(@Param('categoria') categoria: string, @Query() filtros: FiltrosCategoriaDto) {
     return this.activos.comprasRecomendadas(await this.categorias.resolver(categoria), filtros);
@@ -111,7 +111,7 @@ export class EstadisticasController {
   }
 
   @Get('diademas/compras-recomendadas')
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.INVITADO)
   @ApiOperation({ summary: 'Alias de activos/diademas/compras-recomendadas', deprecated: true })
   async diademasCompras(@Query() filtros: FiltrosCategoriaDto) {
     return this.activosCompras(String(CATEGORIA_DIADEMA_ID), filtros);

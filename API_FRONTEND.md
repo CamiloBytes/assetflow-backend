@@ -1903,7 +1903,7 @@ Todas las respuestas traen `categoria: { id, clave, nombre }`.
 | Endpoint | Para qué | Respuesta clave |
 |---|---|---|
 | `GET /estadisticas/activos/:categoria/asignaciones-por-mes` | mes con más asignaciones y promedio mensual | `{ categoria, sede, mesesAnalizados, promedioMensualAsignaciones, mesPico: { mes, asignadas, promedioDiario } \| null, porMes: [{ mes, asignadas, devueltasReutilizables, devueltasConNovedad, parcial }] }` |
-| `GET /estadisticas/activos/:categoria/compras-recomendadas` (solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
+| `GET /estadisticas/activos/:categoria/compras-recomendadas` (todos los roles, incluido `INVITADO`, solo lectura) | unidades y monto a pedir a compras | `{ categoria, supuestos, proximoMes, proximoSemestre, formula, nota }`; cada periodo trae `{ periodo, demandaProyectada, necesidadConMargen, ofertaEstimada, unidadesRecomendadas, montoRecomendado }` |
 | `GET /estadisticas/activos/:categoria/retirados-por-campana` | campañas con más retirados que tuvieron activos de la categoría | `{ categoria, periodo, totalRetirados, campanas: [{ posicion, idArea, campana, retirados, retiradosConActivoPendiente, activosPendientesDevolucion, porcentaje }] }` |
 
 Alias retrocompatibles (deprecados): `/estadisticas/diademas/{asignaciones-por-mes,compras-recomendadas,retirados-por-campana}`
@@ -2754,6 +2754,36 @@ Evento `dispositivo:disponibilidad` para técnico, técnico II y admin activos T
 3. Confirmar con `POST /asignaciones` (consume el bloqueo solo). Si se cancela o se cambia de unidad → `DELETE`.
 4. Si cierra la pestaña sin liberar, el bloqueo vence solo a los 5 min.
 5. Escuchar `dispositivo:disponibilidad` para ver bloqueos al instante (arriba); el refresco periódico queda de respaldo.
+
+---
+
+## 20c. Actualización automática de pantallas (WebSocket `datos:actualizado`)
+
+Para no recargar la página: **cada POST/PUT/PATCH/DELETE que termina bien** avisa por el socket de
+notificaciones (`/notificaciones`, cookie de sesión) a todos los usuarios conectados. El aviso **no trae
+datos** (cada usuario sigue viendo solo lo que su rol permite): dice qué cambió para que el front vuelva
+a pedir el GET que tenga en pantalla.
+
+```json
+{ "recurso": "asignaciones", "recursos": ["asignaciones","dispositivos","activos","empleados","actas","solicitudes","historial-activos","estadisticas","sedes"],
+  "metodo": "POST", "idUsuario": 5, "fecha": "2026-11-07T15:00:00.000Z" }
+```
+
+- `recurso` = primer segmento de la ruta (`/api/v1/<recurso>/...`). `recursos` = todo lo que quedó desactualizado
+  (incluye `recurso` y los relacionados: asignar una diadema también cambia dispositivos, estadísticas, etc.).
+- Ráfagas (cargas masivas, varias operaciones seguidas) se agrupan en **un solo aviso** (~300 ms).
+- `idUsuario` es quien hizo el cambio: puede ignorarse si la pantalla ya se actualizó con la respuesta del propio POST.
+- No avisan: `auth`, `profile`, `health`, `notificaciones` y `reservas-activo` (esas tienen sus eventos propios, ver 20b).
+- **No avisan los cambios hechos por tareas internas** (sincronización de empleados, cron de licencias, carga histórica
+  en segundo plano): ahí sigue haciendo falta recargar o un refresco periódico.
+
+**Implementación sugerida (React Query / SWR)**
+```ts
+socket.on('datos:actualizado', ({ recursos }) => {
+  recursos.forEach((r) => queryClient.invalidateQueries({ queryKey: [r] })); // la clave debe empezar por el recurso
+});
+socket.on('connect', () => queryClient.invalidateQueries()); // al reconectar se pudieron perder avisos
+```
 
 ---
 
