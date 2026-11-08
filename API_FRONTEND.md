@@ -2757,6 +2757,36 @@ Evento `dispositivo:disponibilidad` para técnico, técnico II y admin activos T
 
 ---
 
+## 20c. Actualización automática de pantallas (WebSocket `datos:actualizado`)
+
+Para no recargar la página: **cada POST/PUT/PATCH/DELETE que termina bien** avisa por el socket de
+notificaciones (`/notificaciones`, cookie de sesión) a todos los usuarios conectados. El aviso **no trae
+datos** (cada usuario sigue viendo solo lo que su rol permite): dice qué cambió para que el front vuelva
+a pedir el GET que tenga en pantalla.
+
+```json
+{ "recurso": "asignaciones", "recursos": ["asignaciones","dispositivos","activos","empleados","actas","solicitudes","historial-activos","estadisticas","sedes"],
+  "metodo": "POST", "idUsuario": 5, "fecha": "2026-11-07T15:00:00.000Z" }
+```
+
+- `recurso` = primer segmento de la ruta (`/api/v1/<recurso>/...`). `recursos` = todo lo que quedó desactualizado
+  (incluye `recurso` y los relacionados: asignar una diadema también cambia dispositivos, estadísticas, etc.).
+- Ráfagas (cargas masivas, varias operaciones seguidas) se agrupan en **un solo aviso** (~300 ms).
+- `idUsuario` es quien hizo el cambio: puede ignorarse si la pantalla ya se actualizó con la respuesta del propio POST.
+- No avisan: `auth`, `profile`, `health`, `notificaciones` y `reservas-activo` (esas tienen sus eventos propios, ver 20b).
+- **No avisan los cambios hechos por tareas internas** (sincronización de empleados, cron de licencias, carga histórica
+  en segundo plano): ahí sigue haciendo falta recargar o un refresco periódico.
+
+**Implementación sugerida (React Query / SWR)**
+```ts
+socket.on('datos:actualizado', ({ recursos }) => {
+  recursos.forEach((r) => queryClient.invalidateQueries({ queryKey: [r] })); // la clave debe empezar por el recurso
+});
+socket.on('connect', () => queryClient.invalidateQueries()); // al reconectar se pudieron perder avisos
+```
+
+---
+
 ## 21. Licencias (API dedicada)
 
 API para gestión de licencias de software: inventario, consumos, renovaciones y costos.

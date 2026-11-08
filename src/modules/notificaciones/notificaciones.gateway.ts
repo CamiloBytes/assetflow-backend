@@ -9,6 +9,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ACCESS_TOKEN_COOKIE } from '../auth/cookies.util';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 
+/** Todos los sockets autenticados: avisos de "algo cambió" que no llevan datos. */
+const ROOM_TODOS = 'autenticados';
+
+/** Ventana para juntar ráfagas (cargas masivas, varias operaciones seguidas) en un solo aviso. */
+const VENTANA_AGRUPAR_MS = 300;
+
 function roomUsuario(idUsuario: number): string {
   return `usuario:${idUsuario}`;
 }
@@ -62,6 +68,8 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
   @WebSocketServer()
   private server!: Server;
 
+  private readonly cambiosPendientes = new Map<string, { recursos: Set<string>; metodo: string; idUsuario?: number; timer: NodeJS.Timeout }>();
+
   constructor(
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
@@ -87,6 +95,7 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
       client.data.rol = usuario.rol.nombre;
       client.join(roomUsuario(usuario.id));
       client.join(roomRol(usuario.rol.nombre));
+      client.join(ROOM_TODOS);
     } catch (err) {
       this.logger.warn(`Conexión WebSocket rechazada: ${(err as Error).message}`);
       client.disconnect(true);
@@ -122,6 +131,25 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
   emitirDisponibilidad(payload: EventoDisponibilidad): void {
     const roles = [RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI].map(roomRol);
     this.server.to(roles).emit('dispositivo:disponibilidad', payload);
+  }
+
+  /**
+   * "Algo cambió": un POST/PUT/PATCH/DELETE terminó bien. Se agrupan los avisos del mismo recurso en
+   * una ventana corta y se envía uno solo, sin datos; el cliente vuelve a pedir lo que muestra.
+   */
+  emitirCambio(recurso: string, relacionados: string[], metodo: string, idUsuario?: number): void {
+    const pendiente = this.cambiosPendientes.get(recurso);
+    if (pendiente) {
+      relacionados.forEach((r) => pendiente.recursos.add(r));
+      return;
+    }
+    const recursos = new Set([recurso, ...relacionados]);
+    const timer = setTimeout(() => {
+      this.cambiosPendientes.delete(recurso);
+      this.server?.to(ROOM_TODOS).emit('datos:actualizado', { recurso, recursos: [...recursos], metodo, idUsuario, fecha: new Date().toISOString() });
+    }, VENTANA_AGRUPAR_MS);
+    timer.unref();
+    this.cambiosPendientes.set(recurso, { recursos, metodo, idUsuario, timer });
   }
 }
 
