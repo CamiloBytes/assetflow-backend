@@ -31,6 +31,7 @@ import { IdentificacionesPendientesModule } from './modules/identificaciones-pen
 import { HistorialActivosModule } from './modules/historial-activos/historial-activos.module';
 import { EstadisticasModule } from './modules/estadisticas/estadisticas.module';
 import { DiademasModule } from './modules/diademas/diademas.module';
+import { ReservasActivoModule } from './modules/reservas-activo/reservas-activo.module';
 import { LicenciasModule } from './modules/licencias/licencias.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { HealthModule } from './modules/health/health.module';
@@ -74,6 +75,7 @@ import { MailModule } from './shared/mail/mail.module';
     HistorialActivosModule,
     EstadisticasModule,
     DiademasModule,
+    ReservasActivoModule,
     LicenciasModule,
     NotificacionesModule,
     HealthModule,

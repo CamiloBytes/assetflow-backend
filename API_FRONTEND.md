@@ -2713,6 +2713,36 @@ listar los errores en una tabla.
 
 ---
 
+## 20b. Bloqueo temporal al asignar (estilo "asiento de cine")
+
+Cuando un técnico elige una diadema/YubiKey para asignarla, se **bloquea 5 minutos** para los demás.
+Varias personas pueden ver la misma unidad en la lista; la primera que la selecciona se la queda.
+
+| Endpoint | Qué hace |
+|---|---|
+| `POST /reservas-activo/:idActivo` | Bloquea el activo 5 min. Llamarlo otra vez (el mismo usuario) **renueva** los 5 min. Responde `200 { idActivo, expiraEn, segundosRestantes }`. |
+| `DELETE /reservas-activo/:idActivo` | Libera el bloqueo propio (cancelar / cerrar el formulario). Idempotente; no toca el de otro. |
+
+Permiso: `ASIGNACIONES_CREAR` (roles técnico, técnico II, admin activos TI).
+
+**Errores 409** (siempre mostrar el mensaje y refrescar la lista):
+- `code: "ACTIVO_RESERVADO"` → `{ message, reservadoPor, expiraEn }`: otro técnico la tiene bloqueada.
+- Activo ya no disponible, o `POST /asignaciones` / `POST /asignaciones/:id/cambio` con
+  "El activo ya fue asignado por otro usuario" (dos personas confirmaron a la vez; gana una).
+
+**`GET /dispositivos/disponibles`** ahora trae por cada item:
+`bloqueada` (true = la tiene OTRO, deshabilitarla), `reservadaPorMi` y `reserva: { reservadoPor, expiraEn } | null`.
+No se ocultan: pintarlas deshabilitadas con "Siendo asignada por X".
+
+**Flujo recomendado en el front**
+1. Al seleccionar la unidad → `POST /reservas-activo/:id`. Si 409, avisar y recargar la lista.
+2. Mostrar cuenta regresiva con `expiraEn`; renovar (mismo POST) cuando falten ~60 s si el formulario sigue abierto.
+3. Confirmar con `POST /asignaciones` (consume el bloqueo solo). Si se cancela o se cambia de unidad → `DELETE`.
+4. Si cierra la pestaña sin liberar, el bloqueo vence solo a los 5 min.
+5. Refrescar `/dispositivos/disponibles` cada ~10–15 s mientras la pantalla esté abierta para ver bloqueos nuevos.
+
+---
+
 ## 21. Licencias (API dedicada)
 
 API para gestión de licencias de software: inventario, consumos, renovaciones y costos.

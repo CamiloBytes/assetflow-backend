@@ -45,7 +45,16 @@ class FakePrisma {
       Object.assign(activo, data);
       return activo;
     },
+    updateMany: async ({ where, data }: any) => {
+      const activo = this.activos.get(where.id);
+      if (!activo || (where.idEstado !== undefined && activo.idEstado !== where.idEstado)) return { count: 0 };
+      Object.assign(activo, data);
+      
+      return { count: 1 };
+    },
   };
+
+  reservaActivo = { deleteMany: async () => ({ count: 0 }) };
 
   empleado = {
     findUnique: async ({ where }: any) => this.empleados.get(where.id) ?? null,
@@ -142,6 +151,7 @@ function crearService(prisma: FakePrisma, empleadosServiceMock: any = {}) {
     } as any, // ConsecutivoOperacionService: asignar() solo pide el código, no lo usa para decidir
     {} as any, // CasosUnidadAjenaService: no lo usa asignar()
     {} as any, // IdentificacionesPendientesService: no lo usa asignar()
+    { exigirLibrePara: jest.fn(async () => undefined) } as any, // ReservasActivoService
   );
 }
 
@@ -233,5 +243,22 @@ describe('AsignacionesService.asignar — exclusividad por categoría de activo'
     const resultado = await service.asignar(dto({ idActivo: 2, idEmpleado: 100 }), 1);
 
     expect(resultado.success).toBe(true);
+  });
+});
+
+describe('AsignacionesService.asignar — concurrencia', () => {
+  it('si el activo dejó de estar disponible entre la lectura y el UPDATE, responde 409 y no crea la asignación', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'AQ-001', idCategoriaActivo: 1 });
+    prisma.seedEmpleado({ id: 5 });
+    const service = crearService(prisma);
+    const original = prisma.estado.findUniqueOrThrow;
+    // Simula al otro técnico: justo después de la lectura inicial, la unidad pasa a ASIGNADO.
+    prisma.estado.findUniqueOrThrow = async (args: any) => {
+      prisma.activos.get(1).idEstado = 2;
+      return original(args);
+    };
+    await expect(service.asignar(dto({ idActivo: 1, idEmpleado: 5 }), 1)).rejects.toThrow(/ya fue asignado/);
+    expect(prisma.asignaciones.size).toBe(0);
   });
 });

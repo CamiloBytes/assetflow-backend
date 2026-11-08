@@ -352,7 +352,7 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA) {
+  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA, idUsuario?: number) {
     const skip = (page - 1) * limit;
     const where: Prisma.ActivoWhereInput = {
       idCategoriaActivo: await this.idCategoria(tipoDispositivo),
@@ -373,7 +373,7 @@ export class DiademasService {
     const [items, total] = await Promise.all([
       this.prisma.activo.findMany({
         where,
-        include: { tipoActivo: true, sede: true },
+        include: { tipoActivo: true, sede: true, reserva: { include: { usuario: { select: { id: true, nombre: true, email: true } } } } },
         skip,
         take: limit,
         orderBy: { numeroActivo: 'asc' },
@@ -381,16 +381,27 @@ export class DiademasService {
       this.prisma.activo.count({ where }),
     ]);
 
+    const ahora = new Date();
     return {
-      items: items.map((a) => ({
-        id: a.id,
-        numeroActivo: a.numeroActivo,
-        serial: a.serial,
-        marca: a.tipoActivo.marca,
-        modelo: a.tipoActivo.modelo,
-        valorActivo: a.valorActivo,
-        sede: sedeDeActivo(a.sede),
-      })),
+      items: items.map((a) => {
+        // Reserva vigente = bloqueo temporal por alguien que está asignando esta unidad.
+        const vigente = a.reserva && a.reserva.expiraEn > ahora ? a.reserva : null;
+        return {
+          id: a.id,
+          numeroActivo: a.numeroActivo,
+          serial: a.serial,
+          marca: a.tipoActivo.marca,
+          modelo: a.tipoActivo.modelo,
+          valorActivo: a.valorActivo,
+          sede: sedeDeActivo(a.sede),
+          // bloqueada = la tiene OTRO usuario (no seleccionable); reservadaPorMi = la tengo yo.
+          bloqueada: !!vigente && vigente.idUsuario !== idUsuario,
+          reservadaPorMi: !!vigente && vigente.idUsuario === idUsuario,
+          reserva: vigente
+            ? { reservadoPor: vigente.usuario.nombre ?? vigente.usuario.email, expiraEn: vigente.expiraEn }
+            : null,
+        };
+      }),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }

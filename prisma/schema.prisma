@@ -274,34 +274,35 @@ model UsuarioPermisoDenegado {
 }
 
 model UsuarioSistema {
-  id               Int           @id @default(autoincrement())
-  email            String        @unique
+  reservasActivo   ReservaActivo[]
+  id               Int             @id @default(autoincrement())
+  email            String          @unique
   nombre           String?
   // Cédula del usuario del sistema. Nullable por los usuarios ya existentes antes de este campo
   // (seed, cuentas históricas); el DTO de creación de usuarios nuevos sí la exige. Se usa para
   // que las actas (entrega/devolución) muestren el documento real de quien firma como técnico en
   // vez de inventarlo o repetir el correo — ver ActasGeneradorService.resolverIdentidadUsuario().
-  documento        String?       @unique
+  documento        String?         @unique
   // Teléfono de contacto; lo carga el propio usuario desde su perfil.
   telefono         String?
   // Firma del perfil (técnico / administradores): ruta RELATIVA a ACTAS_STORAGE_PATH
   // ("firmas/usuarios/<id>.png"). Se estampa automáticamente en las actas que genera este usuario.
-  rutaFirma        String?       @map("ruta_firma")
+  rutaFirma        String?         @map("ruta_firma")
   // null = cuenta que solo entra por SAML (no tiene contraseña local).
-  passwordHash     String?       @map("password_hash")
+  passwordHash     String?         @map("password_hash")
   // Cómo se autentica: LOCAL (correo + contraseña) o SAML (SSO corporativo). Una cuenta LOCAL
   // puede vincularse a SAML la primera vez que entra por SSO con el mismo correo.
-  proveedorAuth    ProveedorAuth @default(LOCAL) @map("proveedor_auth")
+  proveedorAuth    ProveedorAuth   @default(LOCAL) @map("proveedor_auth")
   // NameID que el IdP SAML asignó a este usuario (estable; el correo puede cambiar).
-  samlNameId       String?       @unique @map("saml_name_id")
-  idRol            Int           @map("id_rol")
-  rol              Rol           @relation(fields: [idRol], references: [id])
-  estado           Boolean       @default(true)
-  refreshTokenHash String?       @map("refresh_token_hash")
-  intentosFallidos Int           @default(0) @map("intentos_fallidos")
-  bloqueadoHasta   DateTime?     @map("bloqueado_hasta")
-  createdAt        DateTime      @default(now()) @map("create_up")
-  updatedAt        DateTime      @updatedAt @map("update_up")
+  samlNameId       String?         @unique @map("saml_name_id")
+  idRol            Int             @map("id_rol")
+  rol              Rol             @relation(fields: [idRol], references: [id])
+  estado           Boolean         @default(true)
+  refreshTokenHash String?         @map("refresh_token_hash")
+  intentosFallidos Int             @default(0) @map("intentos_fallidos")
+  bloqueadoHasta   DateTime?       @map("bloqueado_hasta")
+  createdAt        DateTime        @default(now()) @map("create_up")
+  updatedAt        DateTime        @updatedAt @map("update_up")
 
   permisosDenegados UsuarioPermisoDenegado[]
 
@@ -541,6 +542,8 @@ model Activo {
   casosComoAsignado          CasoUnidadAjena[]         @relation("CasoActivoAsignado")
   casosComoRecibido          CasoUnidadAjena[]         @relation("CasoActivoRecibido")
   identificacionesPendientes IdentificacionPendiente[]
+  // Bloqueo temporal mientras un técnico elige este activo para asignarlo (ver ReservaActivo).
+  reserva                    ReservaActivo?
 
   @@index([idTipoActivo, idEstado])
   @@index([idSede, idEstado])
@@ -1119,4 +1122,21 @@ model Notificacion {
 
   @@index([idUsuario, leida])
   @@map("notificaciones")
+}
+
+// Bloqueo temporal ("asiento de cine"): quien selecciona un activo para asignarlo lo retiene unos
+// minutos para que otro técnico no lo asigne a la vez. Una fila por activo (idActivo único): la
+// unicidad es lo que resuelve la carrera entre dos personas que lo seleccionan al mismo tiempo.
+// Una reserva vencida (expiraEn < ahora) se trata como inexistente; no hace falta limpiarla.
+model ReservaActivo {
+  id        Int            @id @default(autoincrement())
+  idActivo  Int            @unique @map("id_activo")
+  activo    Activo         @relation(fields: [idActivo], references: [id], onDelete: Cascade)
+  idUsuario Int            @map("id_usuario")
+  usuario   UsuarioSistema @relation(fields: [idUsuario], references: [id], onDelete: Cascade)
+  expiraEn  DateTime       @map("expira_en")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  @@index([expiraEn])
+  @@map("reservas_activo")
 }
