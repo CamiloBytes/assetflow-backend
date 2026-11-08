@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
 import { listarOrigenesCors } from '../../common/utils/origenes-cors.util';
+import { RolNombre } from '../../common/enums/rol.enum';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ACCESS_TOKEN_COOKIE } from '../auth/cookies.util';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
@@ -112,4 +113,23 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
   emitirARol(rol: string, payload: unknown): void {
     this.server.to(roomRol(rol)).emit('notificacion', payload);
   }
+
+  /**
+   * Cambio de disponibilidad de una unidad (bloqueo, liberación, asignación o devolución) para que
+   * las pantallas de asignación abiertas actualicen la lista sin recargar. Va a todo el que pueda
+   * asignar (no a "usuario:<id>"); el evento no lleva datos sensibles, solo el id y quién la bloqueó.
+   */
+  emitirDisponibilidad(payload: EventoDisponibilidad): void {
+    const roles = [RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI].map(roomRol);
+    this.server.to(roles).emit('dispositivo:disponibilidad', payload);
+  }
+}
+
+export interface EventoDisponibilidad {
+  idActivo: number;
+  /** RESERVADA = otro la bloqueó; LIBERADA = vuelve a estar seleccionable; ASIGNADA = ya no está disponible. */
+  accion: 'RESERVADA' | 'LIBERADA' | 'ASIGNADA';
+  idUsuario?: number;
+  reservadoPor?: string;
+  expiraEn?: Date;
 }

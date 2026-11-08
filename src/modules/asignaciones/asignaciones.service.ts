@@ -125,11 +125,12 @@ export class AsignacionesService {
       where: { nombreEstado: EstadoActivo.ASIGNADO },
     });
 
-    if (tipoAsignacion === TipoAsignacion.PERMANENTE) {
-      return this.asignarPermanente(dto, usuarioId, activo, estadoAsignado);
-    }
-
-    return this.asignarTemporal(dto, usuarioId, activo, estadoAsignado);
+    const resultado =
+      tipoAsignacion === TipoAsignacion.PERMANENTE
+        ? await this.asignarPermanente(dto, usuarioId, activo, estadoAsignado)
+        : await this.asignarTemporal(dto, usuarioId, activo, estadoAsignado);
+    this.reservas.notificarAsignadas([dto.idActivo]);
+    return resultado;
   }
 
   private async asignarPermanente(
@@ -430,7 +431,7 @@ export class AsignacionesService {
       where: { nombreEstado: EstadoActivo.ASIGNADO },
     });
 
-    return this.prisma.$transaction(async (tx) => {
+    const resultado = await this.prisma.$transaction(async (tx) => {
       // Un solo código para toda la operación: es lo que hace que salida y entrada sean el mismo
       // hecho y no dos movimientos independientes.
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
@@ -560,6 +561,8 @@ export class AsignacionesService {
         })),
       };
     });
+    this.reservas.notificarAsignadas([dto.idActivoNuevo]);
+    return resultado;
   }
 
   // =========================================================================

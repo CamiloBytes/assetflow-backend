@@ -10,6 +10,6 @@ import { NotificacionesService } from './notificaciones.service';
   imports: [JwtModule.register({})],
   controllers: [NotificacionesController],
   providers: [NotificacionesGateway, NotificacionesService],
-  exports: [NotificacionesService],
+  exports: [NotificacionesService, NotificacionesGateway],
 })
 export class NotificacionesModule {}

@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { Prisma } from '@prisma/client';
 import { EstadoActivo } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificacionesGateway, EventoDisponibilidad } from '../notificaciones/notificaciones.gateway';
 
 /** Tiempo que se retiene un activo desde que alguien lo selecciona para asignarlo. */
 export const RESERVA_TTL_MS = 5 * 60 * 1000;
@@ -16,7 +17,10 @@ type Cliente = PrismaService | Prisma.TransactionClient;
  */
 @Injectable()
 export class ReservasActivoService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gateway: NotificacionesGateway,
+  ) {}
 
   /**
    * Reserva (o renueva, si ya es del mismo usuario) el activo. Atómico sin transacción:
@@ -51,12 +55,16 @@ export class ReservasActivoService {
       }
     }
 
+    const usuario = await this.prisma.usuarioSistema.findUnique({ where: { id: idUsuario }, select: { nombre: true, email: true } });
+    this.emitir({ idActivo, accion: 'RESERVADA', idUsuario, reservadoPor: usuario?.nombre ?? usuario?.email, expiraEn });
+
     return { idActivo, expiraEn, segundosRestantes: Math.round(RESERVA_TTL_MS / 1000) };
   }
 
   /** Libera la reserva solo si es del usuario (no pisa la de otro). Idempotente. */
   async liberar(idActivo: number, idUsuario: number) {
-    await this.prisma.reservaActivo.deleteMany({ where: { idActivo, idUsuario } });
+    const { count } = await this.prisma.reservaActivo.deleteMany({ where: { idActivo, idUsuario } });
+    if (count > 0) this.emitir({ idActivo, accion: 'LIBERADA' });
     return { idActivo, liberado: true };
   }
 
@@ -68,6 +76,20 @@ export class ReservasActivoService {
     });
     if (reserva && reserva.idUsuario !== idUsuario && reserva.expiraEn > new Date()) {
       throw this.ocupado(reserva.usuario.nombre ?? reserva.usuario.email, reserva.expiraEn);
+    }
+  }
+
+  /** Avisa por WebSocket que estas unidades ya no están disponibles (llamar DESPUÉS del commit). */
+  notificarAsignadas(idsActivo: number[]) {
+    idsActivo.forEach((idActivo) => this.emitir({ idActivo, accion: 'ASIGNADA' }));
+  }
+
+  /** Tiempo real es un extra: si el socket falla, la operación (ya hecha) no debe fallar. */
+  private emitir(evento: EventoDisponibilidad) {
+    try {
+      this.gateway.emitirDisponibilidad(evento);
+    } catch {
+      /* el frontend igual refresca por polling */
     }
   }
 

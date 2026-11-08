@@ -4,6 +4,7 @@ import { EstadoActivo, EstadoAsignacion, EstadoLaboral, Prisma, TipoActivoActa, 
 import { PrismaService } from '../../prisma/prisma.service';
 import { CATEGORIA_DIADEMA_ID } from '../../common/constants/categorias-activo.constant';
 import { ActasGeneradorService } from '../actas-generador/services/actas-generador.service';
+import { ReservasActivoService } from '../reservas-activo/reservas-activo.service';
 import { FirmaService } from '../actas-generador/services/firma.service';
 import { ConfirmarCargaMasivaDto, DatosGeneralesCargaDto, ListarCargasDto } from './dto/carga-masiva.dto';
 import { FilaExcel, leerFilasCargaMasiva, normalizarDocumento } from './carga-masiva-excel.util';
@@ -26,6 +27,7 @@ export class CargaMasivaTemporalesService {
     private readonly prisma: PrismaService,
     private readonly actasGeneradorService: ActasGeneradorService,
     private readonly firmaService: FirmaService,
+    private readonly reservas: ReservasActivoService,
   ) {}
 
   // ---------------------------------------------------------------------------------------------
@@ -188,6 +190,25 @@ export class CargaMasivaTemporalesService {
             });
           }
 
+          // 3b) Bloqueos temporales (asignación individual en curso): si otro técnico tiene reservada
+          //     alguna de estas diademas, la carga se aborta completa; las propias se consumen más abajo.
+          const idsActivo = filas.map((f) => f.idActivo!);
+          const ajenas = await tx.reservaActivo.findMany({
+            where: { idActivo: { in: idsActivo }, idUsuario: { not: usuarioId }, expiraEn: { gt: new Date() } },
+            include: { activo: { select: { numeroActivo: true } }, usuario: { select: { nombre: true, email: true } } },
+          });
+          if (ajenas.length) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              code: 'ACTIVO_RESERVADO',
+              message: `Hay diademas bloqueadas por otro técnico que las está asignando: ${ajenas
+                .map((r) => `${r.activo.numeroActivo} (${r.usuario.nombre ?? r.usuario.email})`)
+                .join(', ')}. Espera a que terminen (máx. 5 min) y reintenta.`,
+              placas: ajenas.map((r) => r.activo.numeroActivo),
+            });
+          }
+
           // 4) Consecutivo TMP-AAAA-NNNN
           const anio = fecha.getFullYear();
           const maximo = await tx.cargaTemporal.aggregate({ where: { anio }, _max: { secuencia: true } });
@@ -262,6 +283,8 @@ export class CargaMasivaTemporalesService {
             throw new ConflictException('Alguna diadema dejó de estar disponible durante la carga; se revirtió todo.');
           }
 
+          await tx.reservaActivo.deleteMany({ where: { idActivo: { in: idsActivo } } });
+
           // 7) Trazabilidad: Acta interna (igual que la asignación individual) e historial por activo.
           await tx.acta.createMany({
             data: asignaciones.map((a) => ({ idAsignacion: a.id, tipoMovimiento: TipoMovimiento.ASIGNACION, generadoPorUsuario: usuarioId })),
@@ -291,6 +314,8 @@ export class CargaMasivaTemporalesService {
         },
         { timeout: 60_000, maxWait: 10_000 },
       );
+
+      this.reservas.notificarAsignadas(asignacionesCreadas.map((a) => a.idActivo));
 
       // Fuera de la transacción: un fallo al generar un PDF no deshace la carga; ese acta queda en
       // ERROR y se reintenta con POST /actas-generador/generar (regenerar: true).

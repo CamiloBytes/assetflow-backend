@@ -151,7 +151,7 @@ function crearService(prisma: FakePrisma, empleadosServiceMock: any = {}) {
     } as any, // ConsecutivoOperacionService: asignar() solo pide el código, no lo usa para decidir
     {} as any, // CasosUnidadAjenaService: no lo usa asignar()
     {} as any, // IdentificacionesPendientesService: no lo usa asignar()
-    { exigirLibrePara: jest.fn(async () => undefined) } as any, // ReservasActivoService
+    { exigirLibrePara: jest.fn(async () => undefined), notificarAsignadas: jest.fn() } as any, // ReservasActivoService
   );
 }
 

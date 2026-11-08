@@ -186,7 +186,7 @@ function crearService(prisma: FakePrisma, solicitudesCreadas: any[]) {
     consecutivoMock as any,
     { abrirTx: jest.fn(async () => ({ id: 500 })) } as any, // CasosUnidadAjenaService
     { abrirTx: jest.fn(async () => ({ id: 700 })) } as any, // IdentificacionesPendientesService
-    { exigirLibrePara: jest.fn(async () => undefined) } as any, // ReservasActivoService
+    { exigirLibrePara: jest.fn(async () => undefined), notificarAsignadas: jest.fn() } as any, // ReservasActivoService
   );
 
   return { service, solicitudesMock, codigosEmitidos };

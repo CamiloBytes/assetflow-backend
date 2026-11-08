@@ -8,6 +8,7 @@ class FakePrisma {
   reservas = new Map<number, any>();
 
   activo = { findUnique: async ({ where }: any) => this.activos.get(where.id) ?? null };
+  usuarioSistema = { findUnique: async ({ where }: any) => ({ nombre: `Usuario ${where.id}`, email: 'x@x' }) };
 
   reservaActivo = {
     updateMany: async ({ where, data }: any) => {
@@ -32,8 +33,11 @@ class FakePrisma {
     },
     deleteMany: async ({ where }: any) => {
       const r = this.reservas.get(where.idActivo);
-      if (r && r.idUsuario === where.idUsuario) this.reservas.delete(where.idActivo);
-      return { count: 1 };
+      if (r && r.idUsuario === where.idUsuario) {
+        this.reservas.delete(where.idActivo);
+        return { count: 1 };
+      }
+      return { count: 0 };
     },
   };
 }
@@ -42,7 +46,8 @@ function crear() {
   const prisma = new FakePrisma();
   prisma.activos.set(1, { id: 1, estado: { nombreEstado: 'DISPONIBLE' } });
   prisma.activos.set(2, { id: 2, estado: { nombreEstado: 'ASIGNADO' } });
-  return { prisma, service: new ReservasActivoService(prisma as any) };
+  const gateway = { emitirDisponibilidad: jest.fn() };
+  return { prisma, gateway, service: new ReservasActivoService(prisma as any, gateway as any) };
 }
 
 describe('ReservasActivoService', () => {
@@ -107,5 +112,23 @@ describe('ReservasActivoService', () => {
     await expect(service.exigirLibrePara(1, 10, prisma as any)).resolves.toBeUndefined();
     prisma.reservas.get(1).expiraEn = new Date(Date.now() - 1);
     await expect(service.exigirLibrePara(1, 20, prisma as any)).resolves.toBeUndefined();
+  });
+
+  it('emite por WebSocket al reservar, al liberar y al asignar; un fallo del socket no rompe la operación', async () => {
+    const { service, gateway } = crear();
+    await service.reservar(1, 10);
+    expect(gateway.emitirDisponibilidad).toHaveBeenLastCalledWith(
+      expect.objectContaining({ idActivo: 1, accion: 'RESERVADA', idUsuario: 10, reservadoPor: 'Usuario 10' }),
+    );
+    await service.liberar(1, 20); // ajena: no emite
+    expect(gateway.emitirDisponibilidad).toHaveBeenCalledTimes(1);
+    await service.liberar(1, 10);
+    expect(gateway.emitirDisponibilidad).toHaveBeenLastCalledWith({ idActivo: 1, accion: 'LIBERADA' });
+    service.notificarAsignadas([1, 2]);
+    expect(gateway.emitirDisponibilidad).toHaveBeenCalledWith({ idActivo: 2, accion: 'ASIGNADA' });
+    gateway.emitirDisponibilidad.mockImplementation(() => {
+      throw new Error('socket caído');
+    });
+    await expect(service.reservar(1, 10)).resolves.toBeDefined();
   });
 });
