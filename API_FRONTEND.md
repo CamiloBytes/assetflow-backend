@@ -3166,7 +3166,7 @@ expone datos de negocio: solo confirma que el proceso está respondiendo.
 
 ## 21. Carga masiva de asignaciones temporales (`/api/v1/asignaciones-temporales/carga-masiva`)
 
-Un formador recibe un grupo de diademas de una campaña nueva. La carga (`TMP-AAAA-NNNN`) agrupa y traza las asignaciones; **cada asesor tiene su propia acta IT-F-44** (la misma de la asignación individual, marcada TEMPORAL), con la firma digital del asesor. Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` (consultas también `ADMIN_SISTEMA`). Campaña = `Area` (`GET /areas`). El formador se identifica por cédula + nombre (no necesita ser usuario del sistema).
+Un formador recibe un grupo de diademas de una campaña nueva. La carga (`TMP-AAAA-NNNN`) agrupa y traza las asignaciones; **cada asesor tiene su propia acta IT-F-44** (la misma de la asignación individual, marcada TEMPORAL), con la firma digital del asesor. Roles: `TECNICO`, `TECNICO_II`, `ADMIN_ACTIVOS_TI` (consultas también `ADMIN_SISTEMA`). Campaña = `Area` (`GET /areas`; la tabla se llena desde la columna `Cliente` de la base de empleados: CLARO COLOMBIA, SANITAS…). El formador se identifica por cédula + nombre (no necesita ser usuario del sistema).
 
 | Paso | Endpoint | Notas |
 |---|---|---|

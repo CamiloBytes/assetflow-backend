@@ -8,4 +8,6 @@ export interface FuenteEmpleadoSqlServer {
   Area: string;
   'Centro Costo': string;
   'Linea Servicio': string;
+  /** Cliente = campaña. */
+  Cliente: string | null;
 }

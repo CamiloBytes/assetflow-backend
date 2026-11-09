@@ -93,7 +93,8 @@ export class SqlServerEmpleadosService {
           [Estado],
           [Area],
           [Centro Costo],
-          [Linea Servicio]
+          [Linea Servicio],
+          [Cliente]
         FROM ${this.objetoEmpleados()}
       `);
       return resultado.recordset;
@@ -145,7 +146,9 @@ export class SqlServerEmpleadosService {
         identificacion: identificacionCruda,
         nombre,
         tipoDocumento: limpiarONull(fila.TipoDocumento),
-        campana: limpiarONull(fila.Area),
+        // La campaña es el CLIENTE (CLARO COLOMBIA, SANITAS...). [Area] pasó a ser el departamento
+        // (OPERACIONES, TALENTO...) y ya no identifica la campaña.
+        campana: limpiarONull(fila.Cliente),
         centroCosto: limpiarONull(fila['Centro Costo']),
         lineaServicio: limpiarONull(fila['Linea Servicio']),
         estadoLaboral,
