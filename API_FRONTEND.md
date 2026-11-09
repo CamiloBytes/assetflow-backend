@@ -361,6 +361,13 @@ Reglas de `PATCH /profile`:
 | Método | Ruta | Rol | Body |
 |---|---|---|---|
 | GET | `/areas` | cualquiera autenticado | — |
+
+> **`area` = campaña = cliente.** Desde noviembre 2026 la sincronización de empleados llena `areas` con la
+> columna **`Cliente`** de la base de empleados (CLARO COLOMBIA, SANITAS, VISTRA, LIBERTY…), no con su columna `Area`
+> (que ahora es el departamento: OPERACIONES, TALENTO…, y ya no se usa). Tras la primera sincronización los empleados
+> pasan de `OPERACIONES` a su cliente; en los selects de campaña, estadísticas (`idArea`, `retirados-por-campana`,
+> `porArea`) y carga masiva temporal verás nombres de clientes. Los ejemplos con `"area": "OPERACIONES"` de esta guía son
+> anteriores al cambio. Las áreas viejas sin empleados pueden seguir apareciendo en `GET /areas` hasta que se depuren.
 | POST | `/areas` | `ADMIN_SISTEMA` | `{ nombre }` |
 
 ---
@@ -1521,7 +1528,7 @@ retiros.
 {}
 ```
 Sin body. Es de **solo lectura** sobre la tabla o vista de empleados de SQL Server (`RRHH_SQL_OBJETO`;
-por defecto `[assesflow].[vw_employees_app_assesflow]`). Hace todo el pipeline: lee la base → valida columnas → compara y actualiza empleados → detecta retiros → cruza
+por defecto `[assesflow].[vw_employees_app_assesflow]`). La campaña del empleado sale de la columna `Cliente` de esa vista. Hace todo el pipeline: lee la base → valida columnas → compara y actualiza empleados → detecta retiros → cruza
 retirados con sus diademas → clasifica devoluciones → verifica si ya hay un descuento
 registrado → **detecta asignaciones temporales con empleados ahora contratados**.
 
