@@ -17,9 +17,14 @@ export class PermisosService implements OnModuleInit {
     await this.recargar();
   }
 
-  /** Siembra solo con la tabla vacía: un rol que el admin deja sin permisos no se repuebla. */
+  /**
+   * Siembra solo con la tabla vacía: un rol que el admin deja sin permisos no se repuebla.
+   * Las migraciones que insertan una capacidad nueva (ACTIVOS_EDITAR) dejan esa fila en una BD recién
+   * creada; no cuenta como "ya configurada", o los roles quedarían sin ningún permiso por defecto.
+   */
   private async sembrarSiVacia() {
-    if ((await this.prisma.rolPermiso.count()) > 0) return;
+    const configuradas = await this.prisma.rolPermiso.count({ where: { capacidad: { not: 'ACTIVOS_EDITAR' } } });
+    if (configuradas > 0) return;
     const roles = await this.prisma.rol.findMany();
     const idPorNombre = new Map(roles.map((r) => [r.nombre as string, r.id]));
     const data = CATALOGO_PERMISOS.flatMap((c) =>

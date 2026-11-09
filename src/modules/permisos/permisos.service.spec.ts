@@ -104,3 +104,28 @@ describe('Techo de capacidades por rol', () => {
     });
   });
 });
+
+describe('PermisosService (siembra inicial)', () => {
+  const montar = (configuradas: number) => {
+    const createMany = jest.fn();
+    const db = {
+      rol: { findMany: jest.fn().mockResolvedValue([{ id: 1, nombre: 'TECNICO' }]) },
+      rolPermiso: { count: jest.fn().mockResolvedValue(configuradas), createMany, findMany: jest.fn().mockResolvedValue([]) },
+      usuarioPermisoDenegado: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    return { svc: new PermisosService(db as never), db, createMany };
+  };
+
+  it('siembra aunque la tabla solo tenga la fila ACTIVOS_EDITAR que deja la migración', async () => {
+    const { svc, db, createMany } = montar(0);
+    await svc.onModuleInit();
+    expect(db.rolPermiso.count).toHaveBeenCalledWith({ where: { capacidad: { not: 'ACTIVOS_EDITAR' } } });
+    expect(createMany).toHaveBeenCalled();
+  });
+
+  it('no siembra si ya hay permisos configurados', async () => {
+    const { svc, createMany } = montar(12);
+    await svc.onModuleInit();
+    expect(createMany).not.toHaveBeenCalled();
+  });
+});
