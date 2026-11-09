@@ -42,7 +42,16 @@ flowchart LR
 
 **Cambio de unidad:** si el colaborador devuelve una diadema y recibe otra en el mismo acto, use *Cambio de unidad* ("Devuelve esta diadema y recibe otra en el mismo acto"). Además de la devolución, firma la entrega de la nueva.
 
-> 📷 Captura pendiente: cuestionario de evaluación de la unidad y modal de resultado.
+![Devolución: colaborador y diadema a devolver](../img/devolver-1-colaborador-dispositivo.png)
+*Devolución de Diadema: se busca al colaborador y se elige la diadema que entrega.*
+
+![Devolución: sede, operación e inspección](../img/devolver-2-sede-operacion-inspeccion.png)
+*Tipo de operación (Devolución o Cambio de unidad) e inspección de la unidad recibida.*
+
+![Devolución: inspección y firma de quien devuelve](../img/devolver-3-inspeccion-firma.png)
+*Preguntas de inspección (¿funcional?, ¿daño físico?, ¿placa visible?), número de placa recibida y firma de recepción.*
+
+> 📷 Captura pendiente: modal con el resultado de la devolución.
 
 ## Reglas
 - La unidad **asignada originalmente** nunca se reemplaza por la que se recibe: ambas quedan en el historial.

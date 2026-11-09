@@ -12,6 +12,7 @@ Documentación para quienes usan el aplicativo (Etapa 1: diademas y YubiKey).
 | [Administrador de Activos TI](roles/admin-activos-ti.md) | Quien decide y administra el inventario | Inventario, decisión final, actas, proveedores |
 | [Administrador del Sistema](roles/admin-sistema.md) | Quien administra accesos | Usuarios, roles, permisos, sincronización |
 | [Invitado](roles/invitado.md) | Consulta | Solo lectura |
+| [Estadísticas del Panel de Control](panel-de-control.md) | Todos | Qué significa cada indicador y gráfica |
 | [Asignar una diadema](guias-rapidas/asignar-diadema.md) | Técnicos | Guía rápida de 1 página |
 | [Devolver una diadema](guias-rapidas/devolver-diadema.md) | Técnicos | Con y sin novedad |
 | [Asignación temporal por Excel](guias-rapidas/asignacion-temporal-excel.md) | Técnicos y Admin. de Activos | Carga por grupo y conversión al contratar |
@@ -25,8 +26,9 @@ y **a quién acudir** cuando necesita algo que su rol no permite.
 
 ## Estado de la documentación
 
-- Los textos de botones y menús salen del aplicativo. Donde falta una imagen aparece
-  `📷 Captura pendiente`: tomar la captura con un usuario de prueba y guardarla en `docs/manuales/img/`.
+- Los textos de botones y menús salen del aplicativo. Las capturas están en `img/` (optimizadas, máx. 1600 px de ancho)
+  y con **datos personales ocultos** (correos, cédulas, nombres, firmas). Donde aún falta una imagen aparece
+  `📷 Captura pendiente`: tomarla con un usuario de prueba y **ocultar los datos personales** antes de guardarla en `img/`.
 - La **matriz de permisos se regenera** con `pnpm exec ts-node -T scripts/generar-matriz-permisos.ts`
   cada vez que cambie el catálogo (`src/modules/permisos/permisos.catalog.ts`).
 - Los permisos son configurables por el Administrador del Sistema. Los manuales describen los valores

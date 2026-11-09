@@ -49,4 +49,8 @@ Una fila por asesor, con las columnas:
 | ¿Qué pasa si el documento no coincide al contratar? | No se detecta la contratación; corrija el identificador y vuelva a sincronizar |
 | ¿Dónde veo las cargas anteriores? | En **Asignación por Grupo** (detalle de cada carga) |
 
-> 📷 Captura pendiente: modal *Asignar grupo* y tabla de cargas temporales.
+![Asignar grupo: campaña y formador](../img/asignacion-grupo-1-formador.png)
+*Paso 1 del modal: campaña, cédula y nombre del formador, y sede.*
+
+![Asignar grupo: archivo Excel](../img/asignacion-grupo-2-archivo.png)
+*Paso 2: descargar la plantilla oficial, seleccionar el Excel (Documento, Nombre y Placa activo) y **Validar archivo**.*

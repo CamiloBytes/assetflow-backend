@@ -11,7 +11,11 @@
    - Sin firma cargada no puede generar actas ("Falta cargarla en Mi perfil").
 3. Si la sesión expira verá "Tu sesión expiró. Vuelve a iniciar sesión para continuar."
 
-> 📷 Captura pendiente: pantalla de login y modal *Mi perfil* con la firma.
+![Pantalla de inicio de sesión](../img/login.png)
+*Inicio de sesión: con correo y contraseña, o con la cuenta Microsoft (SAML).*
+
+![Mi perfil con el bloque de firma](../img/mi-perfil-firma.png)
+*Mi perfil: cédula, teléfono y firma para las actas (estado "Pendiente" hasta que se guarda).*
 
 ## 2. Qué ve en el menú
 

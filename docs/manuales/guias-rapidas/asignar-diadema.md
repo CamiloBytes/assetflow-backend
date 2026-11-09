@@ -31,7 +31,13 @@ flowchart LR
 7. Revise el **Resumen antes de generar** y la **Vista previa del acta** (use *Actualizar Vista Previa* si cambió algo).
 8. Pulse **ASIGNAR**. El acta PDF se genera en segundos y puede descargarla.
 
-> 📷 Captura pendiente: pantalla Gestión con el resumen final y la vista previa del acta.
+![Gestión: colaborador y tipo de dispositivo](../img/asignar-1-colaborador-dispositivo.png)
+*Pasos 1–3: colaborador receptor, tipo de dispositivo y diadema a asignar.*
+
+![Gestión: sede, tipo de asignación y firma](../img/asignar-2-sede-tipo-firma.png)
+*Pasos siguientes: sede, tipo de asignación (Permanente o Temporal), observaciones y firma de quien recibe.*
+
+> 📷 Captura pendiente: *Resumen antes de generar* y *Vista previa del acta*.
 
 ## Si algo sale mal
 | Mensaje o síntoma | Qué significa | Qué hacer |

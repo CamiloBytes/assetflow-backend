@@ -32,4 +32,10 @@ Si falta alguna firma, el sistema avisa y no genera el acta.
 | En carga temporal falló un acta | Use **Reintentar acta** en el detalle de la carga |
 | Aparece la firma equivocada | Es la firma de **Mi perfil**; consulte al Administrador del Sistema |
 
-> 📷 Captura pendiente: aviso de acta lista y vista de un acta de ejemplo.
+![Acta de retorno de activos tecnológicos](../img/acta-retorno-ejemplo.png)
+*Ejemplo de acta de retorno ya generada (nombres, documentos y firmas ocultos en esta captura).*
+
+Formatos oficiales en blanco, como referencia de diseño:
+[acta de entrega](../img/acta-formato-entrega.png) · [acta de retorno](../img/acta-formato-retorno.png)
+
+> 📷 Captura pendiente: aviso de acta lista al terminar la operación.
