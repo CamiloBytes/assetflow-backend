@@ -226,7 +226,8 @@ export class SqlServerEmpleadosService {
         data: {
           nombre: r.nombre,
           tipoDocumento: r.tipoDocumento,
-          area: idArea ? { connect: { id: idArea } } : undefined,
+          // Cliente vacío => sin campaña: se desvincula la anterior en vez de conservar una obsoleta.
+          area: idArea ? { connect: { id: idArea } } : { disconnect: true },
           centroCosto: r.centroCosto,
           lineaServicio: r.lineaServicio,
           estadoLaboral: r.estadoLaboral,
