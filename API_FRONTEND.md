@@ -469,6 +469,23 @@ explícito.
 |---|---|---|
 | GET | `/lotes-compras` | cualquiera |
 
+**Query:** `pagina`, `limite` y `tipoDispositivo` (opcional: `DIADEMA` | `YUBIKEY`). Con `tipoDispositivo` solo
+llegan los lotes de ese tipo; sin él, todos. Un valor distinto responde `400`.
+
+Cada lote trae, además de sus campos y `proveedor`/`activos`, el campo **`tipoDispositivo`**
+(`"DIADEMA"`, `"YUBIKEY"` o `null` si el lote no es de ninguno de los dos), calculado por la categoría de sus
+activos. Sirve para separar los lotes en pantalla:
+
+- Pantalla **Lotes → Diademas**: `GET /lotes-compras?tipoDispositivo=DIADEMA`.
+- Pantalla **Lotes → YubiKey**: `GET /lotes-compras?tipoDispositivo=YUBIKEY`.
+
+```json
+{ "id": 1, "nombre": "LOTE-DIADEMAS-2026-001", "tipoDispositivo": "DIADEMA", "proveedor": { "...": "..." }, "activos": [ "..." ] }
+```
+
+> El tipo de un lote lo fija el tipo con el que se creó (`tipoDispositivo` en `POST /dispositivos/lote` o
+> `/dispositivos/importar`). Para el **inventario** la separación ya existía: `GET /dispositivos?tipoDispositivo=...`.
+
 (La creación de lotes de compra ocurre implícitamente al dar de alta un lote de activos, ver
 sección 11 — no hay un `POST /lotes-compras` independiente.)
 

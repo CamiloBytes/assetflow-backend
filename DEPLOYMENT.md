@@ -508,6 +508,7 @@ Marcar cada punto en el servidor real. Lo que depende del entorno no se puede co
 
 **Datos y permisos de la aplicación**
 - [ ] Antes de desplegar esta versión, revisar `rol_permisos` en producción: el backend ahora ignora (y registra con `warn`) las filas que den a un rol una capacidad fuera de su techo (`INVITADO` nada; las `sensible` solo a sus roles por defecto). Consulta las filas y confirma que nadie pierda un acceso que necesita.
+- [ ] En una instalación **nueva**, comprobar que cada rol operativo tiene capacidades en `rol_permisos` (`SELECT r.nombre, count(*) FROM rol_permisos p JOIN roles r ON r.id = p.id_rol GROUP BY 1;`). Una migración que añade una capacidad deja la tabla con una fila y, con versiones anteriores a la corrección, la siembra de permisos por defecto no corría: todos los roles recibían 403. Hoy la siembra se completa al arrancar si la tabla solo tiene `ACTIVOS_EDITAR`.
 - [ ] Todos los usuarios tendrán que **iniciar sesión de nuevo una vez** tras el despliegue: el refresh token se guarda con otro formato y los anteriores ya no validan.
 - [ ] Avisar al frontend: el login ya no distingue "cuenta bloqueada" de "credenciales inválidas", y ni la API ni Socket.IO aceptan `Authorization: Bearer` ni `auth.token`.
 

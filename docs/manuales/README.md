@@ -6,6 +6,7 @@ Documentación para quienes usan el aplicativo (Etapa 1: diademas y YubiKey).
 
 | Documento | Para quién | Contenido |
 |---|---|---|
+| [Manual general](manual-general.md) | Todos | Qué es AssesFlow, cómo entrar, el menú y las reglas clave |
 | [Matriz de permisos](matriz-permisos.md) | Todos, Soporte, auditoría | Qué puede hacer cada rol (generada desde el código) |
 | [Técnico Nivel 1](roles/tecnico-nivel-1.md) | Técnicos que entregan y reciben diademas | Asignar, devolver, actas, solicitudes |
 | [Técnico Nivel 2](roles/tecnico-nivel-2.md) | Técnicos que validan novedades | Todo lo del Nivel 1 + revisión de primer nivel |
@@ -18,6 +19,10 @@ Documentación para quienes usan el aplicativo (Etapa 1: diademas y YubiKey).
 | [Asignación temporal por Excel](guias-rapidas/asignacion-temporal-excel.md) | Técnicos y Admin. de Activos | Carga por grupo y conversión al contratar |
 | [Solicitudes de baja y descuento](guias-rapidas/solicitud-baja-descuento.md) | Técnicos y administradores | Quién aprueba qué y en qué orden |
 | [Leer y generar un acta](guias-rapidas/leer-acta.md) | Todos los que firman | Firma, descarga y regeneración |
+| [Guía de plantillas Excel](guia-plantillas-excel.md) | Admin. de Activos, técnicos | Columnas, reglas y errores de las tres cargas masivas |
+| [Preguntas frecuentes](preguntas-frecuentes.md) | Todos | Qué hacer ante los mensajes y problemas más comunes |
+
+Para **entregar, desplegar y operar** el aplicativo (Soporte, TI, dirección) vea la [documentación de entrega](../entrega/README.md).
 
 ## Qué cubre cada manual
 
