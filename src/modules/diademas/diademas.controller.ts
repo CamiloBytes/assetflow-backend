@@ -52,6 +52,7 @@ export class DiademasController {
   @ApiQuery({ name: 'idSede', required: false, type: Number, description: 'Solo diademas de esta sede (id de GET /sedes)' })
   @ApiQuery({ name: 'sinSede', required: false, type: Boolean, description: 'true = solo diademas que aún no tienen sede' })
   @ApiQuery({ name: 'custodio', required: false, type: String, description: 'Busca por nombre o identificación del custodio ACTUAL (asignación abierta), no por historial' })
+  @ApiQuery({ name: 'idArea', required: false, type: Number, description: 'Solo unidades cuyo custodio ACTUAL pertenece a esta campaña/área (id de GET /areas)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findAll(
@@ -59,6 +60,7 @@ export class DiademasController {
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
     @Query('custodio') custodio?: string,
+    @Query('idArea') idArea?: string,
     @Query('idSede') idSede?: string,
     @Query('sinSede') sinSede?: string,
     @Query('page') page?: string,
@@ -69,6 +71,7 @@ export class DiademasController {
       estado,
       q,
       custodio,
+      idArea: idArea ? Number(idArea) || undefined : undefined,
       idSede: idSede ? Number(idSede) || undefined : undefined,
       sinSede: sinSede === 'true' ? true : undefined,
       page: page ? parseInt(page, 10) : undefined,

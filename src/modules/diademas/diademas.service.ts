@@ -223,6 +223,7 @@ export class DiademasService {
     modelo?: string;
     q?: string;
     custodio?: string;
+    idArea?: number;
     idSede?: number;
     sinSede?: boolean;
     page?: number;
@@ -264,16 +265,22 @@ export class DiademasService {
         : {}),
       // Busca por el custodio ACTUAL (asignación abierta), nunca por historial: una diadema que
       // alguna vez tuvo a "Juan Pérez" pero ya la devolvió no debe aparecer al buscar "Juan Pérez".
-      ...(filtros?.custodio
+      // Si además se filtra por campaña (`idArea`), ambas condiciones van sobre la MISMA asignación abierta.
+      ...(filtros?.custodio || filtros?.idArea
         ? {
             asignaciones: {
               some: {
                 fechaDevolucion: null,
                 empleado: {
-                  OR: [
-                    { nombre: { contains: filtros.custodio, mode: 'insensitive' } },
-                    { identificacion: { contains: filtros.custodio, mode: 'insensitive' } },
-                  ],
+                  ...(filtros.idArea ? { idArea: filtros.idArea } : {}),
+                  ...(filtros.custodio
+                    ? {
+                        OR: [
+                          { nombre: { contains: filtros.custodio, mode: 'insensitive' as const } },
+                          { identificacion: { contains: filtros.custodio, mode: 'insensitive' as const } },
+                        ],
+                      }
+                    : {}),
                 },
               },
             },
@@ -292,7 +299,7 @@ export class DiademasService {
           // La asignación abierta (si existe) es el custodio ACTUAL. Un activo solo puede tener
           // una asignación abierta a la vez (lo garantiza asignar()/devolver()), pero se toma
           // la más reciente por si acaso — nunca un registro histórico ya devuelto.
-          asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, orderBy: { fechaAsignacion: 'desc' }, take: 1 },
+          asignaciones: { where: { fechaDevolucion: null }, include: { empleado: { include: { area: true } } }, orderBy: { fechaAsignacion: 'desc' }, take: 1 },
         },
         skip,
         take: limit,
@@ -312,7 +319,13 @@ export class DiademasService {
         estado: a.estado.nombreEstado,
         sede: sedeDeActivo(a.sede),
         lote: loteDeActivo(a.loteCompra),
-        custodio: a.asignaciones[0] ? { id: a.asignaciones[0].empleado.id, nombre: a.asignaciones[0].empleado.nombre } : null,
+        custodio: a.asignaciones[0]
+          ? {
+              id: a.asignaciones[0].empleado.id,
+              nombre: a.asignaciones[0].empleado.nombre,
+              area: a.asignaciones[0].empleado.area ? { id: a.asignaciones[0].empleado.area.id, nombre: a.asignaciones[0].empleado.area.nombre } : null,
+            }
+          : null,
         valorActivo: a.valorActivo,
         fechaIngreso: a.fechaIngreso,
       })),
