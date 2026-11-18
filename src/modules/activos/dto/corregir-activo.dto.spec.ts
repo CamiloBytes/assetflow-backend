@@ -31,11 +31,11 @@ describe('CorregirActivoDto', () => {
 });
 
 describe('capacidad ACTIVOS_EDITAR', () => {
-  it('la reciben todos los roles menos INVITADO', () => {
+  it('solo la reciben ADMIN_SISTEMA y ADMIN_ACTIVOS_TI (los técnicos e INVITADO no)', () => {
     expect(rolPuedeRecibir(RolNombre.ADMIN_SISTEMA, 'ACTIVOS_EDITAR')).toBe(true);
     expect(rolPuedeRecibir(RolNombre.ADMIN_ACTIVOS_TI, 'ACTIVOS_EDITAR')).toBe(true);
-    expect(rolPuedeRecibir(RolNombre.TECNICO, 'ACTIVOS_EDITAR')).toBe(true);
-    expect(rolPuedeRecibir(RolNombre.TECNICO_II, 'ACTIVOS_EDITAR')).toBe(true);
+    expect(rolPuedeRecibir(RolNombre.TECNICO, 'ACTIVOS_EDITAR')).toBe(false);
+    expect(rolPuedeRecibir(RolNombre.TECNICO_II, 'ACTIVOS_EDITAR')).toBe(false);
     expect(rolPuedeRecibir(RolNombre.INVITADO, 'ACTIVOS_EDITAR')).toBe(false);
   });
 });

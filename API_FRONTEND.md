@@ -702,9 +702,9 @@ unidades comparten `idTipoActivo` (y por lo tanto marca/modelo). Igual que arrib
 }
 ```
 
-### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` (capacidad `ACTIVOS_EDITAR`)
+### `PATCH /activos/:id` — `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI` (capacidad `ACTIVOS_EDITAR`)
 
-Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /dispositivos/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `INVITADO` recibe `403`.
+Corrige `numeroActivo`, `serial`, `valorActivo` y/o completa la `idSede` de un activo que **no** sea diadema (para diademas es `PATCH /dispositivos/:id`, con el mismo cuerpo y las mismas reglas; ver "Corregir placa, serial o valor de un activo" en la sección 20). `TECNICO`, `TECNICO_II` e `INVITADO` reciben `403`.
 
 ### `POST /activos/carga-historica` — `ADMIN_ACTIVOS_TI`
 
@@ -2460,7 +2460,7 @@ PATCH /activos/:id         (el resto de categorías; rechaza diademas con 404)
 Content-Type: application/json
 ```
 
-Para arreglar errores de digitación. **Roles:** `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO` y `TECNICO_II` (capacidad `ACTIVOS_EDITAR`, que `ADMIN_SISTEMA` puede ajustar por rol; `INVITADO` nunca la recibe → `403`). Todos los campos son opcionales, pero hay que enviar al menos uno:
+Para arreglar errores de digitación. **Roles:** solo `ADMIN_SISTEMA` y `ADMIN_ACTIVOS_TI` (capacidad `ACTIVOS_EDITAR`; los técnicos e `INVITADO` reciben `403`, y no se les puede conceder). Todos los campos son opcionales, pero hay que enviar al menos uno:
 
 ```json
 { "numeroActivo": "DIA-000026", "serial": "ABC123", "valorActivo": 150000, "idSede": 1 }
@@ -3261,7 +3261,7 @@ Un `403` con "No tienes permisos para realizar esta acción" significa que el ro
 cambios de unidad · `ACTAS_GENERAR` generar/descargar actas · `ASIGNACIONES_APROBAR_TEMPORAL` aprobar/rechazar
 temporales · `ASIGNACIONES_TEMPORALES_GESTIONAR` cargar temporales por grupo · `ASIGNACIONES_TEMPORALES_VER` ver cargas.
 
-**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (todos los roles menos `INVITADO`) · `DISPOSITIVOS_CREAR` crear diademas y lotes ·
+**Inventario**: `ACTIVOS_CREAR` crear activos y lotes · `ACTIVOS_EDITAR` corregir placa, serial y valor (solo `ADMIN_SISTEMA` y `ADMIN_ACTIVOS_TI`) · `DISPOSITIVOS_CREAR` crear diademas y lotes ·
 `DISPOSITIVOS_IMPORTAR` importar Excel · `DISPOSITIVOS_CARGA_HISTORICA` ejecutar/consultar la carga
 histórica desde Excel (por defecto solo `ADMIN_SISTEMA`) · `DISPOSITIVOS_REPORTAR_REAPARICION` · `CATEGORIAS_ACTIVO_CREAR` ·
 `TIPOS_ACTIVO_CREAR` · `CHECKLIST_SEDE_OPERAR` operar checklist por sede · `CHECKLIST_SEDE_ANULAR` anular verificaciones.

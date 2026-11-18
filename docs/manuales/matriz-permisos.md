@@ -27,7 +27,7 @@ nunca extender a otros (aprobar, resolver, anular, carga histórica). **Invitado
 | Qué permite | Téc. N1 | Téc. N2 | Admin. Activos | Admin. Sistema | Invitado |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Crear activos y lotes de activos | — | — | ✅ | — | — |
-| Corregir placa, serial y valor de un activo | ✅ | ✅ | ✅ | ✅ | — |
+| Corregir placa, serial y valor de un activo | — | — | ✅ | ✅ | — |
 | Crear diademas/YubiKey y sus lotes | — | — | ✅ | — | — |
 | Importar diademas/YubiKey desde Excel | — | — | ✅ | — | — |
 | Reportar reaparición de diademas/YubiKey | — | ✅ | ✅ | — | — |

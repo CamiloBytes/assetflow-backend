@@ -94,9 +94,9 @@ export class ActivosController {
     return this.activosService.create(dto, user.id);
   }
 
-  // Corregir errores de digitación (placa, serial, valor). Todos los roles operativos; INVITADO
-  // queda fuera por el techo del catálogo. Las diademas se corrigen en PATCH /dispositivos/:id.
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  // Corregir errores de digitación (placa, serial, valor). Solo ADMIN_SISTEMA y ADMIN_ACTIVOS_TI;
+  // los técnicos (N1 y N2) no corrigen datos del inventario. Las diademas se corrigen en PATCH /dispositivos/:id.
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_EDITAR')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Patch(':id')

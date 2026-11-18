@@ -37,7 +37,6 @@ No ve: *Pendientes de Aprobación*, *Actas* (listado general), *Control Retirado
 | Cambiar una unidad por otra en el mismo acto | Gestión → *Cambio de unidad* | [Devolver una diadema](../guias-rapidas/devolver-diadema.md) |
 | Cargar asignaciones temporales por Excel | Asignaciones & Actas → Asignación por Grupo | [Asignación temporal](../guias-rapidas/asignacion-temporal-excel.md) |
 | Generar y descargar actas | Al terminar la operación | [Leer un acta](../guias-rapidas/leer-acta.md) |
-| Corregir placa, serial o valor de un activo | Inventario → fila del activo | — |
 | Operar la verificación de inventario de una sede | Sedes & Verificación | — |
 | Crear una solicitud de baja o descuento | Bajas & Descuentos | [Solicitudes](../guias-rapidas/solicitud-baja-descuento.md) |
 
