@@ -40,4 +40,27 @@ describe('FirmaService', () => {
     const base64 = bufferConFirmaPng.toString('base64');
     expect(() => service.decodificar(`data:image/png;base64,${base64}`, 'firmaQuienEntrega')).toThrow(BadRequestException);
   });
+
+  describe('validarArchivo (firma subida como archivo)', () => {
+    it('acepta un PNG real y deduce el tipo de los bytes, no del cliente', () => {
+      const r = service.validarArchivo(Buffer.from(PNG_1X1_BASE64, 'base64'), 'firma');
+      expect(r.extension).toBe('png');
+    });
+
+    it('acepta un JPEG real', () => {
+      const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20)]);
+      expect(service.validarArchivo(jpeg, 'firma').extension).toBe('jpg');
+    });
+
+    it('rechaza un archivo que no es imagen aunque el cliente lo etiquete como .png', () => {
+      expect(() => service.validarArchivo(Buffer.from('<?php system($_GET[1]); ?>'), 'firma')).toThrow(BadRequestException);
+      expect(() => service.validarArchivo(Buffer.from('<svg onload=alert(1)></svg>'), 'firma')).toThrow(BadRequestException);
+    });
+
+    it('rechaza vacío y tamaño excesivo', () => {
+      expect(() => service.validarArchivo(Buffer.alloc(0), 'firma')).toThrow(BadRequestException);
+      const grande = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(4 * 1024 * 1024)]);
+      expect(() => service.validarArchivo(grande, 'firma')).toThrow(BadRequestException);
+    });
+  });
 });

@@ -337,6 +337,22 @@ Siempre opera sobre el usuario de la sesión; nunca se envía un id.
 | GET | `/profile` | — | `{ id, email, nombre, documento, telefono, rol, tieneFirma }` |
 | PATCH | `/profile` | `{ documento?, telefono? }` | Ver reglas abajo |
 | PUT / GET / DELETE | `/profile/firma` | `{ firma }` (dataURL PNG/JPEG) | Solo `ADMIN_SISTEMA`, `ADMIN_ACTIVOS_TI`, `TECNICO`, `TECNICO_II` con `PERFIL_FIRMA` |
+| PUT | `/profile/firma/archivo` | `multipart/form-data`, campo `archivo` (imagen PNG/JPEG) | Misma restricción. Alternativa a subir un dataURL: ver «Firma como archivo» abajo |
+
+**Firma como archivo (`PUT /profile/firma/archivo`)** — para que el usuario suba una imagen de su firma en lugar
+de dibujarla. Ambas vías (dibujar y subir) dejan la misma firma en el perfil y responden
+`{ success: true, tieneFirma: true }`.
+- Enviar `multipart/form-data` con un único campo `archivo`. No fijar el header `Content-Type` a mano (el
+  navegador agrega el boundary).
+- Solo PNG o JPEG, máximo **3 MB**, un solo archivo. El tipo se decide por los **bytes reales** del archivo, no por
+  la extensión ni por el `Content-Type` que declare el cliente: un `.svg`, `.php` o `.txt` renombrado a `.png` se
+  rechaza con `400`.
+- El **nombre del archivo se ignora**: el servidor genera la ruta (`firmas/usuarios/<id>.<ext>`). No existe ningún
+  parámetro de nombre o ruta que enviar, así que valores como `../../x` no tienen efecto.
+- Errores: `400` (campo `archivo` ausente, formato no permitido, vacío, muy pesado o contenido que no es PNG/JPEG
+  válido), `401`/`403` (sesión o permiso `PERFIL_FIRMA`).
+- Para la firma de **quien recibe** en un acta no hay endpoint de archivo: si el usuario sube una imagen, el
+  frontend la convierte con `FileReader.readAsDataURL` y la envía en `firmaQuienRecibe` (ver §16.2).
 
 Reglas de `PATCH /profile`:
 - **`nombre` no se puede editar** (viene del IdP o lo gestiona `ADMIN_SISTEMA`); enviarlo responde `400`
@@ -1722,6 +1738,8 @@ Campos por `tipoOperacion`:
 | `activo.estadoDiadema` | no aplica | **obligatorio** (`"CON NOVEDAD"` / `"SIN NOVEDAD"`) |
 | `observaciones` | no aplica | opcional, texto libre |
 | `firmaQuienEntrega` / `firmaQuienRecibe` | **ambas obligatorias** | opcionales |
+
+`firmaQuienRecibe` puede venir de un canvas o de una imagen subida por el usuario (PNG/JPEG, ≤ 3 MB): en ambos casos se envía como dataURL (`data:image/png;base64,...`); para una imagen subida, convertirla con `FileReader.readAsDataURL`.
 
 **Importante sobre la identidad de quien entrega/recibe como TÉCNICO — el backend NUNCA confía en
 lo que mande el frontend para esto, en ninguna de las dos operaciones:**

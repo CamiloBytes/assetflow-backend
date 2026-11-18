@@ -58,6 +58,14 @@ export class UsuariosService {
     return { success: true, tieneFirma: true };
   }
 
+  /** Igual que guardarFirma, pero la imagen llega como archivo (multipart) en vez de data URL. */
+  async guardarFirmaArchivo(id: number, buffer: Buffer) {
+    const { buffer: validado, extension } = this.firmaService.validarArchivo(buffer, 'firma');
+    const ruta = await this.storageService.guardarFirmaUsuario(validado, id, extension);
+    await this.prisma.usuarioSistema.update({ where: { id }, data: { rutaFirma: ruta } });
+    return { success: true, tieneFirma: true };
+  }
+
   async obtenerFirma(id: number): Promise<{ buffer: Buffer; mimeType: string }> {
     const u = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { rutaFirma: true } });
     if (!u?.rutaFirma || !(await this.storageService.existe(u.rutaFirma))) {
