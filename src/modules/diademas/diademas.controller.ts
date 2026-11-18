@@ -139,7 +139,7 @@ export class DiademasController {
   }
 
   // Corregir placa, serial o valor de una diadema (errores de digitación). No cambia estado ni tipo.
-  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO, RolNombre.TECNICO_II)
+  @Roles(RolNombre.ADMIN_SISTEMA, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('ACTIVOS_EDITAR')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Patch(':id')

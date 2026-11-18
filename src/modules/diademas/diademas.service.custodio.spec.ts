@@ -34,6 +34,10 @@ class FakePrisma {
       const match = this.asignaciones.some((asig) => {
         if (asig.idActivo !== activo.id) return false;
         if ('fechaDevolucion' in cond && asig.fechaDevolucion !== cond.fechaDevolucion) return false;
+        if (cond.empleado?.idArea !== undefined) {
+          const empleado = this.empleados.get(asig.idEmpleado);
+          if (empleado?.area?.id !== cond.empleado.idArea) return false;
+        }
         if (cond.empleado?.OR) {
           const empleado = this.empleados.get(asig.idEmpleado);
           if (!empleado) return false;
@@ -92,7 +96,24 @@ describe('DiademasService — custodio actual (asignación abierta)', () => {
 
     const resultado = await service.findAll();
 
-    expect(resultado.items[0].custodio).toEqual({ id: 100, nombre: 'Juan Perez' });
+    // Sin área cargada en el empleado, la campaña llega como null.
+    expect(resultado.items[0].custodio).toEqual({ id: 100, nombre: 'Juan Perez', area: null });
+  });
+
+  it('findAll() trae la campaña del custodio y filtra por idArea (solo asignación abierta)', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', estadoNombre: 'ASIGNADO' });
+    prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', estadoNombre: 'ASIGNADO' });
+    prisma.seedEmpleado({ id: 100, nombre: 'Juan Perez', area: { id: 27, nombre: 'CLARO COLOMBIA' } });
+    prisma.seedEmpleado({ id: 101, nombre: 'Ana Gomez', area: { id: 30, nombre: 'SANITAS' } });
+    prisma.seedAsignacionAbierta(1, 100);
+    prisma.seedAsignacionAbierta(2, 101);
+    const service = crearService(prisma);
+
+    const resultado = await service.findAll({ idArea: 27 });
+
+    expect(resultado.items).toHaveLength(1);
+    expect(resultado.items[0].custodio).toEqual({ id: 100, nombre: 'Juan Perez', area: { id: 27, nombre: 'CLARO COLOMBIA' } });
   });
 
   it('findAll() deja custodio en null cuando el activo está disponible (sin asignación abierta)', async () => {

@@ -29,7 +29,7 @@ export const CATALOGO_PERMISOS: CapacidadDef[] = [
   { clave: 'ASIGNACIONES_TEMPORALES_VER', grupo: 'Asignaciones y actas', etiqueta: 'Ver cargas de asignaciones temporales', porDefecto: [T, T2, AA, AS] },
 
   { clave: 'ACTIVOS_CREAR', grupo: 'Inventario', etiqueta: 'Crear activos y lotes de activos', porDefecto: [AA] },
-  { clave: 'ACTIVOS_EDITAR', grupo: 'Inventario', etiqueta: 'Corregir placa, serial y valor de un activo', porDefecto: [AS, AA, T, T2] },
+  { clave: 'ACTIVOS_EDITAR', grupo: 'Inventario', etiqueta: 'Corregir placa, serial y valor de un activo', porDefecto: [AS, AA], sensible: true },
   { clave: 'DISPOSITIVOS_CREAR', grupo: 'Inventario', etiqueta: 'Crear diademas/YubiKey y sus lotes', porDefecto: [AA] },
   { clave: 'DISPOSITIVOS_IMPORTAR', grupo: 'Inventario', etiqueta: 'Importar diademas/YubiKey desde Excel', porDefecto: [AA] },
   { clave: 'DISPOSITIVOS_REPORTAR_REAPARICION', grupo: 'Inventario', etiqueta: 'Reportar reaparición de diademas/YubiKey', porDefecto: [T2, AA] },
