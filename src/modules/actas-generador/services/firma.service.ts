@@ -33,6 +33,20 @@ export class FirmaService {
       throw new BadRequestException(`${nombreCampo}: la firma no es un base64 válido.`);
     }
 
+    return this.validarBytes(buffer, nombreCampo, tipoDeclarado === 'png' ? 'png' : 'jpg');
+  }
+
+  /**
+   * Valida una firma recibida como ARCHIVO (multipart). Se ignora por completo el nombre y el
+   * mimetype que declara el cliente (no prueban nada): ni el nombre original se usa para guardar
+   * (los nombres los genera el servidor, ver nombre-archivo.util.ts / StorageService), ni su
+   * extensión decide el tipo. El tipo sale únicamente de los bytes reales del archivo.
+   */
+  validarArchivo(buffer: Buffer, nombreCampo: string): FirmaDecodificada {
+    return this.validarBytes(buffer, nombreCampo);
+  }
+
+  private validarBytes(buffer: Buffer, nombreCampo: string, tipoDeclarado?: 'png' | 'jpg'): FirmaDecodificada {
     if (buffer.length === 0) {
       throw new BadRequestException(`${nombreCampo}: la firma está vacía.`);
     }
@@ -49,8 +63,8 @@ export class FirmaService {
         `${nombreCampo}: el contenido de la imagen no corresponde a un PNG/JPEG válido (encabezado de archivo no reconocido).`,
       );
     }
-    // El tipo declarado en el data URL debe coincidir con lo que realmente es el archivo.
-    if ((tipoDeclarado === 'png' && !esPng) || (tipoDeclarado !== 'png' && !esJpeg)) {
+    // El tipo declarado (data URL) debe coincidir con lo que realmente es el archivo.
+    if (tipoDeclarado && ((tipoDeclarado === 'png' && !esPng) || (tipoDeclarado !== 'png' && !esJpeg))) {
       throw new BadRequestException(`${nombreCampo}: el tipo declarado (${tipoDeclarado}) no coincide con el contenido real de la imagen.`);
     }
 
