@@ -214,12 +214,21 @@ export class AsignacionesService {
     activo: ActivoParaAsignar,
     estadoAsignado: { id: number },
   ) {
-    if (!dto.idFormador) {
-      throw new BadRequestException('Para asignaciones temporales se requiere idFormador');
+    if (!dto.idFormador && !dto.idEmpleadoResponsable) {
+      throw new BadRequestException('Para asignaciones temporales se requiere un responsable (idFormador o idEmpleadoResponsable)');
     }
 
-    const formador = await this.prisma.usuarioSistema.findUnique({ where: { id: dto.idFormador } });
-    if (!formador) throw new NotFoundException('Formador no encontrado');
+    // Responsable: solo se registra en el historial (no en el acta).
+    let responsable: { nombre: string; identificacion: string | null };
+    if (dto.idFormador) {
+      const formador = await this.prisma.usuarioSistema.findUnique({ where: { id: dto.idFormador } });
+      if (!formador) throw new NotFoundException('Formador no encontrado');
+      responsable = { nombre: formador.nombre ?? formador.email, identificacion: formador.documento ?? null };
+    } else {
+      const empResp = await this.prisma.empleado.findUnique({ where: { id: dto.idEmpleadoResponsable! } });
+      if (!empResp) throw new NotFoundException('Responsable no encontrado');
+      responsable = { nombre: empResp.nombre, identificacion: empResp.identificacion };
+    }
 
     let empleadoId: number;
     let nombreTemporal: string | undefined;
@@ -294,6 +303,9 @@ export class AsignacionesService {
           detalles: {
             idEmpleado: empleadoId,
             idFormador: dto.idFormador,
+            idEmpleadoResponsable: dto.idEmpleadoResponsable,
+            nombreFormador: responsable.nombre,
+            identificacionFormador: responsable.identificacion,
             nombrePersonaTemporal: nombreTemporal,
             identificacionPersonaTemporal: identificacionTemporal,
             idActa: acta.id,

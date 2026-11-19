@@ -33,9 +33,16 @@ export class CreateAsignacionDto {
   @IsNotEmpty({ message: 'La identificación de la persona temporal es requerida cuando no se envía idEmpleado en asignación temporal' })
   identificacionPersonaTemporal?: string;
 
-  // Formador responsable de la persona en capacitación (obligatorio para TEMPORAL)
+  // Responsable de la persona mientras se actualiza su estado (TEMPORAL): un usuario del sistema
+  // (idFormador) O un empleado cualquiera (idEmpleadoResponsable). Se exige uno de los dos.
   @IsOptional()
   @IsInt()
   @Type(() => Number)
   idFormador?: number;
+
+  // Empleado que actúa como responsable. Solo queda en el historial; no va en el acta.
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  idEmpleadoResponsable?: number;
 }

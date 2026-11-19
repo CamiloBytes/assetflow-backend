@@ -164,10 +164,12 @@ export function construirDescripcion(accion: string, detalles: Detalles, context
     case 'ASIGNACION_TEMPORAL': {
       const nombreTemporal = typeof detalles.nombrePersonaTemporal === 'string' ? detalles.nombrePersonaTemporal : undefined;
       const codigoCarga = typeof detalles.codigoCarga === 'string' ? detalles.codigoCarga : undefined;
-      const formador = typeof detalles.nombreFormador === 'string' ? detalles.nombreFormador : undefined;
+      const nombreResp = typeof detalles.nombreFormador === 'string' ? detalles.nombreFormador : undefined;
+      const idResp = typeof detalles.identificacionFormador === 'string' ? detalles.identificacionFormador : undefined;
+      const formador = nombreResp ? `${nombreResp}${idResp ? ` (C.C. ${idResp})` : ''}` : undefined;
       return (
         `Entrega temporal para formación${nombreTemporal ? ` de ${nombreTemporal}` : ''}` +
-        `${formador ? `, bajo responsabilidad del formador ${formador}` : ''}${codigoCarga ? ` (carga ${codigoCarga})` : ''}.`
+        `${formador ? `, bajo responsabilidad de ${formador}` : ''}${codigoCarga ? ` (carga ${codigoCarga})` : ''}.`
       );
     }
     case 'ASIGNACION_APROBADA':
