@@ -262,3 +262,36 @@ describe('AsignacionesService.asignar — concurrencia', () => {
     expect(prisma.asignaciones.size).toBe(0);
   });
 });
+
+describe('AsignacionesService.asignar — responsable de una asignación temporal', () => {
+  it('acepta un empleado como responsable (idEmpleadoResponsable) y lo deja solo en el historial', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idCategoriaActivo: 1 });
+    prisma.seedEmpleado({ id: 100, identificacion: '1151473097', nombre: 'Persona Inactiva', estadoLaboral: 'INACTIVO' });
+    prisma.seedEmpleado({ id: 300, identificacion: '555', nombre: 'Tecnico Responsable' });
+    const service = crearService(prisma);
+
+    await service.asignar(
+      dto({ idActivo: 1, idEmpleado: 100, tipoAsignacion: TipoAsignacion.TEMPORAL, idEmpleadoResponsable: 300 }),
+      1,
+    );
+
+    const evento = prisma.historial.find((h) => h.accion === 'ASIGNACION_TEMPORAL');
+    expect(evento.detalles).toMatchObject({
+      idEmpleadoResponsable: 300,
+      nombreFormador: 'Tecnico Responsable',
+      identificacionFormador: '555',
+    });
+  });
+
+  it('rechaza una asignación temporal sin responsable', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idCategoriaActivo: 1 });
+    prisma.seedEmpleado({ id: 100, nombre: 'Persona Inactiva' });
+    const service = crearService(prisma);
+
+    await expect(
+      service.asignar(dto({ idActivo: 1, idEmpleado: 100, tipoAsignacion: TipoAsignacion.TEMPORAL }), 1),
+    ).rejects.toThrow(/responsable/);
+  });
+});
