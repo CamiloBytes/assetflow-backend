@@ -91,6 +91,7 @@ export class EstadisticasService {
     const where: Prisma.ActivoWhereInput = {};
     if (filtros.idCategoriaActivo) where.idCategoriaActivo = filtros.idCategoriaActivo;
     if (filtros.idTipoActivo) where.idTipoActivo = filtros.idTipoActivo;
+    if (filtros.idSede) where.idSede = filtros.idSede;
 
     const [total, gruposEstado, gruposTipo, gruposCategoria, valorTotal, estados] = await Promise.all([
       this.prisma.activo.count({ where }),
@@ -208,12 +209,26 @@ export class EstadisticasService {
     };
   }
 
+  /**
+   * Filtro sobre el ACTIVO asignado (sede, categoría, tipo). La sede sale de `Activo.idSede` (FK), no del
+   * texto `Empleado.sede`, que puede venir vacío; así asignaciones coincide con inventario.
+   */
+  private async filtroActivo(filtros: FiltrosEstadisticasDto): Promise<Prisma.ActivoWhereInput | undefined> {
+    if (filtros.idSede) await this.sedeFiltro.textos(filtros.idSede); // 404 si la sede no existe
+    const where: Prisma.ActivoWhereInput = {};
+    if (filtros.idSede) where.idSede = filtros.idSede;
+    if (filtros.idCategoriaActivo) where.idCategoriaActivo = filtros.idCategoriaActivo;
+    if (filtros.idTipoActivo) where.idTipoActivo = filtros.idTipoActivo;
+    return Object.keys(where).length ? where : undefined;
+  }
+
   // ─── ASIGNACIONES ────────────────────────────────────────────
 
   async asignaciones(filtros: FiltrosEstadisticasDto) {
     const { desde, hasta } = resolverPeriodo(filtros);
-    const empleado = await this.sedeFiltro.empleado(filtros);
-    const conEmpleado = empleado ? { empleado } : {};
+    const activo = await this.filtroActivo(filtros);
+    const empleado = await this.sedeFiltro.empleado({ idArea: filtros.idArea });
+    const conEmpleado = { ...(empleado ? { empleado } : {}), ...(activo ? { activo } : {}) };
     const whereCerradas: Prisma.AsignacionWhereInput = { fechaDevolucion: { not: null, gte: desde, lte: hasta }, ...conEmpleado };
 
     const [abiertas, todasCerradas, cerradasPeriodo, creadasPeriodo, porArea] = await Promise.all([
@@ -227,7 +242,7 @@ export class EstadisticasService {
         where: { fechaAsignacion: { gte: desde, lte: hasta }, ...conEmpleado },
         select: { fechaAsignacion: true, tipoAsignacion: true },
       }),
-      filtros.idArea ? Promise.resolve([]) : this.asignacionesActivasPorArea(filtros.idSede),
+      filtros.idArea ? Promise.resolve([]) : this.asignacionesActivasPorArea(activo),
     ]);
 
     const tipos = contarPor(creadasPeriodo, (a) => a.tipoAsignacion);
@@ -250,12 +265,11 @@ export class EstadisticasService {
     };
   }
 
-  private async asignacionesActivasPorArea(idSede?: number) {
+  private async asignacionesActivasPorArea(activo?: Prisma.ActivoWhereInput) {
     try {
-      const sede = await this.sedeFiltro.empleado({ idSede });
       const areas = await this.prisma.area.findMany({
         include: {
-          empleados: { where: { asignaciones: { some: { fechaDevolucion: null } }, ...(sede ?? {}) }, select: { id: true } },
+          empleados: { where: { asignaciones: { some: { fechaDevolucion: null, ...(activo ? { activo } : {}) } } }, select: { id: true } },
         },
       });
       return areas
@@ -271,12 +285,14 @@ export class EstadisticasService {
   // ─── EMPLEADOS INACTIVOS ─────────────────────────────────────
 
   async empleadosInactivos(filtros: FiltrosEstadisticasDto = {}) {
-    const filtroEmpleado = await this.sedeFiltro.empleado(filtros);
+    const activo = await this.filtroActivo(filtros);
+    const filtroEmpleado = await this.sedeFiltro.empleado({ idArea: filtros.idArea });
+    const abierta: Prisma.AsignacionWhereInput = { fechaDevolucion: null, ...(activo ? { activo } : {}) };
     const empleados = await this.prisma.empleado.findMany({
-      where: { ...(filtroEmpleado ?? {}), estadoLaboral: EstadoLaboral.INACTIVO, asignaciones: { some: { fechaDevolucion: null } } },
+      where: { ...(filtroEmpleado ?? {}), estadoLaboral: EstadoLaboral.INACTIVO, asignaciones: { some: abierta } },
       include: {
         area: true,
-        asignaciones: { where: { fechaDevolucion: null }, include: { activo: { include: { estado: true, tipoActivo: true } } } },
+        asignaciones: { where: abierta, include: { activo: { include: { estado: true, tipoActivo: true } } } },
       },
     });
 
@@ -336,6 +352,7 @@ export class EstadisticasService {
     const whereBase: Prisma.ActivoWhereInput = {};
     if (filtros.idCategoriaActivo) whereBase.idCategoriaActivo = filtros.idCategoriaActivo;
     if (filtros.idTipoActivo) whereBase.idTipoActivo = filtros.idTipoActivo;
+    if (filtros.idSede) whereBase.idSede = filtros.idSede;
     const conGarantiaHasta = (limite?: Date): Prisma.ActivoWhereInput => ({
       ...whereBase,
       loteCompra: { fechaFinGarantia: { gte: ahora, ...(limite ? { lte: limite } : {}) } },

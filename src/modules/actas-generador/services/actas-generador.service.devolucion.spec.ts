@@ -42,6 +42,7 @@ describe('ActasGeneradorService — acta de DEVOLUCIÓN alimentada por el inform
       },
       actaDocumento: {
         findFirst: jest.fn(async () => null),
+        findMany: jest.fn(async () => []),
         create: jest.fn(async ({ data }: any) => ({ id: 1, ...data })),
         update: jest.fn(async () => ({})),
       },
