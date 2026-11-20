@@ -38,8 +38,8 @@ export class FiltrosEstadisticasDto extends PaginacionQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'Filtrar por sede (id del catálogo /sedes). Aplica a asignaciones, empleados inactivos, actas y diademas; ' +
-      'inventario, garantías y solicitudes no tienen sede y lo ignoran.',
+      'Filtrar por sede (id del catálogo /sedes). Aplica a inventario, garantías, asignaciones, empleados inactivos, actas y diademas; ' +
+      'solicitudes no tienen sede y lo ignoran.',
     example: 1,
   })
   @IsOptional()

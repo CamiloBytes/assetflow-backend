@@ -96,17 +96,30 @@ export class ActasGeneradorService {
     if (Number.isNaN(fecha.getTime())) {
       throw new BadRequestException(`"fecha" inválida: ${dto.fecha}`);
     }
-    const consecutivo = this.consecutivoService.generar(dto.sede, fecha, dto.idRegistro);
+    let consecutivo = this.consecutivoService.generar(dto.sede, fecha, dto.idRegistro);
 
-    const existente = await this.prisma.actaDocumento.findFirst({
+    let existente = await this.prisma.actaDocumento.findFirst({
       where: { tipoActivo: dto.tipoActivo, tipoOperacion: dto.tipoOperacion, consecutivo },
       orderBy: { version: 'desc' },
     });
 
+    // Mismo día + misma placa (+ misma sede y tipo de acta) pero otro registro: es el mismo
+    // documento rehecho, así que REEMPLAZA al anterior conservando su consecutivo (nueva versión).
+    let reemplazaActaPrevia = false;
+    if (!existente) {
+      const previa = await this.buscarActaMismoDiaYPlaca(dto, consecutivo);
+      if (previa) {
+        existente = previa;
+        consecutivo = previa.consecutivo;
+        reemplazaActaPrevia = true;
+      }
+    }
+    const regenerar = Boolean(dto.regenerar) || reemplazaActaPrevia;
+
     // Ya está lista, o ya se está generando (evita disparar una segunda conversión si el
     // frontend reintenta/doble-clic mientras la primera sigue en curso): se devuelve el mismo
     // registro tal cual está, sin volver a hacer nada.
-    if (existente && !dto.regenerar && existente.estado !== EstadoActaDocumento.ERROR) {
+    if (existente && !regenerar && existente.estado !== EstadoActaDocumento.ERROR) {
       return this.mapearResultado(existente, consecutivo, true);
     }
 
@@ -206,7 +219,7 @@ export class ActasGeneradorService {
     // y se responde de inmediato. La parte lenta (plantilla -> LibreOffice -> storage, ~20s)
     // corre en segundo plano; el cliente hace polling a GET /actas-generador/:id/estado.
     let registro: ActaDocumento;
-    if (existente && existente.estado === EstadoActaDocumento.ERROR && !dto.regenerar) {
+    if (existente && existente.estado === EstadoActaDocumento.ERROR && !regenerar) {
       // Reintento sobre el mismo intento fallido: esa versión nunca llegó a tener archivo.
       registro = await this.prisma.actaDocumento.update({
         where: { id: existente.id },
@@ -249,6 +262,37 @@ export class ActasGeneradorService {
     });
 
     return this.mapearResultado(registro, consecutivo, Boolean(existente));
+  }
+
+  /**
+   * Acta ya emitida el MISMO día (mismo prefijo `SEDE-DDMMAA-` del consecutivo) para la MISMA placa
+   * (activo), del mismo tipo de activo y operación, pero de otro registro. Devuelve su última
+   * versión para reutilizar el consecutivo. Ignora las que quedaron en ERROR (nunca tuvieron
+   * archivo). Solo aplica a actas cuyo `idRegistro` es una asignación (entrega/devolución).
+   */
+  private async buscarActaMismoDiaYPlaca(dto: GenerarActaDto, consecutivoNuevo: string): Promise<ActaDocumento | null> {
+    const prefijo = consecutivoNuevo.slice(0, consecutivoNuevo.lastIndexOf('-') + 1);
+    const actual = await this.prisma.asignacion.findUnique({ where: { id: dto.idRegistro }, select: { idActivo: true } });
+    if (!actual) return null;
+
+    const candidatas = await this.prisma.actaDocumento.findMany({
+      where: {
+        tipoActivo: dto.tipoActivo,
+        tipoOperacion: dto.tipoOperacion,
+        consecutivo: { startsWith: prefijo },
+        idRegistro: { not: dto.idRegistro },
+        estado: { not: EstadoActaDocumento.ERROR },
+      },
+      orderBy: [{ version: 'desc' }, { id: 'desc' }],
+    });
+    if (candidatas.length === 0) return null;
+
+    const asignaciones = await this.prisma.asignacion.findMany({
+      where: { id: { in: [...new Set(candidatas.map((c) => c.idRegistro))] }, idActivo: actual.idActivo },
+      select: { id: true },
+    });
+    const mismaPlaca = new Set(asignaciones.map((a) => a.id));
+    return candidatas.find((c) => mismaPlaca.has(c.idRegistro)) ?? null;
   }
 
   /**
