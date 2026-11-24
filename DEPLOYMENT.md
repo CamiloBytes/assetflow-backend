@@ -121,7 +121,8 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | Variable | Obligatoria | Descripción |
 |---|---|---|
 | `NODE_ENV` | Sí | `production` en el servidor |
-| `COOKIE_SECURE` | No | `true` por defecto en producción. Usa `false` solo para HTTP interno temporal; HTTPS es lo recomendado |
+| `REQUIRE_HTTPS` | No | Activo por defecto en producción: `HttpsGuard` responde 403 a toda petición no cifrada (requiere `TRUST_PROXY=loopback` y Nginx con `X-Forwarded-Proto https`). No se puede desactivar en producción. Única excepción HTTP: GET/HEAD del healthcheck desde loopback sin cabeceras de proxy |
+| `COOKIE_SECURE` | No | `true` por defecto en producción. `false` solo fuera de producción; se rechaza al arrancar en producción |
 | `PORT` | Sí | Puerto HTTP del backend |
 | `DATABASE_URL` | Sí | Cadena de conexión PostgreSQL |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Sí | ≥32 caracteres, distintos entre sí y por entorno |
@@ -133,7 +134,7 @@ completa (ver también `.env.example`, que el backend no lee — es solo documen
 | `RRHH_SQL_SERVER` / `RRHH_SQL_PORT` / `RRHH_SQL_DATABASE` / `RRHH_SQL_USER` / `RRHH_SQL_PASSWORD` | Sí | Conexión de solo lectura a la base de datos de empleados en SQL Server, única fuente de empleados (no hay alta manual). |
 | `RRHH_SQL_OBJETO` | No | Tabla o vista de la que se leen los empleados (`esquema.objeto`, solo letras, dígitos y `_`). Por defecto `assesflow.vw_employees_app_assesflow`. La sincronización consulta ese objeto exclusivamente y espera las columnas `Nombre Completo`, `Identificacion`, `TipoDocumento`, `FechaIngreso`, `FechaRetiro`, `Estado`, `Area`, `Centro Costo` y `Linea Servicio` |
 | `IMPORTES_XLSX_PATH` | No | Carpeta del servidor desde la que se resuelven las rutas de los Excel de carga. Por defecto `uploads/importaciones`. **Las rutas que manda el cliente solo pueden caer dentro de esta carpeta**: el backend rechaza absolutas, `..` y extensiones distintas de `.xlsx` |
-| `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. Formato: número de saltos (`1`) o lista de CIDR/nombres (`loopback, 10.0.0.0/8`). **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
+| `TRUST_PROXY` | No | Capas de proxy confiables para que `req.ip` sea la IP real del cliente. Necesario si hay Nginx/traefik delante, o el rate limiting del login agrupa a todos en el mismo cubo. En producción usar IPs/CIDR de los proxies reales (`loopback` si Nginx está en el mismo host); no se admiten números de saltos. **Nunca `true`**: haría confiar en `X-Forwarded-For`, que controla el cliente |
 | `ENABLE_SWAGGER` | No | `true` o `false`. Swagger (`/api/docs`) **no se sirve en producción** salvo que se ponga esto en `true` |
 | `SEED_ADMIN_PASSWORD` | Solo al ejecutar el seed | Mínimo 12 caracteres. Sin ella el seed aborta: no existe contraseña por defecto para el admin |
 | `MICROSOFT_TENANT_ID` / `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` / `MAIL_FROM` | No | Notificaciones por correo mediante Microsoft Graph. Requiere permiso de aplicación `Mail.Send` y consentimiento administrativo. El secreto debe inyectarse como secreto del entorno, nunca versionarse |
@@ -493,9 +494,9 @@ Ver `.env.example` en la raíz del repositorio para la lista completa y comentad
 Marcar cada punto en el servidor real. Lo que depende del entorno no se puede comprobar desde el código.
 
 **Configuración**
-- [ ] `NODE_ENV=production` y `COOKIE_SECURE=true` con HTTPS delante. Si `COOKIE_SECURE=false` en producción, el backend avisa en el arranque (`warn`): las cookies de sesión viajarían sin cifrar.
+- [ ] `NODE_ENV=production` y `COOKIE_SECURE=true` con HTTPS delante. El backend rechaza COOKIE_SECURE=false en producción.
 - [ ] `CORS_ORIGIN` es exactamente el origen del frontend (incluido el puerto). Si queda mal, el síntoma es `403` en todo `POST/PUT/PATCH/DELETE` con el login funcionando.
-- [ ] `TRUST_PROXY` coincide con los proxies reales (`1` con un Nginx/traefik delante; nunca `true`). Sin él, el límite de login agrupa a todos los usuarios por la IP del proxy.
+- [ ] `TRUST_PROXY` coincide con los proxies reales (`loopback` con Nginx en el mismo host; IP/CIDR preciso para un proxy externo; nunca `true` ni un número de saltos en producción). Sin él, el límite de login agrupa a todos los usuarios por la IP del proxy.
 - [ ] `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET` ≥ 32 caracteres, distintos entre sí y distintos a los de otros entornos.
 - [ ] `ENABLE_SWAGGER` sin definir o `false`.
 - [ ] SAML (si se usa): `SAML_WANT_RESPONSE_SIGNED=true`, `SAML_AUTO_PROVISION=false`. `SAML_VALIDATE_IN_RESPONSE_TO` queda en `always`: el acceso iniciado desde el portal del proveedor de identidad (IdP-initiated) deja de funcionar; solo `ifPresent` lo permite, a costa de aceptar respuestas que no corresponden a un login pedido. La caché de peticiones SAML está en memoria: con más de una instancia del backend hay que volver a `ifPresent` o compartir la caché.

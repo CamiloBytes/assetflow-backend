@@ -139,6 +139,12 @@ class EnvironmentVariables {
   @IsString()
   @IsIn(['true', 'false'], { message: 'COOKIE_SECURE solo admite "true" o "false"' })
   COOKIE_SECURE?: string;
+
+  // Rechaza (403) toda petición HTTP que no llegue cifrada. Por defecto activo en producción.
+  @IsOptional()
+  @IsString()
+  @IsIn(['true', 'false'], { message: 'REQUIRE_HTTPS solo admite "true" o "false"' })
+  REQUIRE_HTTPS?: string;
 }
 
 // Se ejecuta al arrancar la app: si falta o está mal una variable, Nest no levanta el servidor.
@@ -154,6 +160,22 @@ export function validate(config: Record<string, unknown>) {
         .map((e) => Object.values(e.constraints ?? {}).join(', '))
         .join('\n')}`,
     );
+  }
+  if (validatedConfig.NODE_ENV === Environment.Production || validatedConfig.REQUIRE_HTTPS === 'true') {
+    if (validatedConfig.REQUIRE_HTTPS === 'false') throw new Error('REQUIRE_HTTPS=false no está permitido en producción.');
+    if (validatedConfig.COOKIE_SECURE === 'false') throw new Error('COOKIE_SECURE=false no está permitido en producción.');
+    // Un número de saltos no identifica al proxy: cualquier cliente directo podría falsificar HTTPS.
+    if (validatedConfig.TRUST_PROXY && /^\d+$/.test(validatedConfig.TRUST_PROXY.trim())) throw new Error('En producción TRUST_PROXY debe identificar IPs/CIDR de proxies confiables, por ejemplo loopback; no un número de saltos.');
+    const origenes = validatedConfig.CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean);
+    if (!origenes.length) throw new Error('CORS_ORIGIN requiere al menos un origen HTTPS en producción.');
+    for (const valor of origenes) {
+      let seguro = false;
+      try {
+        const origen = new URL(valor);
+        seguro = origen.protocol === 'https:' && !origen.username && !origen.password && origen.pathname === '/' && !origen.search && !origen.hash;
+      } catch { /* Fallar sin imprimir valores de configuración. */ }
+      if (!seguro) throw new Error('CORS_ORIGIN solo admite orígenes HTTPS válidos en producción.');
+    }
   }
   return validatedConfig;
 }

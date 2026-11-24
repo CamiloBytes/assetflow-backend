@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { HttpsGuard } from './common/guards/https.guard';
 import { CambiosTiempoRealInterceptor } from './common/interceptors/cambios-tiempo-real.interceptor';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -84,6 +85,8 @@ import { MailModule } from './shared/mail/mail.module';
   ],
   providers: [
     // Orden de guards globales: primero autentica (JWT), luego autoriza (roles).
+    // Primero el transporte: nada (ni el login) se procesa si la petición no llegó cifrada.
+    { provide: APP_GUARD, useClass: HttpsGuard },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

@@ -20,6 +20,7 @@ export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 
   private cookiesSeguras(): boolean {
+    if (this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('REQUIRE_HTTPS') === 'true') return true;
     const configuracion = this.config.get<string>('COOKIE_SECURE');
     return configuracion === undefined
       ? this.config.get<string>('NODE_ENV') === 'production'

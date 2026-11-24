@@ -73,7 +73,19 @@ describe('env.validation', () => {
   describe('ACTAS_STORAGE_PATH', () => {
     it('sigue siendo obligatoria en producción', () => {
       rechaza({ NODE_ENV: 'production' });
-      expect(acepta({ NODE_ENV: 'production', ACTAS_STORAGE_PATH: '/var/lib/aqi/storage' })).toBeDefined();
+      expect(acepta({ NODE_ENV: 'production', ACTAS_STORAGE_PATH: '/var/lib/aqi/storage', CORS_ORIGIN: 'https://assetflow.atlanticqi.com' })).toBeDefined();
     });
   });
+});
+
+describe('producción exige transporte seguro', () => {
+  const prod = { NODE_ENV: 'production', ACTAS_STORAGE_PATH: '/var/lib/aqi/storage', CORS_ORIGIN: 'https://assetflow.atlanticqi.com' };
+  it('acepta HTTPS y proxy loopback identificado', () => {
+    expect(acepta({ ...prod, TRUST_PROXY: 'loopback', COOKIE_SECURE: 'true' })).toBeDefined();
+  });
+  it.each([
+    { CORS_ORIGIN: 'http://assetflow.atlanticqi.com:3000/' },
+    { CORS_ORIGIN: 'https://assetflow.atlanticqi.com,http://otro.example' },
+    { REQUIRE_HTTPS: 'false' }, { COOKIE_SECURE: 'false' }, { TRUST_PROXY: '1' },
+  ])('rechaza configuración insegura %p', cambio => rechaza({ ...prod, ...cambio }));
 });
