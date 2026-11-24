@@ -120,13 +120,6 @@ async function bootstrap() {
     SwaggerModule.setup('api/docs', app, document);
   }
 
-  if (nodeEnv === 'production' && config.get<string>('COOKIE_SECURE') === 'false') {
-    logger.warn(
-      'COOKIE_SECURE=false en producción: las cookies de sesión viajan sin la marca Secure. ' +
-        'Úsalo solo si el tráfico no sale de una red interna de confianza; con HTTPS ponlo en true.',
-    );
-  }
-
   await app.listen(puerto);
   logger.log(`🚀 AQI AssesFlow corriendo en http://localhost:${puerto}/api/v1`);
   if (swaggerHabilitado) {
