@@ -8,6 +8,7 @@ import { ReservasActivoService } from '../reservas-activo/reservas-activo.servic
 import { FirmaService } from '../actas-generador/services/firma.service';
 import { ConfirmarCargaMasivaDto, DatosGeneralesCargaDto, ListarCargasDto } from './dto/carga-masiva.dto';
 import { FilaExcel, leerFilasCargaMasiva, normalizarDocumento } from './carga-masiva-excel.util';
+import { saneaMensajeErrorInterno } from '../../common/utils/sanea-mensaje-error.util';
 
 export interface FilaEvaluada extends FilaExcel {
   idActivo?: number;
@@ -399,7 +400,7 @@ export class CargaMasivaTemporalesService {
             resultado.generandose++;
           } catch (err) {
             this.logger.error(`No se pudo iniciar el acta de la asignación ${a.id}: ${(err as Error).message}`);
-            resultado.conError.push({ idAsignacion: a.id, mensaje: (err as Error).message });
+            resultado.conError.push({ idAsignacion: a.id, mensaje: saneaMensajeErrorInterno((err as Error).message) });
           }
         }),
       );

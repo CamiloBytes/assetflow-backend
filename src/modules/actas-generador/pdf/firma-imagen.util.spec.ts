@@ -82,3 +82,53 @@ describe('prepararFirmaComoDataUrl', () => {
     expect(() => prepararFirmaComoDataUrl(Buffer.alloc(0), 'png')).not.toThrow();
   });
 });
+
+/** PNG RGBA-8 opaco (filtro None): fondo blanco con un trazo negro en la fila central. */
+function pngOpacoConTrazo(ancho: number, alto: number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(ancho, 0);
+  ihdr.writeUInt32BE(alto, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const filas = Buffer.alloc((ancho * 4 + 1) * alto);
+  for (let y = 0; y < alto; y++) {
+    const base = y * (ancho * 4 + 1);
+    for (let x = 0; x < ancho; x++) {
+      const o = base + 1 + x * 4;
+      const negro = y === Math.floor(alto / 2) && x > 4 && x < ancho - 5;
+      filas[o] = filas[o + 1] = filas[o + 2] = negro ? 0 : 255;
+      filas[o + 3] = 255;
+    }
+  }
+  const chunk = (tipo: string, datos: Buffer): Buffer => {
+    const largo = Buffer.alloc(4);
+    largo.writeUInt32BE(datos.length, 0);
+    return Buffer.concat([largo, Buffer.from(tipo, 'ascii'), datos, Buffer.alloc(4)]);
+  };
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(filas)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function alphaDe(png: Buffer, ancho: number, alto: number): number[] {
+  const idat = png.subarray(png.indexOf('IDAT') + 4, png.indexOf('IEND') - 4);
+  const crudo = zlib.inflateSync(idat);
+  const alphas: number[] = [];
+  for (let y = 0; y < alto; y++) for (let x = 0; x < ancho; x++) alphas.push(crudo[y * (ancho * 4 + 1) + 1 + x * 4 + 3]);
+  return alphas;
+}
+
+describe('firma subida como imagen opaca (fondo blanco)', () => {
+  it('no pinta el recuadro entero de negro: solo el trazo queda como tinta', () => {
+    const [ancho, alto] = [40, 20];
+    const url = prepararFirmaComoDataUrl(pngOpacoConTrazo(ancho, alto), 'png');
+    const alphas = alphaDe(Buffer.from(url.split(',')[1], 'base64'), ancho, alto);
+    const tinta = alphas.filter((a) => a === 255).length;
+    expect(tinta).toBeGreaterThan(0);
+    expect(tinta).toBeLessThan(ancho * alto * 0.5); // antes: 100 % del recuadro
+    expect(alphas[0]).toBe(0); // esquina de fondo, transparente
+  });
+});
