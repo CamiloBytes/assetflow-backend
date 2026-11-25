@@ -143,6 +143,39 @@ function dilatarMascaraDeTinta(pixeles: Buffer, width: number, height: number, b
 }
 
 /**
+ * Si la imagen no tiene transparencia (todos los píxeles opacos), reemplaza el alpha por la tinta
+ * deducida de la luminosidad: oscuro = tinta (alpha 255), claro = fondo (alpha 0). Usa percentiles
+ * (1 % oscuro, 90 % claro) para tolerar fotos con fondo grisáceo; si casi no hay contraste, no hay
+ * trazo que distinguir y se deja la imagen sin tocar. Con transparencia real no hace nada.
+ */
+function convertirOpacaEnTransparenciaDeTinta(pixeles: Buffer, total: number, bpp: number): void {
+  for (let p = 0; p < total; p++) if (pixeles[p * bpp + 3] < 250) return;
+
+  const hist = new Uint32Array(256);
+  const lum = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    const i = p * bpp;
+    const l = Math.round(0.299 * pixeles[i] + 0.587 * pixeles[i + 1] + 0.114 * pixeles[i + 2]);
+    lum[p] = l;
+    hist[l]++;
+  }
+  const percentil = (fraccion: number): number => {
+    let acumulado = 0;
+    for (let v = 0; v < 256; v++) {
+      acumulado += hist[v];
+      if (acumulado >= total * fraccion) return v;
+    }
+    return 255;
+  };
+  const tinta = percentil(0.01);
+  const fondo = percentil(0.9);
+  if (fondo - tinta < 40) return;
+
+  const corte = tinta + 0.55 * (fondo - tinta);
+  for (let p = 0; p < total; p++) pixeles[p * bpp + 3] = lum[p] <= corte ? 255 : 0;
+}
+
+/**
  * Vuelve totalmente opaco y negro cualquier píxel con algo de tinta (alpha por encima de un
  * umbral mínimo, con el trazo ligeramente engrosado — ver dilatarMascaraDeTinta) de una firma
  * PNG. Un canvas de firma (`canvas.toDataURL('image/png')`, como el que usa cualquier
@@ -188,6 +221,10 @@ function oscurecerFirmaPng(buffer: Buffer): Buffer {
     // relleno, que es lo que produciría desfiltrar una entrada corta.
     if (sinComprimir.length !== bytesDescomprimidos) return buffer;
     const pixeles = desfiltrarScanlinesPng(sinComprimir, width, height, bpp);
+
+    // Una imagen subida (foto/escaneo, o aplanada sobre blanco por el front) llega 100% opaca: tratar
+    // el alpha como tinta pintaba TODO el recuadro de negro. En ese caso la tinta sale de la luminosidad.
+    convertirOpacaEnTransparenciaDeTinta(pixeles, width * height, bpp);
 
     const UMBRAL_ALPHA = 8; // por debajo de esto se considera "sin tinta" (ruido/antialiasing residual)
     const mascara = dilatarMascaraDeTinta(pixeles, width, height, bpp, UMBRAL_ALPHA, 1);

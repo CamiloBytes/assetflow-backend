@@ -21,6 +21,11 @@ const PATRONES_DE_FUGA = [
   // Errores del motor de base de datos, que nombran tablas, columnas y constraints.
   /\b(?:relation|column|table|constraint|index|schema|value)\s+"[^"]+"/i,
   /\bdoes not exist\b|\bviolates\b|\bduplicate key\b/i,
+  // Direcciones IPv4/IPv6, host:puerto y errores de conexión (Prisma/pg: "Can't reach database server at `ip:5432`").
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/,
+  /\[[0-9a-f:]{3,}\]|\b(?:[0-9a-f]{1,4}:){3,}[0-9a-f]{1,4}\b/i,
+  /\b[\w-]+(?:\.[\w-]+)+:\d{2,5}\b/,
+  /\b(?:database server|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|connection (?:refused|terminated|timed out)|can't reach|password authentication)\b/i,
   // Stack de Node.
   /\n\s+at\s|\bat\s+\w+\s*\(/,
   // Nombres de paquetes de node_modules.

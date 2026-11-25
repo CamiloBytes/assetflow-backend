@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CargaHistorica, EstadoCargaHistorica } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { saneaMensajeErrorInterno } from '../../../common/utils/sanea-mensaje-error.util';
 import { CargaHistoricaDiademasService } from './carga-historica-diademas.service';
 
 export interface EstadoCargaHistoricaDto {
@@ -90,7 +91,7 @@ export class CargaHistoricaService {
         where: { id },
         data: {
           estado: EstadoCargaHistorica.ERROR,
-          mensajeError: (err as Error).message?.slice(0, 2000) ?? 'Error desconocido',
+          mensajeError: saneaMensajeErrorInterno((err as Error).message),
           fechaFin: new Date(),
         },
       });

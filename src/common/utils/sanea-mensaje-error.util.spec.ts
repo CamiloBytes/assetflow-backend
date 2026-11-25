@@ -45,4 +45,17 @@ describe('saneaMensajeErrorInterno', () => {
       expect(saneaMensajeErrorInterno(entrada)).toBe(MENSAJE_ERROR_INTERNO_GENERICO);
     },
   );
+
+  it.each([
+    ["Can't reach database server at `192.168.250.147:5432`"],
+    ['connect ECONNREFUSED 10.0.0.5:5432'],
+    ['getaddrinfo ENOTFOUND db.interna.local:5432'],
+    ['Authentication failed against database server at db.interna.local'],
+  ])('no deja pasar el host de la base de datos: %s', (mensaje) => {
+    expect(saneaMensajeErrorInterno(mensaje)).toBe(MENSAJE_ERROR_INTERNO_GENERICO);
+  });
+
+  it('conserva mensajes de negocio con horas o filas', () => {
+    expect(saneaMensajeErrorInterno('Fila 12: la hora 10:30 no es válida')).toBe('Fila 12: la hora 10:30 no es válida');
+  });
 });
