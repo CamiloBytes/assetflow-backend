@@ -1,7 +1,8 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -90,7 +91,7 @@ export class UsuariosService {
       () => this.prisma.usuarioSistema.count(),
       (rango) =>
         this.prisma.usuarioSistema.findMany({
-          select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true },
+          select: { id: true, email: true, nombre: true, documento: true, estado: true, rol: true, createdAt: true, sede: { select: { id: true, codigo: true, nombre: true } } },
           orderBy: { id: 'asc' },
           ...rango,
         }),
@@ -114,12 +115,30 @@ export class UsuariosService {
     const existenteDocumento = await this.prisma.usuarioSistema.findUnique({ where: { documento: dto.documento } });
     if (existenteDocumento) throw new ConflictException('Ya existe un usuario con ese documento');
 
+    const idSede = await this.resolverSedePrincipal(dto.idRol, dto.idSede, null);
+
     const passwordHash = await bcrypt.hash(dto.password, SALT_ROUNDS);
     const usuario = await this.prisma.usuarioSistema.create({
-      data: { email: dto.email, nombre: dto.nombre, documento: dto.documento, passwordHash, idRol: dto.idRol },
-      select: { id: true, email: true, nombre: true, documento: true, idRol: true, estado: true },
+      data: { email: dto.email, nombre: dto.nombre, documento: dto.documento, passwordHash, idRol: dto.idRol, idSede },
+      select: { id: true, email: true, nombre: true, documento: true, idRol: true, estado: true, idSede: true },
     });
     return usuario;
+  }
+
+  /**
+   * Sede principal según el rol: TECNICO y TECNICO_II la necesitan (sin sede no reciben avisos de
+   * solicitudes); el resto no la usa y se guarda sin sede. `actual` es la que ya tiene el usuario
+   * (un cambio de rol conserva la sede si no se envía otra).
+   */
+  private async resolverSedePrincipal(idRol: number, idSede: number | undefined, actual: number | null): Promise<number | null> {
+    const rol = await this.prisma.rol.findUnique({ where: { id: idRol } });
+    if (!rol) throw new NotFoundException('El rol indicado no existe');
+    if (rol.nombre !== RolNombre.TECNICO && rol.nombre !== RolNombre.TECNICO_II) return null;
+    const elegida = idSede ?? actual;
+    if (elegida == null) throw new BadRequestException('La sede principal es obligatoria para un técnico.');
+    const sede = await this.prisma.sede.findFirst({ where: { id: elegida, estado: true } });
+    if (!sede) throw new BadRequestException('La sede indicada no existe o está inactiva.');
+    return elegida;
   }
 
   private async exigirExistente(id: number) {
@@ -138,16 +157,25 @@ export class UsuariosService {
       if (existenteDocumento && existenteDocumento.id !== id) throw new ConflictException('Ya existe un usuario con ese documento');
     }
 
-    if (dto.idRol !== undefined) {
-      const rol = await this.prisma.rol.findUnique({ where: { id: dto.idRol } });
-      if (!rol) throw new NotFoundException('El rol indicado no existe');
+    // Rol y sede se validan juntos: un técnico siempre debe quedar con sede, y al dejar de ser
+    // técnico (o bajar a nivel 1) se retiran la sede y las coberturas que ya no le corresponden.
+    let idSede: number | null | undefined;
+    let limpiarCoberturas = false;
+    if (dto.idRol !== undefined || dto.idSede !== undefined) {
+      const actual = await this.prisma.usuarioSistema.findUnique({ where: { id }, select: { idRol: true, idSede: true } });
+      const idRol = dto.idRol ?? actual!.idRol;
+      idSede = await this.resolverSedePrincipal(idRol, dto.idSede, actual!.idSede);
+      const rol = await this.prisma.rol.findUnique({ where: { id: idRol } });
+      limpiarCoberturas = rol?.nombre !== RolNombre.TECNICO_II;
     }
 
-    return this.prisma.usuarioSistema.update({
+    const usuario = await this.prisma.usuarioSistema.update({
       where: { id },
-      data: { nombre: dto.nombre, email: dto.email, documento: dto.documento, idRol: dto.idRol },
-      select: { id: true, email: true, nombre: true, documento: true, idRol: true, estado: true },
+      data: { nombre: dto.nombre, email: dto.email, documento: dto.documento, idRol: dto.idRol, ...(idSede !== undefined ? { idSede } : {}) },
+      select: { id: true, email: true, nombre: true, documento: true, idRol: true, estado: true, idSede: true },
     });
+    if (limpiarCoberturas) await this.prisma.usuarioSedeCobertura.deleteMany({ where: { idUsuario: id } });
+    return usuario;
   }
 
   async desactivar(id: number) {

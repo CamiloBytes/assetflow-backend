@@ -118,6 +118,7 @@ function crearService(prisma: FakePrisma) {
     prisma as any,
     { enviar: jest.fn() } as any,
     { notificarUsuario: jest.fn(), notificarRol: jest.fn() } as any,
+    { accesoDe: jest.fn().mockResolvedValue({ todas: true, editar: [], ver: [] }) } as any,
   );
   return new DiademasService(prisma as any, {} as any, {} as any, solicitudes);
 }

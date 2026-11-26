@@ -16,16 +16,16 @@ export class CasosUnidadAjenaController {
   @Permiso('CASOS_UNIDAD_AJENA_VER')
   @Get()
   @ApiOperation({ summary: 'Casos de revisión por entrega de una unidad distinta a la asignada' })
-  listar(@Query() query: ListarCasosUnidadAjenaQueryDto) {
-    return this.casosService.listar(query);
+  listar(@Query() query: ListarCasosUnidadAjenaQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.casosService.listar(query, user);
   }
 
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
   @Permiso('CASOS_UNIDAD_AJENA_VER')
   @Get(':id')
   @ApiOperation({ summary: 'Detalle del caso: unidades, titular, quién entregó, observación e historial' })
-  obtener(@Param('id', ParseIntPipe) id: number) {
-    return this.casosService.obtener(id);
+  obtener(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.casosService.obtener(id, user);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)

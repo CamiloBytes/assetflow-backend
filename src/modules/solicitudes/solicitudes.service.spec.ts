@@ -137,7 +137,7 @@ class FakePrisma {
 
 function crearService(prisma: FakePrisma) {
   const notificacionesMock = { notificarUsuario: jest.fn(), notificarRol: jest.fn() };
-  return new SolicitudesService(prisma as any, { enviar: jest.fn() } as any, notificacionesMock as any);
+  return new SolicitudesService(prisma as any, { enviar: jest.fn() } as any, notificacionesMock as any, { accesoDe: jest.fn().mockResolvedValue({ todas: true, editar: [], ver: [] }) } as any);
 }
 
 describe('SolicitudesService — aprobación en dos niveles (Solicitudes generadas por devolución)', () => {
@@ -367,7 +367,7 @@ describe('SolicitudesService — REPLAQUETEO que nace de una devolución sin pla
     const prisma = new FakePrisma();
     prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001' });
     const notificaciones = { notificarUsuario: jest.fn(), notificarRol: jest.fn() };
-    const service = new SolicitudesService(prisma as any, { enviar: jest.fn() } as any, notificaciones as any);
+    const service = new SolicitudesService(prisma as any, { enviar: jest.fn() } as any, notificaciones as any, { accesoDe: jest.fn().mockResolvedValue({ todas: true, editar: [], ver: [] }) } as any);
 
     const s = await service.crearReplaqueteoPendienteTx(prisma as any, {
       idActivo: 1,
@@ -503,5 +503,57 @@ describe('SolicitudesService — la baja y el descuento esperan al caso de unida
     );
     expect(sinCaso.estadoSolicitud).toBe('APROBADA'); // sin caso, el comportamiento de siempre
     expect(prisma.estadoDe(1)).toBe('DADO_DE_BAJA');
+  });
+});
+
+describe('SolicitudesService — colas y acciones por sede (nivel 2)', () => {
+  function crearConSedes(acceso: any, solicitudes: any[] = []) {
+    const prisma: any = {
+      solicitud: {
+        count: jest.fn(async () => solicitudes.length),
+        findMany: jest.fn(async () => solicitudes),
+        findUnique: jest.fn(async () => solicitudes[0] ?? null),
+        update: jest.fn(),
+      },
+    };
+    const sedesAcceso = { accesoDe: jest.fn(async () => acceso) };
+    const service = new SolicitudesService(prisma, { enviar: jest.fn() } as any, { notificarRol: jest.fn() } as any, sedesAcceso as any);
+    return { service, prisma };
+  }
+  const USER = { id: 5, rol: 'TECNICO_II' };
+
+  it('la cola de nivel 1 filtra por las sedes del técnico y marca la cobertura Ver como solo lectura', async () => {
+    const { service, prisma } = crearConSedes({ todas: false, editar: [1], ver: [2] }, [
+      { id: 1, activo: { idSede: 1 } },
+      { id: 2, activo: { idSede: 2 } },
+    ]);
+    const r = await service.findPendientesNivel1({}, USER);
+    expect(prisma.solicitud.findMany.mock.calls[0][0].where.activo).toEqual({ idSede: { in: [1, 2] } });
+    expect(r.items.map((i: any) => [i.id, i.soloLectura])).toEqual([[1, false], [2, true]]);
+  });
+
+  it('un técnico sin sedes no ve nada (el filtro queda vacío)', async () => {
+    const { service, prisma } = crearConSedes({ todas: false, editar: [], ver: [] });
+    await service.findPendientesNivel1({}, USER);
+    expect(prisma.solicitud.findMany.mock.calls[0][0].where.activo).toEqual({ idSede: { in: [] } });
+  });
+
+  it('administración no se filtra y nunca queda en solo lectura', async () => {
+    const { service, prisma } = crearConSedes({ todas: true, editar: [], ver: [] }, [{ id: 1, activo: { idSede: 9 } }]);
+    const r = await service.findPendientes({}, { id: 1, rol: 'ADMIN_ACTIVOS_TI' });
+    expect(prisma.solicitud.findMany.mock.calls[0][0].where).not.toHaveProperty('activo');
+    expect((r.items[0] as any).soloLectura).toBe(false);
+  });
+
+  it.each([
+    ['cobertura solo-Ver', { todas: false, editar: [1], ver: [2] }, 2],
+    ['sede ajena', { todas: false, editar: [1], ver: [] }, 7],
+    ['activo sin sede', { todas: false, editar: [1], ver: [] }, null],
+  ])('aprobar/rechazar nivel 1 responde 403 con %s', async (_n, acceso, idSede) => {
+    const sol = { id: 1, idActivo: 1, idAsignacionOrigen: 3, tipoSolicitud: 'BAJA', estadoSolicitud: 'PENDIENTE', activo: { idSede } };
+    const { service, prisma } = crearConSedes(acceso, [sol]);
+    await expect(service.aprobarNivel1(1, 5, { observacionesRespuesta: 'ok' } as any, 'TECNICO_II')).rejects.toThrow(/permiso/);
+    await expect(service.rechazarNivel1(1, 5, { observacionesRespuesta: 'no' } as any, 'TECNICO_II')).rejects.toThrow(/permiso/);
+    expect(prisma.solicitud.update).not.toHaveBeenCalled();
   });
 });

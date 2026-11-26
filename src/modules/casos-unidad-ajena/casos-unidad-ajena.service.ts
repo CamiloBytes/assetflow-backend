@@ -11,6 +11,7 @@ import {
 import { RolNombre } from '../../common/enums/rol.enum';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SedesAccesoService, filtroSedesActivo } from '../permisos/sedes-acceso.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { ListarCasosUnidadAjenaQueryDto, ResolverCasoUnidadAjenaDto } from './dto/casos-unidad-ajena.dto';
 
@@ -42,6 +43,7 @@ export class CasosUnidadAjenaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificaciones: NotificacionesService,
+    private readonly sedesAcceso: SedesAccesoService,
   ) {}
 
   /**
@@ -90,21 +92,31 @@ export class CasosUnidadAjenaService {
       });
     }
 
-    for (const rol of [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO_II]) {
-      await this.notificaciones.notificarRol(rol, {
-        tipo: 'CASO_UNIDAD_AJENA',
-        titulo: espejo ? 'Posible intercambio de unidades entre empleados' : 'Entregaron una unidad distinta a la asignada',
-        mensaje: `Se esperaba ${p.activoAsignado.numeroActivo} y llegó ${p.activoRecibido.numeroActivo}. ${p.observacion}`,
-        datos: { idCaso: caso.id, idActivoRecibido: p.activoRecibido.id, idActivoAsignado: p.activoAsignado.id },
-      });
+    const aviso = {
+      tipo: 'CASO_UNIDAD_AJENA',
+      titulo: espejo ? 'Posible intercambio de unidades entre empleados' : 'Entregaron una unidad distinta a la asignada',
+      mensaje: `Se esperaba ${p.activoAsignado.numeroActivo} y llegó ${p.activoRecibido.numeroActivo}. ${p.observacion}`,
+      datos: { idCaso: caso.id, idActivoRecibido: p.activoRecibido.id, idActivoAsignado: p.activoAsignado.id },
+    };
+    await this.notificaciones.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso);
+    // Nivel 2: las sedes de las dos unidades implicadas (una sola vez si coinciden).
+    const sedes = await tx.activo.findMany({
+      where: { id: { in: [p.activoAsignado.id, p.activoRecibido.id] } },
+      select: { idSede: true },
+    });
+    for (const idSede of new Set(sedes.map((a) => a.idSede).filter((id): id is number => id != null))) {
+      await this.notificaciones.notificarRol(RolNombre.TECNICO_II, aviso, { idSede });
     }
 
     return caso;
   }
 
-  listar(filtros: ListarCasosUnidadAjenaQueryDto) {
+  async listar(filtros: ListarCasosUnidadAjenaQueryDto, user?: { id: number; rol: string }) {
     const { estado, q } = filtros;
+    // El nivel 2 ve los casos cuyas unidades (asignada o recibida) estén en sus sedes.
+    const filtroSede = user ? filtroSedesActivo(await this.sedesAcceso.accesoDe(user.id, user.rol)) : undefined;
     const where: Prisma.CasoUnidadAjenaWhereInput = {
+      ...(filtroSede ? { AND: [{ OR: [{ activoAsignado: filtroSede }, { activoRecibido: filtroSede }] }] } : {}),
       ...(estado ? { estado } : {}),
       ...(q
         ? {
@@ -138,7 +150,7 @@ export class CasosUnidadAjenaService {
   }
 
   /** Todo lo que necesita quien valida el caso, en una sola respuesta. */
-  async obtener(id: number) {
+  async obtener(id: number, user?: { id: number; rol: string }) {
     const caso = await this.prisma.casoUnidadAjena.findUnique({
       where: { id },
       include: {
@@ -151,6 +163,14 @@ export class CasosUnidadAjenaService {
       },
     });
     if (!caso) throw new NotFoundException('Caso no encontrado');
+    if (user) {
+      const acceso = await this.sedesAcceso.accesoDe(user.id, user.rol);
+      const visibles = [...acceso.editar, ...acceso.ver];
+      const sedes = [caso.activoAsignado.idSede, caso.activoRecibido.idSede];
+      if (!acceso.todas && !sedes.some((x) => x !== null && visibles.includes(x))) {
+        throw new NotFoundException('Caso no encontrado');
+      }
+    }
 
     const [espejo, historialUnidadRecibida, solicitudes] = await Promise.all([
       this.buscarEspejo(this.prisma, caso),

@@ -197,6 +197,13 @@ enum ProveedorAuth {
   SAML
 }
 
+// Nivel de acceso de un técnico a una sede de cobertura: VER = cola en solo lectura (sin avisos ni
+// acciones); EDITAR = recibe avisos y puede aprobar/rechazar. La sede principal es siempre EDITAR.
+enum NivelAccesoSede {
+  VER
+  EDITAR
+}
+
 enum EstadoActaDocumento {
   PROCESANDO // fila creada, generación (plantilla -> PDF -> storage) corriendo en segundo plano
   LISTA // archivo generado y disponible para descarga
@@ -306,6 +313,12 @@ model UsuarioSistema {
 
   permisosDenegados UsuarioPermisoDenegado[]
 
+  // Sede principal del técnico (TECNICO / TECNICO_II). null = sin sede: no recibe avisos de solicitudes.
+  idSede           Int?                     @map("id_sede")
+  sede             Sede?                    @relation(fields: [idSede], references: [id])
+  // Sedes de cobertura (solo TECNICO_II): p. ej. quien cubre unas vacaciones.
+  sedesCobertura   UsuarioSedeCobertura[]
+
   solicitudesCreadas         Solicitud[]               @relation("solicitante")
   solicitudesResueltas       Solicitud[]               @relation("aprobador")
   solicitudesAprobadasNivel1 Solicitud[]               @relation("aprobadorNivel1")
@@ -327,6 +340,7 @@ model UsuarioSistema {
   checklistItemsResueltos    ChecklistSedeItem[]
   cargasHistoricas           CargaHistorica[]          @relation("CargasHistoricasUsuario")
 
+  @@index([idSede])
   @@map("usuarios_sistema")
 }
 
@@ -932,6 +946,8 @@ model Sede {
   alias       SedeAlias[]
   inventarios ChecklistSede[]
   activos     Activo[]
+  usuarios    UsuarioSistema[]
+  coberturas  UsuarioSedeCobertura[]
 
   @@map("sedes")
 }
@@ -1139,4 +1155,21 @@ model ReservaActivo {
 
   @@index([expiraEn])
   @@map("reservas_activo")
+}
+
+// Sede adicional a la que un TECNICO_II tiene acceso además de la suya (cobertura de vacaciones).
+// `fechaFin` null = indefinida; una vencida se trata como inexistente (no hace falta limpiarla).
+model UsuarioSedeCobertura {
+  id        Int             @id @default(autoincrement())
+  idUsuario Int             @map("id_usuario")
+  usuario   UsuarioSistema  @relation(fields: [idUsuario], references: [id], onDelete: Cascade)
+  idSede    Int             @map("id_sede")
+  sede      Sede            @relation(fields: [idSede], references: [id])
+  nivel     NivelAccesoSede
+  fechaFin  DateTime?       @map("fecha_fin")
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  @@unique([idUsuario, idSede])
+  @@index([idSede])
+  @@map("usuario_sede_cobertura")
 }

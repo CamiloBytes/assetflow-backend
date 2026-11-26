@@ -31,6 +31,8 @@ class FakePrisma {
       const a = this.activos.get(where.id);
       return a ? { ...a, estado: this.estados.find((e) => e.id === a.idEstado) } : null;
     },
+    findMany: async ({ where }: any) =>
+      where.id.in.map((id: number) => this.activos.get(id)).filter(Boolean).map((a: any) => ({ idSede: a.idSede ?? null })),
   };
 
   casoUnidadAjena = {
@@ -94,7 +96,7 @@ class FakePrisma {
 
 function crear(prisma: FakePrisma) {
   const notificaciones = { notificarRol: jest.fn(), notificarUsuario: jest.fn() };
-  const service = new CasosUnidadAjenaService(prisma as any, notificaciones as any);
+  const service = new CasosUnidadAjenaService(prisma as any, notificaciones as any, { accesoDe: jest.fn().mockResolvedValue({ todas: true, editar: [], ver: [] }) } as any);
   // obtener() hace consultas de lectura que este fake no cubre: el test de resolver() solo mira efectos.
   jest.spyOn(service, 'obtener').mockResolvedValue({} as any);
   return { service, notificaciones };
@@ -155,7 +157,8 @@ describe('CasosUnidadAjenaService.abrirTx', () => {
       [2, 'CASO_UNIDAD_AJENA_ABIERTO'],
     ]);
     expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.objectContaining({ tipo: 'CASO_UNIDAD_AJENA' }));
-    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.objectContaining({ tipo: 'CASO_UNIDAD_AJENA' }));
+    // Sin sede en ninguna de las dos unidades, el nivel 2 no recibe aviso (los admins sí).
+    expect(notificaciones.notificarRol).not.toHaveBeenCalledWith('TECNICO_II', expect.anything(), expect.anything());
   });
 
   it('detecta el intercambio cruzado: el otro empleado ya entregó la unidad de este, y este entrega la suya', async () => {
@@ -174,7 +177,7 @@ describe('CasosUnidadAjenaService.abrirTx', () => {
     expect(primero.idCasoRelacionado).toBeNull();
     expect(segundo.idCasoRelacionado).toBe(primero.id);
     expect(notificaciones.notificarRol).toHaveBeenLastCalledWith(
-      'TECNICO_II',
+      'ADMIN_ACTIVOS_TI',
       expect.objectContaining({ titulo: 'Posible intercambio de unidades entre empleados' }),
     );
   });
