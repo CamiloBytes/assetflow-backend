@@ -39,8 +39,8 @@ export class SolicitudesController {
   @Roles(RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI)
   @Permiso('SOLICITUDES_VER_COLAS')
   @Get('pendientes')
-  findPendientes(@Query() q: PaginacionQueryDto) {
-    return this.solicitudesService.findPendientes(q);
+  findPendientes(@Query() q: PaginacionQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.solicitudesService.findPendientes(q, user);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA)
@@ -77,8 +77,8 @@ export class SolicitudesController {
   @Roles(RolNombre.TECNICO_II)
   @Permiso('SOLICITUDES_APROBAR_NIVEL1')
   @Get('pendientes-nivel1')
-  findPendientesNivel1(@Query() q: PaginacionQueryDto) {
-    return this.solicitudesService.findPendientesNivel1(q);
+  findPendientesNivel1(@Query() q: PaginacionQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.solicitudesService.findPendientesNivel1(q, user);
   }
 
   @Roles(RolNombre.TECNICO_II)
@@ -89,7 +89,7 @@ export class SolicitudesController {
     @Body() dto: ResolverSolicitudDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.solicitudesService.aprobarNivel1(id, user.id, dto);
+    return this.solicitudesService.aprobarNivel1(id, user.id, dto, user.rol);
   }
 
   @Roles(RolNombre.TECNICO_II)
@@ -100,6 +100,6 @@ export class SolicitudesController {
     @Body() dto: ResolverSolicitudDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.solicitudesService.rechazarNivel1(id, user.id, dto);
+    return this.solicitudesService.rechazarNivel1(id, user.id, dto, user.rol);
   }
 }

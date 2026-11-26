@@ -4,6 +4,7 @@ import { EstadoActivo, EstadoCasoUnidadAjena, EstadoSolicitud, Prisma, TipoSolic
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../../shared/mail/mail.service';
 import { RolNombre } from '../../common/enums/rol.enum';
+import { SedesAccesoService, esSoloLectura, exigirSedeEditable, filtroSedesActivo } from '../permisos/sedes-acceso.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
@@ -46,6 +47,7 @@ export class SolicitudesService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly notificaciones: NotificacionesService,
+    private readonly sedesAcceso: SedesAccesoService,
   ) {}
 
   /**
@@ -102,12 +104,18 @@ export class SolicitudesService {
     }
 
     if (requiereAprobacionNivel1(rolSolicitante)) {
-      await this.notificaciones.notificarRol(RolNombre.TECNICO_II, {
-        tipo: 'SOLICITUD_PENDIENTE_NIVEL1',
-        titulo: `Nueva solicitud de ${data.tipoSolicitud.toLowerCase()} pendiente de aprobación`,
-        mensaje: data.motivo,
-        datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: data.tipoSolicitud },
-      });
+      // Solo los TECNICO_II de la sede del activo (principal o cobertura Editar), no todo el rol.
+      const activoSede = await tx.activo.findUnique({ where: { id: data.idActivo }, select: { idSede: true } });
+      await this.notificaciones.notificarRol(
+        RolNombre.TECNICO_II,
+        {
+          tipo: 'SOLICITUD_PENDIENTE_NIVEL1',
+          titulo: `Nueva solicitud de ${data.tipoSolicitud.toLowerCase()} pendiente de aprobación`,
+          mensaje: data.motivo,
+          datos: { idSolicitud: solicitud.id, idActivo: data.idActivo, tipoSolicitud: data.tipoSolicitud },
+        },
+        { idSede: activoSede?.idSede ?? null },
+      );
     } else if (!autoAprobarFinal) {
       for (const rolAdmin of ROLES_ADMIN_ACTIVO) {
         await this.notificaciones.notificarRol(rolAdmin, {
@@ -354,9 +362,10 @@ export class SolicitudesService {
    * (aprobar()/rechazar() de arriba). Rechazar en este nivel SÍ termina el proceso (no llega al
    * administrador) — usa resolver() con RECHAZADA para eso, no este método.
    */
-  async aprobarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto) {
-    const solicitud = await this.prisma.solicitud.findUnique({ where: { id: solicitudId } });
+  async aprobarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto, rol?: string) {
+    const solicitud = await this.prisma.solicitud.findUnique({ where: { id: solicitudId }, include: { activo: { select: { idSede: true } } } });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+    await this.exigirSedeDelTecnico(usuarioId, rol, solicitud.activo.idSede);
     if (!requiereNivel1(solicitud)) {
       throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
     }
@@ -389,13 +398,20 @@ export class SolicitudesService {
     return actualizada;
   }
 
+  /** 403 si el técnico no tiene la sede del activo con acceso Editar (id directo, cobertura Ver o sede ajena). */
+  private async exigirSedeDelTecnico(usuarioId: number, rol: string | undefined, idSede: number | null) {
+    if (!rol) return;
+    exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), idSede);
+  }
+
   /** Rechazo de primer nivel: termina el proceso aquí mismo, no llega al Administrador de Activos. */
-  async rechazarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto) {
+  async rechazarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto, rol?: string) {
     const solicitud = await this.prisma.solicitud.findUnique({
       where: { id: solicitudId },
       include: { activo: true, usuarioSolicita: true },
     });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+    await this.exigirSedeDelTecnico(usuarioId, rol, solicitud.activo.idSede);
     if (!requiereNivel1(solicitud)) {
       throw new BadRequestException('Esta solicitud no requiere aprobación de primer nivel (fue creada manualmente)');
     }
@@ -552,15 +568,18 @@ export class SolicitudesService {
    * null, un solo nivel) + solicitudes de devolución que ya pasaron el nivel 1 y esperan la
    * aprobación final. Las que todavía esperan nivel 1 NO aparecen aquí — ver findPendientesNivel1().
    */
-  findPendientes(q?: PaginacionQuery) {
+  async findPendientes(q?: PaginacionQuery, user?: { id: number; rol: string }) {
+    const acceso = user ? await this.sedesAcceso.accesoDe(user.id, user.rol) : undefined;
+    const filtroSede = acceso ? filtroSedesActivo(acceso) : undefined;
     const where: Prisma.SolicitudWhereInput = {
+      ...(filtroSede ? { activo: filtroSede } : {}),
       OR: [
         { estadoSolicitud: EstadoSolicitud.PENDIENTE, idAsignacionOrigen: null },
         { estadoSolicitud: EstadoSolicitud.PENDIENTE, tipoSolicitud: TipoSolicitud.REPLAQUETEO },
         { estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1 },
       ],
     };
-    return paginarConsulta(
+    const pagina = await paginarConsulta(
       q,
       () => this.prisma.solicitud.count({ where }),
       (rango) =>
@@ -571,16 +590,21 @@ export class SolicitudesService {
           ...rango,
         }),
     );
+    // Cobertura solo-Ver: se muestra la fila, pero el front no ofrece acciones (y el back las rechaza).
+    return acceso ? { ...pagina, items: pagina.items.map((i) => ({ ...i, soloLectura: esSoloLectura(acceso, i.activo.idSede) })) } : pagina;
   }
 
   /** Cola accionable por TECNICO_II: solicitudes generadas por una devolución, sin resolver aún. */
-  findPendientesNivel1(q?: PaginacionQuery) {
+  async findPendientesNivel1(q?: PaginacionQuery, user?: { id: number; rol: string }) {
+    const acceso = user ? await this.sedesAcceso.accesoDe(user.id, user.rol) : undefined;
+    const filtroSede = acceso ? filtroSedesActivo(acceso) : undefined;
     const where: Prisma.SolicitudWhereInput = {
+      ...(filtroSede ? { activo: filtroSede } : {}),
       estadoSolicitud: EstadoSolicitud.PENDIENTE,
       idAsignacionOrigen: { not: null },
       tipoSolicitud: { not: TipoSolicitud.REPLAQUETEO },
     };
-    return paginarConsulta(
+    const pagina = await paginarConsulta(
       q,
       () => this.prisma.solicitud.count({ where }),
       (rango) =>
@@ -595,6 +619,7 @@ export class SolicitudesService {
           ...rango,
         }),
     );
+    return acceso ? { ...pagina, items: pagina.items.map((i) => ({ ...i, soloLectura: esSoloLectura(acceso, i.activo.idSede) })) } : pagina;
   }
 
   /** Solicitudes ya resueltas (aprobadas o rechazadas, en cualquier nivel), la más reciente primero. */

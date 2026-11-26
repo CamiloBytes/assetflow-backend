@@ -27,11 +27,17 @@ class FakePrisma {
       return salida;
     },
     update: async ({ where, data }: any) => Object.assign(this.identificaciones.get(where.id), data),
-    count: async ({ where }: any) =>
-      [...this.identificaciones.values()].filter((i) => i.estado === where.estado && i.fechaLimite < where.fechaLimite.lt).length,
+    findMany: async ({ where }: any) =>
+      [...this.identificaciones.values()]
+        .filter((i) => i.estado === where.estado && i.fechaLimite < where.fechaLimite.lt)
+        .map((i) => ({ activoEsperado: { idSede: this.activos.get(i.idActivoEsperado)?.idSede ?? null } })),
   };
 
   activo = {
+    findUnique: async ({ where }: any) => {
+      const a = this.activos.get(where.id);
+      return a ? { idSede: a.idSede ?? null } : null;
+    },
     findMany: async ({ where }: any) => {
       let lista = [...this.activos.values()];
       if (where.serial) lista = lista.filter((a) => a.serial && a.serial.toLowerCase() === where.serial.equals.toLowerCase());
@@ -70,7 +76,7 @@ function crear(prisma: FakePrisma) {
     crearReplaqueteoPendienteTx: jest.fn(async () => ({ id: 900 })),
     crearParaTx: jest.fn(async (_tx: any, data: any) => ({ id: 800, ...data })),
   };
-  const service = new IdentificacionesPendientesService(prisma as any, notificaciones as any, solicitudes as any);
+  const service = new IdentificacionesPendientesService(prisma as any, notificaciones as any, solicitudes as any, { accesoDe: jest.fn().mockResolvedValue({ todas: true, editar: [], ver: [] }) } as any);
   return { service, notificaciones, solicitudes };
 }
 
@@ -104,7 +110,7 @@ describe('IdentificacionesPendientesService.abrirTx', () => {
     expect(dias).toBeLessThan(PLAZO_IDENTIFICACION_DIAS + 0.01);
     expect(prisma.historial[0]).toMatchObject({ idActivo: 1, accion: 'DEVOLUCION_SIN_IDENTIFICAR' });
     expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.objectContaining({ tipo: 'IDENTIFICACION_PENDIENTE' }));
-    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.objectContaining({ tipo: 'IDENTIFICACION_PENDIENTE' }));
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.objectContaining({ tipo: 'IDENTIFICACION_PENDIENTE' }), { idSede: null });
   });
 
   it('con serial que no coincide y sin descripción, arma una descripción que dice por qué', async () => {
@@ -244,3 +250,33 @@ describe('IdentificacionesPendientesService.avisarVencidas', () => {
     expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.objectContaining({ tipo: 'IDENTIFICACION_VENCIDA' }));
   });
 });
+
+describe('avisos por sede (nivel 2)', () => {
+  it('abrir: el aviso al nivel 2 lleva la sede de la unidad esperada; administración sin filtro', async () => {
+    const prisma = new FakePrisma();
+    const { service, notificaciones } = crear(prisma);
+    prisma.seedActivo(1, 'DIA-001', { idSede: 3 });
+    await service.abrirTx(prisma as any, {
+      idAsignacionOrigen: 10, idEmpleadoEntrega: 5, usuarioId: 7, codigoOperacion: 'OP-1',
+      activoEsperado: prisma.activos.get(1), evidencia: {}, descripcion: 'x', serialObservado: null,
+    } as any);
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.anything());
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.anything(), { idSede: 3 });
+  });
+
+  it('vencidas: cada sede recibe solo el conteo de lo suyo y administración el total', async () => {
+    const prisma = new FakePrisma();
+    const { service, notificaciones } = crear(prisma);
+    prisma.seedActivo(1, 'A', { idSede: 1 });
+    prisma.seedActivo(2, 'B', { idSede: 1 });
+    prisma.seedActivo(3, 'C', { idSede: 2 });
+    prisma.identificaciones.set(1, { id: 1, estado: 'PENDIENTE', idActivoEsperado: 1, fechaLimite: new Date(0) });
+    prisma.identificaciones.set(2, { id: 2, estado: 'PENDIENTE', idActivoEsperado: 2, fechaLimite: new Date(0) });
+    prisma.identificaciones.set(3, { id: 3, estado: 'PENDIENTE', idActivoEsperado: 3, fechaLimite: new Date(0) });
+    expect(await service.avisarVencidas()).toBe(3);
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('ADMIN_ACTIVOS_TI', expect.objectContaining({ datos: { vencidas: 3 } }));
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.objectContaining({ datos: { vencidas: 2 } }), { idSede: 1 });
+    expect(notificaciones.notificarRol).toHaveBeenCalledWith('TECNICO_II', expect.objectContaining({ datos: { vencidas: 1 } }), { idSede: 2 });
+  });
+});
+

@@ -11,6 +11,7 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ChecklistDevolucionPersistido } from '../asignaciones/devolucion/informe-devolucion';
+import { SedesAccesoService, exigirSedeEditable, filtroSedesActivo } from '../permisos/sedes-acceso.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { ListarIdentificacionesQueryDto, ResolverIdentificacionDto } from './dto/identificaciones-pendientes.dto';
@@ -37,6 +38,7 @@ export class IdentificacionesPendientesService {
     private readonly prisma: PrismaService,
     private readonly notificaciones: NotificacionesService,
     private readonly solicitudes: SolicitudesService,
+    private readonly sedesAcceso: SedesAccesoService,
   ) {}
 
   /**
@@ -72,20 +74,25 @@ export class IdentificacionesPendientesService {
       },
     });
 
-    for (const rol of [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO_II]) {
-      await this.notificaciones.notificarRol(rol, {
-        tipo: 'IDENTIFICACION_PENDIENTE',
-        titulo: 'Llegó una unidad sin placa que no se pudo identificar',
-        mensaje: `Se esperaba ${p.activoEsperado.numeroActivo}. ${descripcion}`,
-        datos: { idIdentificacion: identificacion.id, idActivoEsperado: p.activoEsperado.id },
-      });
-    }
+    const aviso = {
+      tipo: 'IDENTIFICACION_PENDIENTE',
+      titulo: 'Llegó una unidad sin placa que no se pudo identificar',
+      mensaje: `Se esperaba ${p.activoEsperado.numeroActivo}. ${descripcion}`,
+      datos: { idIdentificacion: identificacion.id, idActivoEsperado: p.activoEsperado.id },
+    };
+    // Administración ve todo; el nivel 2 solo recibe lo de la sede de la unidad esperada.
+    const sede = await tx.activo.findUnique({ where: { id: p.activoEsperado.id }, select: { idSede: true } });
+    await this.notificaciones.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso);
+    await this.notificaciones.notificarRol(RolNombre.TECNICO_II, aviso, { idSede: sede?.idSede ?? null });
     return identificacion;
   }
 
-  listar(filtros: ListarIdentificacionesQueryDto) {
+  async listar(filtros: ListarIdentificacionesQueryDto, user?: { id: number; rol: string }) {
     const { estado, vencidas, q } = filtros;
+    // El nivel 2 solo ve las unidades de sus sedes (principal y cobertura); administración, todas.
+    const filtroSede = user ? filtroSedesActivo(await this.sedesAcceso.accesoDe(user.id, user.rol)) : undefined;
     const where: Prisma.IdentificacionPendienteWhereInput = {
+      ...(filtroSede ? { AND: [{ activoEsperado: filtroSede }] } : {}),
       ...(estado ? { estado } : {}),
       ...(vencidas ? { estado: EstadoIdentificacion.PENDIENTE, fechaLimite: { lt: new Date() } } : {}),
       ...(q
@@ -119,7 +126,7 @@ export class IdentificacionesPendientesService {
    * asociación: `tipoCoincidencia` distingue lo que se sabe (serial exacto) de lo que solo se parece
    * (mismo modelo). Coincidir por modelo no confirma que sea la misma unidad.
    */
-  async obtener(id: number) {
+  async obtener(id: number, user?: { id: number; rol: string }) {
     const ident = await this.prisma.identificacionPendiente.findUnique({
       where: { id },
       include: {
@@ -130,6 +137,13 @@ export class IdentificacionesPendientesService {
       },
     });
     if (!ident) throw new NotFoundException('Identificación no encontrada');
+    if (user) {
+      const acceso = await this.sedesAcceso.accesoDe(user.id, user.rol);
+      const sede = ident.activoEsperado.idSede;
+      if (!acceso.todas && (sede === null || ![...acceso.editar, ...acceso.ver].includes(sede))) {
+        throw new NotFoundException('Identificación no encontrada');
+      }
+    }
 
     const esperado = ident.activoEsperado;
     const resumir = (a: typeof esperado) => ({
@@ -194,8 +208,9 @@ export class IdentificacionesPendientesService {
    * que ya hizo el técnico: si funciona, necesita su placa (solicitud REPLAQUETEO); si no, es una
    * unidad dañada y la baja y el descuento siguen el camino normal.
    */
-  async confirmar(id: number, dto: ResolverIdentificacionDto, usuarioId: number) {
+  async confirmar(id: number, dto: ResolverIdentificacionDto, usuarioId: number, rol?: string) {
     const ident = await this.cargarPendiente(id);
+    if (rol) exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), ident.activoEsperado.idSede);
     const funcional = this.leerFuncionalidad(ident.asignacionOrigen.checklistDevolucion);
     const placa = ident.activoEsperado.numeroActivo;
 
@@ -218,8 +233,9 @@ export class IdentificacionesPendientesService {
   }
 
   /** Se descartó que sea la unidad asignada: esa sigue sin aparecer, así que procede su baja y su descuento. */
-  async descartar(id: number, dto: ResolverIdentificacionDto, usuarioId: number) {
+  async descartar(id: number, dto: ResolverIdentificacionDto, usuarioId: number, rol?: string) {
     const ident = await this.cargarPendiente(id);
+    if (rol) exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), ident.activoEsperado.idSede);
 
     await this.prisma.$transaction(async (tx) => {
       await this.cerrar(tx, ident.id, EstadoIdentificacion.DESCARTADA, dto, usuarioId);
@@ -239,17 +255,27 @@ export class IdentificacionesPendientesService {
    * decide una persona al confirmar o descartar); solo evita que una unidad quede en revisión olvidada.
    */
   async avisarVencidas(): Promise<number> {
-    const vencidas = await this.prisma.identificacionPendiente.count({
+    const filas = await this.prisma.identificacionPendiente.findMany({
       where: { estado: EstadoIdentificacion.PENDIENTE, fechaLimite: { lt: new Date() } },
+      select: { activoEsperado: { select: { idSede: true } } },
     });
+    const vencidas = filas.length;
     if (vencidas === 0) return 0;
-    for (const rol of [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.TECNICO_II]) {
-      await this.notificaciones.notificarRol(rol, {
-        tipo: 'IDENTIFICACION_VENCIDA',
-        titulo: `${vencidas} unidad(es) sin identificar superaron el plazo de ${PLAZO_IDENTIFICACION_DIAS} días`,
-        mensaje: 'Confirma o descarta cada una para que la unidad asignada no quede en revisión indefinidamente.',
-        datos: { vencidas },
-      });
+    const aviso = (n: number) => ({
+      tipo: 'IDENTIFICACION_VENCIDA',
+      titulo: `${n} unidad(es) sin identificar superaron el plazo de ${PLAZO_IDENTIFICACION_DIAS} días`,
+      mensaje: 'Confirma o descarta cada una para que la unidad asignada no quede en revisión indefinidamente.',
+      datos: { vencidas: n },
+    });
+    await this.notificaciones.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso(vencidas));
+    // Cada sede avisa solo con el conteo de lo suyo (las unidades sin sede solo las ve administración).
+    const porSede = new Map<number, number>();
+    for (const f of filas) {
+      const id = f.activoEsperado.idSede;
+      if (id != null) porSede.set(id, (porSede.get(id) ?? 0) + 1);
+    }
+    for (const [idSede, n] of porSede) {
+      await this.notificaciones.notificarRol(RolNombre.TECNICO_II, aviso(n), { idSede });
     }
     return vencidas;
   }

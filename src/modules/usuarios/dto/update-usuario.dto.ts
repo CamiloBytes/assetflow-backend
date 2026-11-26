@@ -19,4 +19,10 @@ export class UpdateUsuarioDto {
   @Type(() => Number)
   @IsInt()
   idRol?: number;
+
+  // Traslado de sede principal (solo TECNICO / TECNICO_II).
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idSede?: number;
 }

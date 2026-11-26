@@ -39,20 +39,61 @@ export class NotificacionesService {
    * tiene su propio estado de leída/no leída — y se emite en tiempo real al room del rol completo
    * (quien no esté conectado la ve igual al abrir la app, ya quedó persistida).
    */
-  async notificarRol(rol: RolNombre, notificacion: NuevaNotificacion, opts?: { excluirUsuarioId?: number }): Promise<void> {
+  async notificarRol(
+    rol: RolNombre,
+    notificacion: NuevaNotificacion,
+    opts?: { excluirUsuarioId?: number; idSede?: number | null },
+  ): Promise<void> {
+    const porSede = opts !== undefined && 'idSede' in opts;
+    // Activo sin sede: nadie del rol (falla cerrado). Los administradores se notifican aparte, sin filtro.
+    if (porSede && opts!.idSede == null) return;
+
     const usuarios = await this.prisma.usuarioSistema.findMany({
-      where: { estado: true, rol: { nombre: rol }, ...(opts?.excluirUsuarioId ? { id: { not: opts.excluirUsuarioId } } : {}) },
+      where: {
+        estado: true,
+        rol: { nombre: rol },
+        ...(opts?.excluirUsuarioId ? { id: { not: opts.excluirUsuarioId } } : {}),
+        // Sede principal, o una cobertura EDITAR todavía vigente (VER no recibe avisos).
+        ...(porSede
+          ? {
+              OR: [
+                { idSede: opts!.idSede! },
+                {
+                  sedesCobertura: {
+                    some: {
+                      idSede: opts!.idSede!,
+                      nivel: 'EDITAR',
+                      OR: [{ fechaFin: null }, { fechaFin: { gt: new Date() } }],
+                    },
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
       select: { id: true },
     });
     if (usuarios.length === 0) return;
 
+    if (!porSede) {
+      await this.prisma.notificacion.createMany({
+        data: usuarios.map((u) => ({ idUsuario: u.id, ...notificacion })),
+      });
+      // Un solo emit al room del rol basta para todos los conectados; quien no lo esté ya tiene su
+      // fila persistida arriba.
+      this.gateway.emitirARol(rol, { ...notificacion, fechaCreacion: new Date().toISOString() });
+      return;
+    }
+
+    // Con filtro de sede NO se emite al room del rol (llegaría a técnicos de otras sedes):
+    // se emite a cada destinatario por su room personal.
+    const ahora = new Date().toISOString();
     await this.prisma.notificacion.createMany({
       data: usuarios.map((u) => ({ idUsuario: u.id, ...notificacion })),
     });
-
-    // Un solo emit al room del rol basta para todos los conectados; quien no lo esté ya tiene su
-    // fila persistida arriba.
-    this.gateway.emitirARol(rol, { ...notificacion, fechaCreacion: new Date().toISOString() });
+    for (const u of usuarios) {
+      this.gateway.emitirAUsuario(u.id, { ...notificacion, fechaCreacion: ahora });
+    }
   }
 
   listarMias(idUsuario: number, soloNoLeidas: boolean, q?: PaginacionQuery) {
