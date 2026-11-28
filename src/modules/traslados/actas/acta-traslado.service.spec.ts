@@ -50,6 +50,14 @@ describe('descarga del acta FA-F-22', () => {
     await expect(service.generar(1, 'SALIDA', user)).rejects.toThrow(/antes del formato FA-F-22/);
     await expect(service.generar(1, 'ENTRADA', user)).rejects.toThrow(/antes del formato FA-F-22/);
   });
+  it.each([{ sedeOrigen: null }, { fecha: 'inválida' }, { elementos: [null] }, { propiedadElementos: 'OTRA' }])(
+    'rechaza un acta mal formada antes de cargar firmas: %j',
+    async campos => {
+      const { service, f } = montar({ ...base, actaSalida: { ...snap('SALIDA'), ...campos } });
+      await expect(service.generar(1, 'SALIDA', user)).rejects.toThrow(ConflictException);
+      expect(f.cargar).not.toHaveBeenCalled();
+    },
+  );
   it('409 si faltan las firmas fijas', async () => {
     await expect(montar(base, false).service.generar(1, 'SALIDA', user)).rejects.toThrow('sin firmas');
   });

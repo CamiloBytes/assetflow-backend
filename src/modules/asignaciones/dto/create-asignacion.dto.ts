@@ -1,5 +1,5 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { TipoAsignacion } from '@prisma/client';
-import { Type } from 'class-transformer';
 import { IsEnum, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateAsignacionDto {
@@ -10,7 +10,7 @@ export class CreateAsignacionDto {
   // Si NO se envía y tipoAsignacion=TEMPORAL, se crea un empleado temporal automáticamente.
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idEmpleado?: number;
 
   @IsOptional()
@@ -37,12 +37,12 @@ export class CreateAsignacionDto {
   // (idFormador) O un empleado cualquiera (idEmpleadoResponsable). Se exige uno de los dos.
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idFormador?: number;
 
   // Empleado que actúa como responsable. Solo queda en el historial; no va en el acta.
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idEmpleadoResponsable?: number;
 }

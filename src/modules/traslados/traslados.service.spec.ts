@@ -13,12 +13,12 @@ function montar(traslado: Record<string, unknown> = base) {
   activo: { findMany: jest.fn().mockResolvedValue([{ id: 50 }]), updateMany: jest.fn() },
   sede: { count: jest.fn().mockResolvedValue(2) },
   estado: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 7 }) },
-  historialActivo: { create: jest.fn() },
+  historialActivo: { createMany: jest.fn() },
  };
  const prisma = { $transaction: (fn: (t: unknown) => unknown) => fn(tx) };
  const sedes = { accesoDe: jest.fn().mockResolvedValue({ todas: false, editar: [1], ver: [2] }) };
  const avisos = { notificarUsuario: jest.fn(), notificarRol: jest.fn() };
- return { service: new TrasladosService(prisma as never, sedes as never, {} as never, avisos as never), tx, sedes };
+ return { service: new TrasladosService(prisma as never, sedes as never, {} as never, avisos as never), tx, sedes, avisos };
 }
 const admin = () => user(30, 'ADMIN_ACTIVOS_TI');
 const guardados = { nombreVigilante: 'Pérez', nombreVigilanteEntrada: 'Gómez', propiedadElementos: 'ATLANTIC', nombreTercero: null, observaciones: null };
@@ -26,11 +26,11 @@ const aprobado = { ...base, estado: 'APROBADO_NIVEL_1', datosSalida: guardados }
 describe('Verificación de traslados', () => {
  it('nivel 1 (TECNICO_II origen) deja el traslado pendiente del admin sin mover equipos', async () => {
   const { service, tx } = montar();
-  const r = await service.resolver(1, 'nivel1', user(20, 'TECNICO_II'), undefined, salidaDto);
+  const r = await service.resolver(1, 'nivel1', user(20, 'TECNICO_II'), undefined, { ...salidaDto, nombreTercero: 'ACME' });
   expect(r.estado).toBe('APROBADO_NIVEL_1');
   expect(tx.activo.updateMany).not.toHaveBeenCalled();
   const data = tx.trasladoActivo.update.mock.calls[0][0].data;
-  expect(data).toMatchObject({ idAprobadorNivel1: 20, datosSalida: { nombreVigilante: 'Pérez', nombreVigilanteEntrada: 'Gómez', propiedadElementos: 'ATLANTIC' } });
+  expect(data).toMatchObject({ idAprobadorNivel1: 20, datosSalida: { nombreVigilante: 'Pérez', nombreVigilanteEntrada: 'Gómez', propiedadElementos: 'ATLANTIC', nombreTercero: null } });
   expect(data.idAutoriza).toBeUndefined(); expect(data.actaSalida).toBeUndefined(); expect(data.fechaSalida).toBeUndefined();
   expect(r).not.toHaveProperty('datosSalida');
  });
@@ -39,6 +39,18 @@ describe('Verificación de traslados', () => {
   expect((await service.resolver(1, 'salida', admin())).estado).toBe('EN_TRANSITO');
   expect(tx.activo.updateMany.mock.calls[0][0].data).toEqual({ idEstado: 7 });
   expect(tx.trasladoActivo.update.mock.calls[0][0].data).toMatchObject({ idAutoriza: 30, actaSalida: { nombreVigilante: 'Pérez', propiedadElementos: 'ATLANTIC' } });
+ });
+ it('mantiene el historial por unidad y avisa a los demás si falla el solicitante', async () => {
+  const { service, tx, sedes, avisos } = montar({ ...aprobado, items: [{ idActivo: 50 }, { idActivo: 51 }] });
+  sedes.accesoDe.mockResolvedValue({ todas: true, editar: [], ver: [] });
+  tx.activo.findMany.mockResolvedValue([{ id: 50 }, { id: 51 }]);
+  avisos.notificarUsuario.mockRejectedValue(new Error('Servicio no disponible'));
+  await expect(service.resolver(1, 'salida', admin())).resolves.toMatchObject({ estado: 'EN_TRANSITO' });
+  expect(tx.historialActivo.createMany).toHaveBeenCalledTimes(1);
+  expect(tx.historialActivo.createMany.mock.calls[0][0].data).toEqual([50, 51].map(idActivo =>
+    expect.objectContaining({ idActivo, idUsuario: 30, accion: 'TRASLADO_EN_TRANSITO', codigoOperacion: base.codigoOperacion }),
+  ));
+  expect(avisos.notificarRol.mock.calls.map(llamada => llamada[0])).toEqual(['TECNICO_II', 'ADMIN_ACTIVOS_TI']);
  });
  it('el TECNICO_II no da la aprobación final y el admin no da el nivel 1', async () => {
   await expect(montar(aprobado).service.resolver(1, 'salida', user(20, 'TECNICO_II'))).rejects.toThrow(ForbiddenException);
@@ -84,7 +96,7 @@ describe('Verificación de traslados', () => {
   await expect(montar({ ...base, estado: 'RECIBIDO' }).service.resolver(1, 'recepcion', user(20, 'TECNICO_II'))).rejects.toThrow(ConflictException);
  });
  it('un fallo de historial se propaga y aborta la transacción', async () => {
-  const { service, tx } = montar(); tx.historialActivo.create.mockRejectedValue(new Error('auditoría'));
+  const { service, tx } = montar(); tx.historialActivo.createMany.mockRejectedValue(new Error('auditoría'));
   await expect(service.resolver(1, 'nivel1', user(20, 'TECNICO_II'), undefined, salidaDto)).rejects.toThrow('auditoría');
  });
 
@@ -96,11 +108,11 @@ describe('Verificación de traslados', () => {
   expect(data).toMatchObject({ estado: 'EN_TRANSITO', idAutoriza: 30, actaSalida: { etapa: 'SALIDA', ciudad: 'BARRANQUILLA', nombreVigilante: 'Pérez', vigilanteEntradaPrevisto: 'Gómez', propiedadElementos: 'TERCERO', nombreTercero: 'ACME', observaciones: 'Frágil',
    elementos: [{ descripcion: 'DIADEMA INALAMBRICA', modelo: 'H390', marca: 'LOGITECH', serial: 'SN1', placa: 'EC-D1' }] } });
   expect(data.actaEntrada).toBeUndefined();
-  expect(tx.historialActivo.create.mock.calls[0][0].data.detalles).toMatchObject({ nombreVigilante: 'Pérez', propiedadElementos: 'TERCERO' });
+  expect(tx.historialActivo.createMany.mock.calls[0][0].data[0].detalles).toMatchObject({ nombreVigilante: 'Pérez', propiedadElementos: 'TERCERO' });
   expect(r).not.toHaveProperty('actaSalida'); expect(r.actas).toEqual({ salida: true, entrada: true });
  });
  it('la recepción no pide datos: usa el vigilante y las observaciones de la salida y reutiliza los elementos congelados de la salida', async () => {
-  const salida = { version: 1, etapa: 'SALIDA', nombreVigilante: 'Pérez', vigilanteEntradaPrevisto: 'Gómez', observaciones: 'Sin novedad', fecha: '2026-11-21T14:00:00.000Z', propiedadElementos: 'TERCERO', nombreTercero: 'ACME', elementos: [{ placa: 'EC-D1' }] };
+  const salida = { version: 1, etapa: 'SALIDA', sedeOrigen: sedeO, sedeDestino: sedeD, nombreVigilante: 'Pérez', vigilanteEntradaPrevisto: 'Gómez', observaciones: 'Sin novedad', fecha: '2026-11-21T14:00:00.000Z', propiedadElementos: 'TERCERO', nombreTercero: 'ACME', elementos: [{ placa: 'EC-D1' }] };
   const { service, tx, sedes } = montar({ ...base, estado: 'EN_TRANSITO', actaSalida: salida });
   sedes.accesoDe.mockResolvedValue({ todas: false, editar: [2], ver: [] });
   await service.resolver(1, 'recepcion', user(20, 'TECNICO_II'));

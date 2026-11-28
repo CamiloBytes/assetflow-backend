@@ -16,6 +16,12 @@ describe('DTO del FA-F-22', () => {
     expect(errores(AutorizarSalidaDto, { nombreVigilante: 'P', nombreVigilanteEntrada: 'G', propiedadElementos: 'ATLANTIC', observaciones: 'ok' })).toEqual([]);
     expect(errores(AutorizarSalidaDto, { nombreVigilante: 'P', nombreVigilanteEntrada: 'G', propiedadElementos: 'ATLANTIC', observaciones: '   ' })).toEqual(['observaciones']);
   });
+  it('admite nombreTercero para ATLANTIC y deja que la persistencia lo ignore', () => {
+    expect(errores(AutorizarSalidaDto, {
+      nombreVigilante: 'P', nombreVigilanteEntrada: 'G', propiedadElementos: 'ATLANTIC',
+      nombreTercero: 'ACME', observaciones: 'ok',
+    })).toEqual([]);
+  });
   it('rechaza campos desconocidos', () => {
     expect(errores(AutorizarSalidaDto, { nombreVigilante: 'G', nombreVigilanteEntrada: 'H', propiedadElementos: 'ATLANTIC', observaciones: 'ok', vigilanteSalida: 'P' })).toEqual(['vigilanteSalida']);
   });

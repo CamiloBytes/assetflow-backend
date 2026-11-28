@@ -1,7 +1,7 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import type { Prisma } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsDateString, IsInt, IsOptional, Min } from 'class-validator';
-import { Type } from 'class-transformer';
 import { PaginacionQueryDto } from '../../../common/pagination/paginacion.dto';
 
 /** Filtros de estadísticas; `pagina`/`limite` aplican a las listas tabulares (5 por página por defecto). */
@@ -21,21 +21,21 @@ export class FiltrosEstadisticasDto extends PaginacionQueryDto {
   @ApiPropertyOptional({ description: 'Filtrar por categoría de activo', example: 1 })
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   @Min(1)
   idCategoriaActivo?: number;
 
   @ApiPropertyOptional({ description: 'Filtrar por tipo de activo', example: 2 })
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   @Min(1)
   idTipoActivo?: number;
 
   @ApiPropertyOptional({ description: 'Filtrar por área', example: 1 })
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   @Min(1)
   idArea?: number;
 
@@ -47,7 +47,7 @@ export class FiltrosEstadisticasDto extends PaginacionQueryDto {
   })
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   @Min(1)
   idSede?: number;
 }

@@ -1,3 +1,5 @@
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, EstadoTraslado, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -7,6 +9,7 @@ import { SedesAccesoService, exigirSedeEditable } from '../permisos/sedes-acceso
 import { ConsecutivoOperacionService } from '../common/services/consecutivo-operacion.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { AutorizarSalidaDto, CrearTrasladoDto, ListarTrasladosDto } from './dto/traslados.dto';
+import { leerActaTraslado, leerDatosSalida } from './actas/acta-traslado.validacion';
 import { snapshotEntrada, snapshotSalida } from './actas/acta-traslado.snapshot';
 import type { ActaTrasladoSnapshot } from './actas/acta-traslado.types';
 import { paginarConsulta } from '../../common/pagination/paginacion.util';
@@ -16,7 +19,7 @@ const detalle = { items: { orderBy: { id: 'asc' } }, sedeOrigen: true, sedeDesti
 /** Las instantáneas del FA-F-22 (elementos, vigilantes) no viajan en las respuestas del traslado: solo si hay acta descargable. */
 export function presentarTraslado<T extends { actaSalida?: unknown; actaEntrada?: unknown; datosSalida?: unknown }>(t: T) {
   const { actaSalida, actaEntrada, datosSalida, ...resto } = t;
-  const previsto = (datosSalida as { nombreVigilanteEntrada?: string } | null | undefined)?.nombreVigilanteEntrada ?? null;
+  const previsto = leerDatosSalida(datosSalida)?.nombreVigilanteEntrada ?? null;
   // Ambas se descargan desde la salida (la entrada sale en blanco hasta recibir); sin datos de salida no hay acta.
   return { ...resto, vigilanteEntradaPrevisto: previsto, actas: { salida: actaSalida != null, entrada: actaSalida != null || actaEntrada != null } };
 }
@@ -90,7 +93,12 @@ export class TrasladosService {
       const resultado = await tx.activo.updateMany({ where: { id: { in: ids }, idSede: origen, estado: { nombreEstado: EstadoActivo.DISPONIBLE } }, data: { idEstado: reservado.id } });
       if (resultado.count !== ids.length) throw new ConflictException('Los equipos cambiaron de estado.');
       await tx.reservaActivo.deleteMany({ where: { idActivo: { in: ids } } });
-      for (const a of activos) await tx.historialActivo.create({ data: { idActivo: a.id, idUsuario: user.id, accion: 'TRASLADO_SOLICITADO', codigoOperacion, detalles: { idTraslado: creado.id, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo } } });
+      await tx.historialActivo.createMany({
+        data: activos.map(activo => ({
+          idActivo: activo.id, idUsuario: user.id, accion: 'TRASLADO_SOLICITADO', codigoOperacion,
+          detalles: { idTraslado: creado.id, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo },
+        })),
+      });
       return creado;
     });
     await this.notificar(traslado, 'TRASLADO_SOLICITADO', traslado.idSedeOrigen);
@@ -125,12 +133,15 @@ export class TrasladosService {
         await this.editable(user, actual.idSedeOrigen, true);
         if (actual.idSolicitante === user.id) throw new ForbiddenException('Otra persona debe aprobar la salida.');
       } else await this.editable(user, recepcion ? actual.idSedeDestino : actual.idSedeOrigen, true);
-      if (nivel1 && !datos?.nombreVigilante?.trim()) throw new BadRequestException('Indica el nombre del vigilante en turno.');
-      if (nivel1 && !(datos as AutorizarSalidaDto).nombreVigilanteEntrada?.trim()) throw new BadRequestException('Indica el nombre del vigilante de la sede destino.');
-      if (nivel1 && !(datos as AutorizarSalidaDto).propiedadElementos) throw new BadRequestException('Indica la propiedad de los elementos (ATLANTIC o TERCERO).');
-      // Datos del FA-F-22 que dejó el nivel 1; sin ellos la aprobación final no puede congelar el acta.
-      const guardados = actual.datosSalida as unknown as AutorizarSalidaDto | null;
-      if (salida && !guardados?.nombreVigilante) throw new ConflictException('Faltan los datos del acta de salida (vigilante y propiedad). Reinicia la aprobación.');
+      const dtoSalida = nivel1 && datos ? plainToInstance(AutorizarSalidaDto, datos) : null;
+      if (nivel1 && (!dtoSalida || validateSync(dtoSalida).length)) {
+        throw new BadRequestException('Indica los datos del acta, incluidos los nombres de los vigilantes.');
+      }
+      const declarados = leerDatosSalida(dtoSalida);
+      const guardados = leerDatosSalida(actual.datosSalida);
+      if (salida && !guardados) {
+        throw new ConflictException('Faltan los datos del acta de salida (vigilante y propiedad). Reinicia la aprobación.');
+      }
       const ids = actual.items.map(i => i.idActivo);
       await this.bloquearActivos(tx, ids);
       const esperados = recepcion ? EstadoActivo.EN_TRANSITO : EstadoActivo.RESERVADO_TRASLADO;
@@ -147,7 +158,7 @@ export class TrasladosService {
         actaSalida = snapshotSalida({ sedeOrigen: actual.sedeOrigen, sedeDestino: actual.sedeDestino, fecha: ahora, nombreVigilante: d.nombreVigilante, nombreVigilanteEntrada: d.nombreVigilanteEntrada, observaciones: d.observaciones, propiedadElementos: d.propiedadElementos, nombreTercero: d.nombreTercero, items });
       } else if (recepcion) {
         // La sede destino no llena nada: vigilante y observaciones los declaró la sede origen en el nivel 1.
-        const salidaCongelada = actual.actaSalida as unknown as ActaTrasladoSnapshot | null;
+        const salidaCongelada = leerActaTraslado(actual.actaSalida, 'SALIDA');
         actaEntrada = snapshotEntrada({ sedeOrigen: actual.sedeOrigen, sedeDestino: actual.sedeDestino, fecha: ahora, nombreVigilante: salidaCongelada?.vigilanteEntradaPrevisto ?? '', observaciones: salidaCongelada?.observaciones, salida: salidaCongelada });
       }
       // El nivel 1 no mueve equipos: siguen reservados hasta la aprobación final.
@@ -156,14 +167,24 @@ export class TrasladosService {
         await tx.activo.updateMany({ where: { id: { in: ids } }, data: { idEstado: estadoActivo.id, ...(recepcion ? { idSede: actual.idSedeDestino } : {}) } });
         if (!salida) await tx.trasladoItem.updateMany({ where: { idTraslado: id }, data: { vigente: false } });
       }
-      const d1 = nivel1 ? datos as AutorizarSalidaDto : null;
       const actualizado = await tx.trasladoActivo.update({ where: { id }, data: { estado: siguiente,
-        ...(nivel1 ? { idAprobadorNivel1: user.id, fechaNivel1: ahora, datosSalida: { nombreVigilante: d1!.nombreVigilante.trim(), nombreVigilanteEntrada: d1!.nombreVigilanteEntrada.trim(), propiedadElementos: d1!.propiedadElementos, nombreTercero: d1!.propiedadElementos === 'TERCERO' ? d1!.nombreTercero?.trim() ?? null : null, observaciones: d1!.observaciones?.trim() || null } }
-          : salida ? { idAutoriza: user.id, fechaSalida: ahora, actaSalida: actaSalida as unknown as Prisma.InputJsonValue }
-          : recepcion ? { idRecibe: user.id, fechaRecepcion: ahora, actaEntrada: actaEntrada as unknown as Prisma.InputJsonValue }
+        ...(declarados ? { idAprobadorNivel1: user.id, fechaNivel1: ahora, datosSalida: { ...declarados } }
+          : salida ? { idAutoriza: user.id, fechaSalida: ahora, actaSalida: actaSalida }
+          : recepcion ? { idRecibe: user.id, fechaRecepcion: ahora, actaEntrada: actaEntrada }
           : { idCierra: user.id, fechaCierre: ahora, motivoCierre: motivo }) }, include: detalle });
-      const vigilante = nivel1 ? { nombreVigilante: d1!.nombreVigilante.trim(), propiedadElementos: d1!.propiedadElementos } : salida ? { nombreVigilante: guardados!.nombreVigilante, propiedadElementos: guardados!.propiedadElementos } : {};
-      for (const idActivo of ids) await tx.historialActivo.create({ data: { idActivo, idUsuario: user.id, accion: `TRASLADO_${siguiente}`, codigoOperacion: actual.codigoOperacion, detalles: { idTraslado: id, idSedeOrigen: actual.idSedeOrigen, idSedeDestino: actual.idSedeDestino, motivo: motivo ?? actual.motivo, ...vigilante } } });
+      const datosHistorial = declarados ?? (salida ? guardados : null);
+      const vigilante = datosHistorial
+        ? { nombreVigilante: datosHistorial.nombreVigilante, propiedadElementos: datosHistorial.propiedadElementos }
+        : {};
+      await tx.historialActivo.createMany({
+        data: ids.map(idActivo => ({
+          idActivo, idUsuario: user.id, accion: `TRASLADO_${siguiente}`, codigoOperacion: actual.codigoOperacion,
+          detalles: {
+            idTraslado: id, idSedeOrigen: actual.idSedeOrigen, idSedeDestino: actual.idSedeDestino,
+            motivo: motivo ?? actual.motivo, ...vigilante,
+          },
+        })),
+      });
       return actualizado;
     });
     await this.notificar(traslado, `TRASLADO_${traslado.estado}`, traslado.estado === EstadoTraslado.EN_TRANSITO ? traslado.idSedeDestino : undefined, traslado.estado === EstadoTraslado.APROBADO_NIVEL_1);
@@ -171,13 +192,27 @@ export class TrasladosService {
   }
   private async notificar(traslado: { id: number; idSolicitante: number; codigoOperacion: string }, tipo: string, idSede?: number, soloAdmin = false) {
     const aviso = { tipo, titulo: 'Actualización de traslado', mensaje: `${traslado.codigoOperacion}: ${tipo}`, datos: { idTraslado: traslado.id } };
-    try {
-      await this.avisos.notificarUsuario(traslado.idSolicitante, aviso);
-      if (soloAdmin) await this.avisos.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso, { excluirUsuarioId: traslado.idSolicitante });
-      if (idSede) {
-        await this.avisos.notificarRol(RolNombre.TECNICO_II, aviso, { idSede, excluirUsuarioId: traslado.idSolicitante });
-        await this.avisos.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso, { excluirUsuarioId: traslado.idSolicitante });
+    const opciones = { excluirUsuarioId: traslado.idSolicitante };
+    const envios = [
+      { destino: `usuario ${traslado.idSolicitante}`, enviar: () => this.avisos.notificarUsuario(traslado.idSolicitante, aviso) },
+    ];
+    if (idSede) {
+      envios.push({
+        destino: `TECNICO_II sede ${idSede}`,
+        enviar: () => this.avisos.notificarRol(RolNombre.TECNICO_II, aviso, { ...opciones, idSede }),
+      });
+    }
+    if (soloAdmin || idSede) {
+      envios.push({
+        destino: 'ADMIN_ACTIVOS_TI',
+        enviar: () => this.avisos.notificarRol(RolNombre.ADMIN_ACTIVOS_TI, aviso, opciones),
+      });
+    }
+    const resultados = await Promise.allSettled(envios.map(async envio => envio.enviar()));
+    resultados.forEach((resultado, i) => {
+      if (resultado.status === 'rejected') {
+        this.logger.error(`No se pudo notificar el traslado ${traslado.id} a ${envios[i].destino}; la operación ya está confirmada.`);
       }
-    } catch { this.logger.error(`No se pudo notificar el traslado ${traslado.id}; la operación ya está confirmada.`); }
+    });
   }
 }

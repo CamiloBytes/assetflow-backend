@@ -1,3 +1,4 @@
+import { metaPaginaEnIngles, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { exigirSinTraslado } from '../permisos/inventario-acceso.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, Prisma } from '@prisma/client';
@@ -73,12 +74,12 @@ export class ActivosService {
   }
 
   async findAll(filtros?: FiltrosActivo, paginacion: { page?: number; limit?: number } = {}, scope: Prisma.ActivoWhereInput = {}) {
-    const page = Math.max(paginacion.page ?? 1, 1);
-    const limit = Math.min(Math.max(paginacion.limit ?? 10, 1), 100);
     const where: Prisma.ActivoWhereInput = { AND: [this.construirWhere(filtros), scope] };
 
-    const [activos, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: paginacion.page, limite: paginacion.limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: {
           estado: true,
@@ -90,11 +91,10 @@ export class ActivosService {
           asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
         },
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...rango,
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+    );
+    const activos = pagina.items;
 
     return {
       items: activos.map(({ asignaciones, ...activo }) => ({
@@ -105,7 +105,7 @@ export class ActivosService {
         identificadorPadre: activo.tipoActivo.identificadorPadre,
         ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
       })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 
@@ -497,10 +497,6 @@ export class ActivosService {
   }
 
   async findDisponibles(dto: AvailableAssetsDto, scope: Prisma.ActivoWhereInput = {}) {
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 10, 100);
-    const skip = (page - 1) * limit;
-
     const estadoDisponible = await this.prisma.estado.findUniqueOrThrow({
       where: { nombreEstado: EstadoActivo.DISPONIBLE },
     });
@@ -524,19 +520,19 @@ export class ActivosService {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: dto.page, limite: dto.limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: { tipoActivo: true, sede: true },
-        skip,
-        take: limit,
+        ...rango,
         orderBy: { numeroActivo: 'asc' },
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+    );
 
     return {
-      items: items.map((a) => ({
+      items: pagina.items.map((a) => ({
         id: a.id,
         numeroActivo: a.numeroActivo,
         serial: a.serial,
@@ -545,7 +541,7 @@ export class ActivosService {
         identificadorPadre: a.tipoActivo.identificadorPadre,
         sede: sedeDeActivo(a.sede),
       })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 

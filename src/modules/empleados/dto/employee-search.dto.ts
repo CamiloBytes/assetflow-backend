@@ -1,3 +1,4 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { EstadoLaboral } from '@prisma/client';
 import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
@@ -38,7 +39,7 @@ export class EmployeeSearchDto {
       'Si se envía, excluye empleados que ya tengan un activo sin devolver de esta categoría (uso: búsqueda para asignación)',
   })
   @IsOptional()
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt()
   idCategoriaActivoDisponible?: number;
 }

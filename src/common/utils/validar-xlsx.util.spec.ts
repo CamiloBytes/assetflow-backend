@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import * as XLSX from 'xlsx';
-import { limitesSubidaExcel, validarArchivoXlsx } from './validar-xlsx.util';
+import { limitesSubidaExcel, opcionesSubidaXlsx, validarArchivoXlsx } from './validar-xlsx.util';
 
 function xlsxReal(): Buffer {
   const libro = XLSX.utils.book_new();
@@ -48,5 +48,22 @@ describe('validarArchivoXlsx', () => {
 describe('limitesSubidaExcel', () => {
   it('acota archivos, campos y partes además del tamaño', () => {
     expect(limitesSubidaExcel(1024)).toEqual({ fileSize: 1024, files: 1, fields: 20, parts: 25 });
+  });
+});
+
+describe('filtro de subida de Excel', () => {
+  const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  it.each([
+    ['carga.xlsx', xlsx, false, true],
+    ['carga.xlsx', 'application/octet-stream', false, false],
+    ['historico.xlsm', 'application/octet-stream', false, false],
+    ['historico.xlsm', 'application/octet-stream', true, true],
+    ['carga.pdf', xlsx, true, false],
+  ])('aplica la política a %s (%s), histórico %s', (originalname, mimetype, historico, esperado) => {
+    const opciones = opcionesSubidaXlsx(1024, historico);
+    const aceptar = jest.fn();
+    opciones.fileFilter({}, { originalname, mimetype } as Express.Multer.File, aceptar);
+    expect(aceptar).toHaveBeenCalledWith(esperado ? null : expect.any(Error), esperado);
+    expect(opciones.limits.fileSize).toBe(1024);
   });
 });

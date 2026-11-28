@@ -1,3 +1,4 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -10,7 +11,7 @@ export class AvailableAssetsDto {
 
   @ApiPropertyOptional({ description: 'Solo activos de esta sede (id de GET /sedes)' })
   @IsOptional()
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsNumber()
   @Min(1)
   idSede?: number;

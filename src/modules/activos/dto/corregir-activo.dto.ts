@@ -1,7 +1,7 @@
-import { Transform, Type } from 'class-transformer';
+import { RecortarTexto } from '../../../common/transforms/recortar-texto.transform';
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
+import { Type } from 'class-transformer';
 import { IsInt, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
-
-const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
 /**
  * Corrección de datos de un activo ya registrado. Solo placa, serial y valor: el resto (estado,
@@ -10,14 +10,14 @@ const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ?
  */
 export class CorregirActivoDto {
   @IsOptional()
-  @Transform(recortar)
+  @RecortarTexto()
   @IsString()
   @MinLength(1)
   @MaxLength(50)
   numeroActivo?: string;
 
   @IsOptional()
-  @Transform(recortar)
+  @RecortarTexto()
   @IsString()
   @MinLength(1)
   @MaxLength(100)
@@ -34,6 +34,6 @@ export class CorregirActivoDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Type(() => Number)
+  @EnteroPositivo()
   idSede?: number;
 }

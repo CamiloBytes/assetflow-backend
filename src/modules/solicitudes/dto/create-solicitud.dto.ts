@@ -1,10 +1,10 @@
-import { Type } from 'class-transformer';
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { IsEnum, IsInt, IsString, MinLength } from 'class-validator';
 import { TipoSolicitud } from '@prisma/client';
 
 export class CreateSolicitudDto {
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idActivo: number;
 
   @IsEnum(TipoSolicitud)

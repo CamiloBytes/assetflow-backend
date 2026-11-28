@@ -1,5 +1,5 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { TipoDispositivo } from '../../../common/constants/categorias-activo.constant';
-import { Type } from 'class-transformer';
 import { IsDateString, IsInt, IsOptional, IsString, Min, IsEnum } from 'class-validator';
 
 /**
@@ -12,13 +12,13 @@ export class ImportarLoteExcelDto {
   @IsEnum(TipoDispositivo)
   tipoDispositivo?: TipoDispositivo;
 
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt()
   idProveedor: number;
 
   // Sede de TODAS las unidades del archivo (id de GET /sedes). Se elige en el formulario, no va en el Excel:
   // un archivo por sede.
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt()
   @Min(1)
   idSede: number;

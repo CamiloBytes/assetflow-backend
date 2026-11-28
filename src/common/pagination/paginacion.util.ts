@@ -51,3 +51,8 @@ export async function paginarConsulta<T>(
 export function paginarOpcional<T>(todos: T[], q?: PaginacionQuery): T[] | Pagina<T> {
   return q?.pagina !== undefined || q?.limite !== undefined ? paginarArreglo(todos, q) : todos;
 }
+
+/** Metadatos para las rutas existentes que publican la paginación en inglés. */
+export function metaPaginaEnIngles({ pagina, limite, total, totalPaginas }: MetaPagina) {
+  return { page: pagina, limit: limite, total, totalPages: totalPaginas };
+}

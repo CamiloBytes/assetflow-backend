@@ -5,6 +5,22 @@ export function limitesSubidaExcel(maxBytes: number) {
   return { fileSize: maxBytes, files: 1, fields: 20, parts: 25 };
 }
 
+export const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export function opcionesSubidaXlsx(maxBytes: number, historico = false) {
+  const extension = historico ? /\.(xlsx|xlsm)$/i : /\.xlsx$/i;
+  const mensaje = historico ? 'El archivo debe ser un Excel (.xlsx o .xlsm).' : 'El archivo debe ser un Excel (.xlsx).';
+  return {
+    limits: limitesSubidaExcel(maxBytes),
+    fileFilter: (_req: unknown, archivo: Express.Multer.File, callback: (error: Error | null, aceptar: boolean) => void) => {
+      if (!extension.test(archivo.originalname) || (!historico && archivo.mimetype !== MIME_XLSX)) {
+        return callback(new BadRequestException(mensaje), false);
+      }
+      callback(null, true);
+    },
+  };
+}
+
 const FIRMA_LOCAL_HEADER = 0x04034b50; // "PK\x03\x04"
 const FIRMA_FIN_DIRECTORIO = 0x06054b50;
 const FIRMA_ENTRADA_DIRECTORIO = 0x02014b50;

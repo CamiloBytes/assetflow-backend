@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { IsEmail, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class CreateUsuarioDto {
@@ -20,13 +20,13 @@ export class CreateUsuarioDto {
   password: string;
 
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idRol: number;
 
   // Sede principal. Obligatoria para TECNICO y TECNICO_II (lo valida el servicio según el rol);
   // las sedes de cobertura del nivel 2 se administran aparte, en Permisos.
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idSede?: number;
 }

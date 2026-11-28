@@ -33,9 +33,8 @@ import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
 import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
-import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
+import { MIME_XLSX, opcionesSubidaXlsx } from '../../common/utils/validar-xlsx.util';
 
-const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @ApiTags('Dispositivos (diademas y YubiKey)')
 @Controller({ path: 'dispositivos', version: '1' })
@@ -170,17 +169,7 @@ export class DiademasController {
   @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
-    FileInterceptor('archivo', {
-      limits: limitesSubidaExcel(30 * 1024 * 1024), // 30MB: los Excel históricos traen varias sedes
-      fileFilter: (_req, file, callback) => {
-        const extensionValida = /\.(xlsx|xlsm)$/i.test(file.originalname);
-        if (!extensionValida) {
-          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx o .xlsm).'), false);
-          return;
-        }
-        callback(null, true);
-      },
-    }),
+    FileInterceptor('archivo', opcionesSubidaXlsx(30 * 1024 * 1024, true)),
   )
   iniciarCargaHistorica(
     @UploadedFile() archivo: Express.Multer.File | undefined,
@@ -215,17 +204,7 @@ export class DiademasController {
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
-    FileInterceptor('archivo', {
-      limits: limitesSubidaExcel(5 * 1024 * 1024), // 5MB
-      fileFilter: (_req, file, callback) => {
-        const extensionValida = /\.xlsx$/i.test(file.originalname);
-        if (!extensionValida || file.mimetype !== MIME_XLSX) {
-          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx).'), false);
-          return;
-        }
-        callback(null, true);
-      },
-    }),
+    FileInterceptor('archivo', opcionesSubidaXlsx(5 * 1024 * 1024)),
   )
   importarLoteExcel(
     @UploadedFile() archivo: Express.Multer.File | undefined,

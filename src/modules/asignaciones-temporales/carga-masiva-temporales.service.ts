@@ -1,3 +1,4 @@
+import { metaPaginaEnIngles, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
@@ -417,8 +418,6 @@ export class CargaMasivaTemporalesService {
   // ---------------------------------------------------------------------------------------------
 
   async listar(dto: ListarCargasDto) {
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 10, 100);
     const where: Prisma.CargaTemporalWhereInput = {
       ...(dto.idArea ? { idArea: dto.idArea } : {}),
       ...(dto.q
@@ -431,17 +430,18 @@ export class CargaMasivaTemporalesService {
           }
         : {}),
     };
-    const [total, cargas] = await Promise.all([
-      this.prisma.cargaTemporal.count({ where }),
-      this.prisma.cargaTemporal.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: dto.page, limite: dto.limit },
+      () => this.prisma.cargaTemporal.count({ where }),
+      (rango) => this.prisma.cargaTemporal.findMany({
         where,
         orderBy: { id: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...rango,
         include: { area: true, usuario: { select: { id: true, nombre: true, email: true } } },
       }),
-    ]);
-    return { items: cargas.map((c) => this.mapearCarga(c)), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    );
+    const cargas = pagina.items;
+    return { items: cargas.map((c) => this.mapearCarga(c)), pagination: metaPaginaEnIngles(pagina) };
   }
 
   async obtener(id: number) {

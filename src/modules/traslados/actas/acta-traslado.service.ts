@@ -6,7 +6,7 @@ import { TrasladosService } from '../traslados.service';
 import { entradaProvisional } from './acta-traslado.snapshot';
 import { FirmasFijasService } from './firmas-fijas.service';
 import { definirActaTraslado, CODIGO_FORMATO } from './acta-traslado.layout';
-import type { ActaTrasladoSnapshot } from './acta-traslado.types';
+import { leerActaTraslado } from './acta-traslado.validacion';
 
 export type EtapaActa = 'SALIDA' | 'ENTRADA';
 const SIN_DATOS = 'Este traslado se registró antes del formato FA-F-22 y no conserva los datos del acta (vigilante, propiedad o elementos). No se completan de forma retroactiva.';
@@ -26,12 +26,12 @@ export class ActaTrasladoService {
     const salioYa = !!t.fechaSalida && (t.estado === EstadoTraslado.EN_TRANSITO || t.estado === EstadoTraslado.RECIBIDO);
     if (!salioYa) throw new ConflictException('Las actas estarán disponibles cuando se autorice la salida del traslado.');
 
-    const guardadaSalida = t.actaSalida as unknown as ActaTrasladoSnapshot | null;
+    const guardadaSalida = leerActaTraslado(t.actaSalida, 'SALIDA');
     const recibido = t.estado === EstadoTraslado.RECIBIDO && !!t.fechaRecepcion && !!t.actaEntrada;
-    // Entrada antes de recibir: copia de la salida con fecha/hora/vigilante en blanco. Tras recibir: la congelada.
-    const acta = salida ? guardadaSalida : recibido ? (t.actaEntrada as unknown as ActaTrasladoSnapshot) : guardadaSalida && Array.isArray(guardadaSalida.elementos) ? entradaProvisional(guardadaSalida) : null;
-    const provisional = !salida && !recibido;
-    if (!acta || !Array.isArray(acta.elementos) || !acta.elementos.length || !acta.propiedadElementos || (!provisional && !acta.nombreVigilante?.trim())) throw new ConflictException(SIN_DATOS);
+    const acta = salida ? guardadaSalida : recibido
+      ? leerActaTraslado(t.actaEntrada, 'ENTRADA')
+      : guardadaSalida && entradaProvisional(guardadaSalida);
+    if (!acta) throw new ConflictException(SIN_DATOS);
 
     const firmas = await this.firmas.cargar();
     const buffer = await this.pdf.renderizarABuffer(definirActaTraslado(acta, firmas));

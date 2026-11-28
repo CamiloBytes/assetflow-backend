@@ -20,12 +20,11 @@ import { AuthenticatedUser, CurrentUser } from '../../common/decorators/current-
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
-import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
+import { MIME_XLSX, opcionesSubidaXlsx } from '../../common/utils/validar-xlsx.util';
 import { CargaMasivaTemporalesService } from './carga-masiva-temporales.service';
 import { generarExcelErrores, generarPlantillaCargaMasiva } from './carga-masiva-excel.util';
 import { ConfirmarCargaMasivaDto, DatosGeneralesCargaDto, DescargarErroresDto, ListarCargasDto } from './dto/carga-masiva.dto';
 
-const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const ROLES_OPERATIVOS = [RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI] as const;
 
 @ApiTags('Asignaciones temporales - carga masiva')
@@ -52,16 +51,7 @@ export class AsignacionesTemporalesController {
   @ApiOperation({ summary: 'Valida el Excel completo y devuelve la previsualización (no guarda nada)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
-    FileInterceptor('archivo', {
-      limits: limitesSubidaExcel(5 * 1024 * 1024),
-      fileFilter: (_req, file, callback) => {
-        if (!/\.xlsx$/i.test(file.originalname) || file.mimetype !== MIME_XLSX) {
-          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx).'), false);
-          return;
-        }
-        callback(null, true);
-      },
-    }),
+    FileInterceptor('archivo', opcionesSubidaXlsx(5 * 1024 * 1024)),
   )
   validar(@UploadedFile() archivo: Express.Multer.File | undefined, @Body() dto: DatosGeneralesCargaDto, @CurrentUser() user: AuthenticatedUser) {
     if (!archivo) throw new BadRequestException('Debes adjuntar el archivo Excel en el campo "archivo".');

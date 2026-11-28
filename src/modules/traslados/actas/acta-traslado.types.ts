@@ -1,19 +1,19 @@
-export interface SedeActa { id: number; codigo: string; nombre: string; ciudad: string | null }
+export type SedeActa = { id: number; codigo: string; nombre: string; ciudad: string | null };
 
-export interface ElementoActa {
+export type ElementoActa = {
   descripcion: string | null;
   modelo: string | null;
   marca: string | null;
   serial: string | null;
   placa: string;
-}
+};
 
 /**
  * Instantánea documental de un paso del traslado (columnas JSON `acta_salida` / `acta_entrada`).
  * Se escribe una sola vez, en la transacción del paso. `elementos` / `propiedadElementos` pueden
  * faltar solo en traslados anteriores a este formato: ahí la descarga responde 409.
  */
-export interface ActaTrasladoSnapshot {
+export type ActaTrasladoSnapshot = {
   version: 1;
   etapa: 'SALIDA' | 'ENTRADA';
   sedeOrigen: SedeActa;
@@ -30,4 +30,4 @@ export interface ActaTrasladoSnapshot {
   elementos: ElementoActa[] | null;
   /** Solo en la salida: vigilante de la sede destino declarado de antemano; sale impreso en la entrada provisional. */
   vigilanteEntradaPrevisto?: string | null;
-}
+};

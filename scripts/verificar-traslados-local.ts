@@ -97,6 +97,9 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   assert.equal((await request(`/activos?q=${tag}`, t1)).pagination.total, 1);
   assert.equal((await request(`/activos?q=${tag}&sinSede=true`, t1)).pagination.total, 0);
   assert.equal((await request(`/activos?q=${tag}`, aa)).pagination.total, 4);
+  const disponibles = await request(`/activos/disponibles?q=${tag}&page=2&limit=1`, t2);
+  assert.deepEqual(disponibles.pagination, { page: 2, limit: 1, total: 2, totalPages: 2 });
+  assert.equal(disponibles.items.length, 1);
   assert.equal((await request(`/estadisticas/inventario?idCategoriaActivo=${categoria}`, t1)).total, 1);
   assert.equal((await request(`/estadisticas/inventario?idCategoriaActivo=${categoria}`, t2)).total, 2);
   assert.equal((await request(`/estadisticas/dashboard?idCategoriaActivo=${categoria}`, t1)).inventario.total, 1);

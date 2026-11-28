@@ -1,12 +1,14 @@
 # Contexto del Proyecto — AQI AssesFlow Backend
 
+Antes de editar, consulta la [guía de reutilización del backend](docs/guia-reutilizacion-backend.md).
+
 ## Qué es
 
 Backend NestJS para gestión de activos TI (diademas, licencias, empleados, actas con firmas digitales). API REST con autenticación cookie-based JWT, Prisma ORM, PostgreSQL.
 
 ## Stack
 
-- **Framework:** NestJS 10
+- **Framework:** NestJS 11
 - **ORM:** Prisma 5.22
 - **DB:** PostgreSQL 14+
 - **Node:** 24.22.0 (declarado en `engines`; imagen `node:24.22.0-bookworm-slim`). El proceso en Docker
@@ -39,12 +41,9 @@ Los cambios de permisos quedan en el log con el id de quien los hizo.
 
 ## Sedes de los activos
 
-Todo activo (diadema, CPU, monitor; no las licencias) pertenece a una sede del catálogo `sedes` (`77-1`,
-`77-2`, `TOBERIN`) mediante `Activo.idSede`, porque cada sede maneja su propio stock y será la base del futuro
-traslado. La sede se elige de una lista (`GET /sedes`), nunca se escribe como texto: toda alta (individual,
-lote, Excel, carga histórica genérica) exige `idSede`; la carga histórica de diademas la resuelve desde el texto
-de su Excel por alias. La columna es nullable solo por los activos anteriores a la regla; cambiar la sede de un
-activo que ya tiene una **no** se puede por la corrección (`PATCH`): eso es el traslado, aún sin implementar.
+El stock se organiza por `Activo.idSede`. Las altas seleccionan la sede del catálogo `GET /sedes` y la carga histórica de diademas puede resolverla por alias. Los registros anteriores a la regla pueden tener la sede vacía.
+
+Los cambios de sede de activos existentes se tramitan por traslados. El técnico solicita, el técnico nivel 2 del origen da la primera aprobación, el administrador de activos TI autoriza la salida y la recepción confirma el cambio a la sede destino. Consulta el [contrato de traslados y sedes](docs/frontend-traslados-sedes.md) para permisos, estados y actas FA-F-22.
 
 ## Seguridad transversal
 
