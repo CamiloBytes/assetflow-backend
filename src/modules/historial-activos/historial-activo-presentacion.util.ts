@@ -9,6 +9,8 @@
 type Detalles = Record<string, unknown>;
 
 const ETIQUETAS_ESTADO: Record<string, string> = {
+  RESERVADO_TRASLADO: 'Reservado para traslado',
+  EN_TRANSITO: 'En tránsito',
   DISPONIBLE: 'Disponible',
   ASIGNADO: 'Asignado',
   EN_GARANTIA: 'En garantía',

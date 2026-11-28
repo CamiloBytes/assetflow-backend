@@ -53,6 +53,12 @@ export class PermisosController {
     return { permisos: this.permisosService.delUsuario(user.rol, user.id) };
   }
 
+  /** Solo consulta la identidad autenticada; no acepta IDs enviados por el cliente. */
+  @Get('mias/sedes')
+  misSedes(@CurrentUser() user: AuthenticatedUser) {
+    return this.sedesAcceso.obtener(user.id);
+  }
+
   @Roles(RolNombre.ADMIN_SISTEMA)
   @Get()
   configuracion() {

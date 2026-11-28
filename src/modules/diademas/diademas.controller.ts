@@ -1,3 +1,4 @@
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { Throttle } from '@nestjs/throttler';
 import {
   BadRequestException,
@@ -32,9 +33,8 @@ import { CreateLoteDiademasDto } from './dto/create-lote-diademas.dto';
 import { IniciarCargaHistoricaDto } from './dto/iniciar-carga-historica.dto';
 import { ImportarLoteExcelDto } from './dto/importar-lote-excel.dto';
 import { ReaparicionDiademaDto } from './dto/reaparicion-diadema.dto';
-import { limitesSubidaExcel } from '../../common/utils/validar-xlsx.util';
+import { MIME_XLSX, opcionesSubidaXlsx } from '../../common/utils/validar-xlsx.util';
 
-const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @ApiTags('Dispositivos (diademas y YubiKey)')
 @Controller({ path: 'dispositivos', version: '1' })
@@ -42,6 +42,7 @@ export class DiademasController {
   constructor(
     private readonly diademasService: DiademasService,
     private readonly cargaHistoricaService: CargaHistoricaService,
+    private readonly acceso: InventarioAccesoService,
   ) {}
 
   @Get()
@@ -55,7 +56,7 @@ export class DiademasController {
   @ApiQuery({ name: 'idArea', required: false, type: Number, description: 'Solo unidades cuyo custodio ACTUAL pertenece a esta campaña/área (id de GET /areas)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  findAll(
+  async findAll(
     @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
@@ -65,6 +66,7 @@ export class DiademasController {
     @Query('sinSede') sinSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.diademasService.findAll({
       tipoDispositivo,
@@ -76,7 +78,7 @@ export class DiademasController {
       sinSede: sinSede === 'true' ? true : undefined,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
-    });
+    }, await this.acceso.filtro(user!));
   }
 
   @Get('disponibles')
@@ -86,7 +88,7 @@ export class DiademasController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
-  findDisponibles(
+  async findDisponibles(
     @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('q') q?: string,
     @Query('idSede') idSede?: string,
@@ -101,14 +103,15 @@ export class DiademasController {
       idSede ? Number(idSede) || undefined : undefined,
       tipoDispositivo,
       user?.id,
+      await this.acceso.filtro(user!),
     );
   }
 
   @Get('estadisticas')
   @ApiOperation({ summary: 'Estadísticas de diademas' })
   @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
-  estadisticas(@Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo) {
-    return this.diademasService.estadisticas(tipoDispositivo);
+  async estadisticas(@Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo, @CurrentUser() user?: AuthenticatedUser) {
+    return this.diademasService.estadisticas(tipoDispositivo, await this.acceso.filtro(user!));
   }
 
   // Debe ir ANTES de ":id" para evitar conflicto de ruta.
@@ -124,8 +127,8 @@ export class DiademasController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Obtener diadema por ID' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.diademasService.findOne(id);
+  async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.findOne(id, await this.acceso.filtro(user));
   }
 
   // --- Alta de diademas (antes vivía en /activos; ver diademas.service.ts) ---
@@ -166,17 +169,7 @@ export class DiademasController {
   @ApiOperation({ summary: 'Iniciar la carga histórica de diademas desde un Excel (async, devuelve el id para polling)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
-    FileInterceptor('archivo', {
-      limits: limitesSubidaExcel(30 * 1024 * 1024), // 30MB: los Excel históricos traen varias sedes
-      fileFilter: (_req, file, callback) => {
-        const extensionValida = /\.(xlsx|xlsm)$/i.test(file.originalname);
-        if (!extensionValida) {
-          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx o .xlsm).'), false);
-          return;
-        }
-        callback(null, true);
-      },
-    }),
+    FileInterceptor('archivo', opcionesSubidaXlsx(30 * 1024 * 1024, true)),
   )
   iniciarCargaHistorica(
     @UploadedFile() archivo: Express.Multer.File | undefined,
@@ -211,17 +204,7 @@ export class DiademasController {
   @ApiOperation({ summary: 'Carga masiva de diademas nuevas desde un Excel (crea el lote automáticamente)' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
-    FileInterceptor('archivo', {
-      limits: limitesSubidaExcel(5 * 1024 * 1024), // 5MB
-      fileFilter: (_req, file, callback) => {
-        const extensionValida = /\.xlsx$/i.test(file.originalname);
-        if (!extensionValida || file.mimetype !== MIME_XLSX) {
-          callback(new BadRequestException('El archivo debe ser un Excel (.xlsx).'), false);
-          return;
-        }
-        callback(null, true);
-      },
-    }),
+    FileInterceptor('archivo', opcionesSubidaXlsx(5 * 1024 * 1024)),
   )
   importarLoteExcel(
     @UploadedFile() archivo: Express.Multer.File | undefined,

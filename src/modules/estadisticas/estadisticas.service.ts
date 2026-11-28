@@ -47,6 +47,8 @@ export class EstadisticasService {
         periodo: { desde: fechaISO(desde), hasta: fechaISO(hasta) },
         inventario: {
           total: inventario.total,
+          reservadosTraslado: enEstado(EstadoActivo.RESERVADO_TRASLADO),
+          enTransito: enEstado(EstadoActivo.EN_TRANSITO),
           disponibles: enEstado(EstadoActivo.DISPONIBLE),
           asignados: enEstado(EstadoActivo.ASIGNADO),
           enGarantia: enEstado(EstadoActivo.EN_GARANTIA),
@@ -88,7 +90,7 @@ export class EstadisticasService {
   // ─── INVENTARIO ──────────────────────────────────────────────
 
   async inventario(filtros: FiltrosEstadisticasDto) {
-    const where: Prisma.ActivoWhereInput = {};
+    const where: Prisma.ActivoWhereInput = filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {};
     if (filtros.idCategoriaActivo) where.idCategoriaActivo = filtros.idCategoriaActivo;
     if (filtros.idTipoActivo) where.idTipoActivo = filtros.idTipoActivo;
     if (filtros.idSede) where.idSede = filtros.idSede;
@@ -140,7 +142,7 @@ export class EstadisticasService {
 
   async solicitudes(filtros: FiltrosEstadisticasDto) {
     const { desde, hasta } = resolverPeriodo(filtros);
-    const whereBase: Prisma.SolicitudWhereInput = { fechaSolicitud: { gte: desde, lte: hasta } };
+    const whereBase: Prisma.SolicitudWhereInput = { ...(filtros.scopeActivo ? { activo: filtros.scopeActivo } : {}), fechaSolicitud: { gte: desde, lte: hasta } };
 
     const [todas, pendientes, descuentosAprobados] = await Promise.all([
       this.prisma.solicitud.findMany({
@@ -215,7 +217,7 @@ export class EstadisticasService {
    */
   private async filtroActivo(filtros: FiltrosEstadisticasDto): Promise<Prisma.ActivoWhereInput | undefined> {
     if (filtros.idSede) await this.sedeFiltro.textos(filtros.idSede); // 404 si la sede no existe
-    const where: Prisma.ActivoWhereInput = {};
+    const where: Prisma.ActivoWhereInput = filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {};
     if (filtros.idSede) where.idSede = filtros.idSede;
     if (filtros.idCategoriaActivo) where.idCategoriaActivo = filtros.idCategoriaActivo;
     if (filtros.idTipoActivo) where.idTipoActivo = filtros.idTipoActivo;
@@ -349,7 +351,7 @@ export class EstadisticasService {
   async garantias(filtros: FiltrosEstadisticasDto) {
     const ahora = new Date();
     const enDias = (dias: number) => new Date(ahora.getTime() + dias * DIA_MS);
-    const whereBase: Prisma.ActivoWhereInput = {};
+    const whereBase: Prisma.ActivoWhereInput = filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {};
     if (filtros.idCategoriaActivo) whereBase.idCategoriaActivo = filtros.idCategoriaActivo;
     if (filtros.idTipoActivo) whereBase.idTipoActivo = filtros.idTipoActivo;
     if (filtros.idSede) whereBase.idSede = filtros.idSede;

@@ -14,6 +14,7 @@ const IGNORADOS = new Set(['auth', 'health', 'profile', 'notificaciones', 'reser
  * estadísticas.
  */
 const RELACIONADOS: Record<string, string[]> = {
+  traslados: ['dispositivos', 'activos', 'historial-activos', 'estadisticas', 'sedes'],
   asignaciones: ['dispositivos', 'activos', 'empleados', 'actas', 'solicitudes', 'historial-activos', 'estadisticas', 'sedes'],
   'asignaciones-temporales': ['asignaciones', 'dispositivos', 'activos', 'empleados', 'actas', 'historial-activos', 'estadisticas', 'sedes'],
   dispositivos: ['activos', 'historial-activos', 'estadisticas', 'sedes', 'lotes-compras'],
@@ -24,8 +25,8 @@ const RELACIONADOS: Record<string, string[]> = {
   'casos-unidad-ajena': ['dispositivos', 'activos', 'asignaciones'],
   'identificaciones-pendientes': ['dispositivos', 'activos', 'asignaciones'],
   'lotes-compras': ['activos', 'dispositivos', 'estadisticas'],
-  usuarios: ['roles', 'permisos'],
-  permisos: ['roles', 'usuarios'],
+  usuarios: ['roles', 'permisos', 'activos', 'dispositivos', 'estadisticas'],
+  permisos: ['roles', 'usuarios', 'activos', 'dispositivos', 'estadisticas'],
 };
 
 /** Extrae el recurso de "/api/v1/<recurso>/...": es lo que el frontend ya conoce como ruta base. */

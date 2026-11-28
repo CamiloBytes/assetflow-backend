@@ -1,3 +1,4 @@
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { Type } from 'class-transformer';
 import { IsDateString, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
@@ -6,22 +7,22 @@ export class CreateActivoDto {
   numeroActivo: string;
 
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idCategoriaActivo: number;
 
   @IsOptional()
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idLoteCompra?: number;
 
   @IsInt()
-  @Type(() => Number)
+  @EnteroPositivo()
   idTipoActivo: number;
 
   // Sede donde queda el activo (id de GET /sedes: 77-1, 77-2 o TOBERIN). Se elige de la lista.
   @IsInt()
   @Min(1)
-  @Type(() => Number)
+  @EnteroPositivo()
   idSede: number;
 
   @IsOptional()

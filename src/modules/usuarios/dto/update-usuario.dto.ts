@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { IsEmail, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class UpdateUsuarioDto {
@@ -16,13 +16,13 @@ export class UpdateUsuarioDto {
   documento?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt()
   idRol?: number;
 
   // Traslado de sede principal (solo TECNICO / TECNICO_II).
   @IsOptional()
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt()
   idSede?: number;
 }

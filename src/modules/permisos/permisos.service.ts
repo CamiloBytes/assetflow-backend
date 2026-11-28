@@ -23,7 +23,7 @@ export class PermisosService implements OnModuleInit {
    * creada; no cuenta como "ya configurada", o los roles quedarían sin ningún permiso por defecto.
    */
   private async sembrarSiVacia() {
-    const configuradas = await this.prisma.rolPermiso.count({ where: { capacidad: { not: 'ACTIVOS_EDITAR' } } });
+    const configuradas = await this.prisma.rolPermiso.count({ where: { capacidad: { notIn: ['ACTIVOS_EDITAR', 'TRASLADOS_CREAR', 'TRASLADOS_VERIFICAR', 'TRASLADOS_CANCELAR'] } } });
     if (configuradas > 0) return;
     const roles = await this.prisma.rol.findMany();
     const idPorNombre = new Map(roles.map((r) => [r.nombre as string, r.id]));

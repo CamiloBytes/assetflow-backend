@@ -1,3 +1,5 @@
+import { metaPaginaEnIngles, paginarConsulta } from '../../common/pagination/paginacion.util';
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { EstadoActivo, EstadoAsignacion, EstadoLaboral, Prisma, TipoActivoActa, TipoAsignacion, TipoMovimiento, TipoOperacionActa } from '@prisma/client';
@@ -29,16 +31,18 @@ export class CargaMasivaTemporalesService {
     private readonly actasGeneradorService: ActasGeneradorService,
     private readonly firmaService: FirmaService,
     private readonly reservas: ReservasActivoService,
+    private readonly acceso?: InventarioAccesoService,
   ) {}
 
   // ---------------------------------------------------------------------------------------------
   // Paso 3 — Validación (no escribe nada)
   // ---------------------------------------------------------------------------------------------
 
-  async validar(buffer: Buffer, datos: DatosGeneralesCargaDto, nombreArchivo?: string) {
+  async validar(buffer: Buffer, datos: DatosGeneralesCargaDto, nombreArchivo?: string, usuarioId?: number) {
     const area = await this.obtenerCampana(this.prisma, datos.idArea);
     const filasExcel = leerFilasCargaMasiva(buffer);
-    const filas = await this.evaluarFilas(this.prisma, filasExcel);
+    const scope = this.acceso && usuarioId ? await this.acceso.filtro(await this.acceso.usuario(usuarioId), true) : undefined;
+    const filas = await this.evaluarFilas(this.prisma, filasExcel, scope);
     const conErrores = filas.filter((f) => f.estado === 'ERROR').length;
 
     return {
@@ -56,7 +60,7 @@ export class CargaMasivaTemporalesService {
    * sin importar cuántas filas haya. Se usa tanto en la previsualización como, dentro de la
    * transacción, para revalidar antes de escribir (no se confía en lo que mandó el cliente).
    */
-  async evaluarFilas(db: Prisma.TransactionClient, entrada: FilaEntrada[]): Promise<FilaEvaluada[]> {
+  async evaluarFilas(db: Prisma.TransactionClient, entrada: FilaEntrada[], scope?: Prisma.ActivoWhereInput): Promise<FilaEvaluada[]> {
     const filas: FilaEvaluada[] = entrada.map((f) => ({
       fila: f.fila,
       documento: normalizarDocumento(f.documento),
@@ -76,7 +80,7 @@ export class CargaMasivaTemporalesService {
     const [activos, empleados] = await Promise.all([
       placas.length
         ? db.activo.findMany({
-            where: { numeroActivo: { in: placas } },
+            where: { numeroActivo: { in: placas }, ...(scope ? { AND: [scope] } : {}) },
             select: {
               id: true,
               numeroActivo: true,
@@ -181,7 +185,8 @@ export class CargaMasivaTemporalesService {
           await tx.$queryRaw`SELECT id FROM activos WHERE numero_activo = ANY(${placas}::text[]) ORDER BY id FOR UPDATE`;
 
           // 3) Revalida con los datos reales y ya bloqueados; todo o nada.
-          const filas = await this.evaluarFilas(tx, entrada);
+          const scope = this.acceso ? await this.acceso.filtro(await this.acceso.usuario(usuarioId, tx), true) : undefined;
+          const filas = await this.evaluarFilas(tx, entrada, scope);
           const invalidas = filas.filter((f) => f.estado === 'ERROR');
           if (invalidas.length) {
             throw new BadRequestException({
@@ -277,7 +282,7 @@ export class CargaMasivaTemporalesService {
           }
 
           const actualizados = await tx.activo.updateMany({
-            where: { id: { in: filas.map((f) => f.idActivo!) }, idEstado: estadoDisponible.id },
+            where: { id: { in: filas.map((f) => f.idActivo!) }, idEstado: estadoDisponible.id, ...(scope ? { AND: [scope] } : {}) },
             data: { idEstado: estadoAsignado.id },
           });
           if (actualizados.count !== filas.length) {
@@ -413,8 +418,6 @@ export class CargaMasivaTemporalesService {
   // ---------------------------------------------------------------------------------------------
 
   async listar(dto: ListarCargasDto) {
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 10, 100);
     const where: Prisma.CargaTemporalWhereInput = {
       ...(dto.idArea ? { idArea: dto.idArea } : {}),
       ...(dto.q
@@ -427,17 +430,18 @@ export class CargaMasivaTemporalesService {
           }
         : {}),
     };
-    const [total, cargas] = await Promise.all([
-      this.prisma.cargaTemporal.count({ where }),
-      this.prisma.cargaTemporal.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: dto.page, limite: dto.limit },
+      () => this.prisma.cargaTemporal.count({ where }),
+      (rango) => this.prisma.cargaTemporal.findMany({
         where,
         orderBy: { id: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...rango,
         include: { area: true, usuario: { select: { id: true, nombre: true, email: true } } },
       }),
-    ]);
-    return { items: cargas.map((c) => this.mapearCarga(c)), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    );
+    const cargas = pagina.items;
+    return { items: cargas.map((c) => this.mapearCarga(c)), pagination: metaPaginaEnIngles(pagina) };
   }
 
   async obtener(id: number) {

@@ -119,7 +119,7 @@ describe('PermisosService (siembra inicial)', () => {
   it('siembra aunque la tabla solo tenga la fila ACTIVOS_EDITAR que deja la migración', async () => {
     const { svc, db, createMany } = montar(0);
     await svc.onModuleInit();
-    expect(db.rolPermiso.count).toHaveBeenCalledWith({ where: { capacidad: { not: 'ACTIVOS_EDITAR' } } });
+    expect(db.rolPermiso.count).toHaveBeenCalledWith({ where: { capacidad: { notIn: ['ACTIVOS_EDITAR', 'TRASLADOS_CREAR', 'TRASLADOS_VERIFICAR', 'TRASLADOS_CANCELAR'] } } });
     expect(createMany).toHaveBeenCalled();
   });
 

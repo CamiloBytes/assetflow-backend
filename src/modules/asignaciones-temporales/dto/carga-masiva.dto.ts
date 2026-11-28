@@ -1,5 +1,7 @@
+import { RecortarTexto } from '../../../common/transforms/recortar-texto.transform';
+import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -16,25 +18,23 @@ import {
 
 export const MAX_FILAS_CARGA_MASIVA = 200;
 
-const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
-
 /** Datos generales de la carga (paso 1). Se usan tal cual en validar (multipart) y en confirmar. */
 export class DatosGeneralesCargaDto {
   @ApiProperty({ description: 'Id de la campaña (Area)' })
-  @Type(() => Number)
+  @EnteroPositivo()
   @IsInt({ message: 'idArea debe ser un entero' })
   @IsPositive({ message: 'idArea debe ser positivo' })
   idArea!: number;
 
   @ApiProperty({ example: '987654321' })
-  @Transform(recortar)
+  @RecortarTexto()
   @IsString()
   @IsNotEmpty({ message: 'La cédula del formador es obligatoria' })
   @Matches(/^[0-9A-Za-z.-]{5,20}$/, { message: 'La cédula del formador no es válida' })
   cedulaFormador!: string;
 
   @ApiProperty({ example: 'Carlos Rodríguez' })
-  @Transform(recortar)
+  @RecortarTexto()
   @IsString()
   @IsNotEmpty({ message: 'El nombre del formador es obligatorio' })
   @MaxLength(150)
@@ -64,7 +64,7 @@ export class ConfirmarCargaMasivaDto extends DatosGeneralesCargaDto {
   filas!: FilaCargaDto[];
 
   @ApiProperty({ description: 'Sede para el consecutivo del acta (igual que en la asignación individual)' })
-  @Transform(recortar)
+  @RecortarTexto()
   @IsString()
   @IsNotEmpty({ message: 'La sede es obligatoria' })
   @MaxLength(60)
@@ -104,6 +104,6 @@ export class DescargarErroresDto {
 export class ListarCargasDto {
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @IsPositive() page?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
-  @ApiPropertyOptional({ description: 'Filtra por campaña (Area)' }) @IsOptional() @Type(() => Number) @IsInt() @IsPositive() idArea?: number;
+  @ApiPropertyOptional({ description: 'Filtra por campaña (Area)' }) @IsOptional() @EnteroPositivo() @IsInt() @IsPositive() idArea?: number;
   @ApiPropertyOptional({ description: 'Busca por código TMP, nombre o cédula del formador' }) @IsOptional() @IsString() @MaxLength(100) q?: string;
 }

@@ -1,3 +1,4 @@
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { EstadoActivo } from '@prisma/client';
@@ -20,41 +21,51 @@ export class ReservasActivoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: NotificacionesGateway,
+    private readonly acceso?: InventarioAccesoService,
   ) {}
 
   /**
-   * Reserva (o renueva, si ya es del mismo usuario) el activo. Atómico sin transacción:
+   * Reserva (o renueva, si ya es del mismo usuario) el activo. En HTTP se bloquea el activo y
+   * se verifica la sede dentro de la transacción, compartiendo exclusión con traslados:
    * 1) updateMany sobre una reserva vencida o propia; 2) si no había fila, create — el índice único de
    * idActivo hace que, ante dos solicitudes simultáneas, solo una gane y la otra reciba P2002.
    */
   async reservar(idActivo: number, idUsuario: number) {
-    const activo = await this.prisma.activo.findUnique({
-      where: { id: idActivo },
-      include: { estado: true },
-    });
-    if (!activo) throw new NotFoundException('Activo no encontrado');
-    if (activo.estado.nombreEstado !== EstadoActivo.DISPONIBLE) {
-      throw new ConflictException('El activo ya no está disponible para asignación');
-    }
-
-    const ahora = new Date();
-    const expiraEn = new Date(ahora.getTime() + RESERVA_TTL_MS);
-
-    const actualizadas = await this.prisma.reservaActivo.updateMany({
-      where: { idActivo, OR: [{ idUsuario }, { expiraEn: { lt: ahora } }] },
-      data: { idUsuario, expiraEn },
-    });
-    if (actualizadas.count === 0) {
-      try {
-        await this.prisma.reservaActivo.create({ data: { idActivo, idUsuario, expiraEn } });
-      } catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-          await this.lanzarOcupado(idActivo);
-        }
-        throw error;
+    const operacion = async (tx: Cliente) => {
+      if (this.acceso) {
+        await tx.$queryRaw`SELECT id FROM activos WHERE id = ${idActivo} FOR UPDATE`;
+        await this.acceso.exigir(await this.acceso.usuario(idUsuario, tx), idActivo, true, tx);
       }
-    }
+      const activo = await tx.activo.findUnique({
+        where: { id: idActivo },
+        include: { estado: true },
+      });
+      if (!activo) throw new NotFoundException('Activo no encontrado');
+      if (activo.estado.nombreEstado !== EstadoActivo.DISPONIBLE) {
+        throw new ConflictException('El activo ya no está disponible para asignación');
+      }
 
+      const ahora = new Date();
+      const expiraEn = new Date(ahora.getTime() + RESERVA_TTL_MS);
+
+      const actualizadas = await tx.reservaActivo.updateMany({
+        where: { idActivo, OR: [{ idUsuario }, { expiraEn: { lt: ahora } }] },
+        data: { idUsuario, expiraEn },
+      });
+      if (actualizadas.count === 0) {
+        try {
+          await tx.reservaActivo.create({ data: { idActivo, idUsuario, expiraEn } });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            await this.lanzarOcupado(idActivo);
+          }
+          throw error;
+        }
+      }
+
+      return expiraEn;
+    };
+    const expiraEn = this.acceso ? await this.prisma.$transaction(tx => operacion(tx)) : await operacion(this.prisma);
     const usuario = await this.prisma.usuarioSistema.findUnique({ where: { id: idUsuario }, select: { nombre: true, email: true } });
     this.emitir({ idActivo, accion: 'RESERVADA', idUsuario, reservadoPor: usuario?.nombre ?? usuario?.email, expiraEn });
 
@@ -63,6 +74,7 @@ export class ReservasActivoService {
 
   /** Libera la reserva solo si es del usuario (no pisa la de otro). Idempotente. */
   async liberar(idActivo: number, idUsuario: number) {
+    if (this.acceso) await this.acceso.exigir(await this.acceso.usuario(idUsuario), idActivo, true);
     const { count } = await this.prisma.reservaActivo.deleteMany({ where: { idActivo, idUsuario } });
     if (count > 0) this.emitir({ idActivo, accion: 'LIBERADA' });
     return { idActivo, liberado: true };
@@ -87,7 +99,7 @@ export class ReservasActivoService {
   /** Tiempo real es un extra: si el socket falla, la operación (ya hecha) no debe fallar. */
   private emitir(evento: EventoDisponibilidad) {
     try {
-      this.gateway.emitirDisponibilidad(evento);
+      void Promise.resolve(this.gateway.emitirDisponibilidad(evento)).catch(() => { /* polling conserva consistencia */ });
     } catch {
       /* el frontend igual refresca por polling */
     }

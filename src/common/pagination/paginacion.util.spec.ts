@@ -1,4 +1,4 @@
-import { armarPagina, paginarArreglo, paginarConsulta, paginarOpcional, resolverPaginacion } from './paginacion.util';
+import { armarPagina, metaPaginaEnIngles, paginarArreglo, paginarConsulta, paginarOpcional, resolverPaginacion } from './paginacion.util';
 
 describe('paginacion', () => {
   it('usa 10 por página y página 1 por defecto', () => {
@@ -28,6 +28,7 @@ describe('paginacion', () => {
     const r = await paginarConsulta({ pagina: 2, limite: 5 }, contar, traer);
     expect(traer).toHaveBeenCalledWith({ skip: 5, take: 5 });
     expect(r).toEqual({ items: ['x', 'y'], total: 25, pagina: 2, limite: 5, totalPaginas: 5 });
+    expect(metaPaginaEnIngles(r)).toEqual({ page: 2, limit: 5, total: 25, totalPages: 5 });
   });
 
   it('paginarOpcional devuelve todo sin parámetros y pagina si se piden', () => {

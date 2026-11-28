@@ -111,6 +111,8 @@ propio código desplegado). El backend valida esto al arrancar: `StorageService.
 intenta crear y escribir un archivo de prueba en `ACTAS_STORAGE_PATH` y **el proceso no arranca**
 si no puede — es preferible fallar al iniciar que fallar silenciosamente al generar la primera acta.
 
+**Firmas fijas de traslados (FA-F-22):** el backend crea `<ACTAS_STORAGE_PATH>/firmas/traslados/fijas/`. Hay que copiar ahí `autorizador.png` y `autorizado.png` (ver el `LEEME.txt` de la carpeta). Sin ellas, la descarga de actas de traslado responde 409; no afecta a ninguna otra operación. Son datos privados: no se versionan.
+
 ---
 
 ## 5. Variables de entorno

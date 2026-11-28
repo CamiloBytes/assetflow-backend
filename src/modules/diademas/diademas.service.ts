@@ -1,3 +1,4 @@
+import { metaPaginaEnIngles, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
 import { RolNombre } from '../../common/enums/rol.enum';
@@ -228,10 +229,7 @@ export class DiademasService {
     sinSede?: boolean;
     page?: number;
     limit?: number;
-  }) {
-    const page = filtros?.page ?? 1;
-    const limit = Math.min(filtros?.limit ?? 10, 100);
-    const skip = (page - 1) * limit;
+  }, scope: Prisma.ActivoWhereInput = {}) {
 
     // `marca`/`modelo` explícitos narrowean (AND) contra el tipo de activo; `q` es una
     // búsqueda libre que debe dar match si CUALQUIERA de los campos coincide (OR), nunca
@@ -247,6 +245,7 @@ export class DiademasService {
     };
 
     const where: Prisma.ActivoWhereInput = {
+      AND: [scope],
       idCategoriaActivo: await this.idCategoria(filtros?.tipoDispositivo ?? TipoDispositivo.DIADEMA),
       ...(filtros?.estado ? { estado: { nombreEstado: filtros.estado } } : {}),
       ...(filtros?.idTipoActivo ? { idTipoActivo: filtros.idTipoActivo } : {}),
@@ -288,8 +287,10 @@ export class DiademasService {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: filtros?.page, limite: filtros?.limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: {
           estado: true,
@@ -301,12 +302,11 @@ export class DiademasService {
           // la más reciente por si acaso — nunca un registro histórico ya devuelto.
           asignaciones: { where: { fechaDevolucion: null }, include: { empleado: { include: { area: true } } }, orderBy: { fechaAsignacion: 'desc' }, take: 1 },
         },
-        skip,
-        take: limit,
+        ...rango,
         orderBy: { numeroActivo: 'asc' },
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+    );
+    const items = pagina.items;
 
     return {
       items: items.map((a) => ({
@@ -329,13 +329,13 @@ export class DiademasService {
         valorActivo: a.valorActivo,
         fechaIngreso: a.fechaIngreso,
       })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, scope?: Prisma.ActivoWhereInput) {
     const activo = await this.prisma.activo.findFirst({
-      where: { id, categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
+      where: { id, ...(scope ? { AND: [scope] } : {}), categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
       include: {
         estado: true,
         tipoActivo: true,
@@ -365,9 +365,9 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA, idUsuario?: number) {
-    const skip = (page - 1) * limit;
+  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA, idUsuario?: number, scope: Prisma.ActivoWhereInput = {}) {
     const where: Prisma.ActivoWhereInput = {
+      AND: [scope],
       idCategoriaActivo: await this.idCategoria(tipoDispositivo),
       estado: { nombreEstado: EstadoActivo.DISPONIBLE },
       ...(idSede ? { idSede } : {}),
@@ -383,16 +383,19 @@ export class DiademasService {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: page, limite: limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: { tipoActivo: true, sede: true, reserva: { include: { usuario: { select: { id: true, nombre: true, email: true } } } } },
-        skip,
-        take: limit,
+        ...rango,
         orderBy: { numeroActivo: 'asc' },
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+      10,
+      Number.MAX_SAFE_INTEGER,
+    );
+    const items = pagina.items;
 
     const ahora = new Date();
     return {
@@ -415,23 +418,27 @@ export class DiademasService {
             : null,
         };
       }),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 
-  async estadisticas(tipoDispositivo = TipoDispositivo.DIADEMA) {
+  async estadisticas(tipoDispositivo = TipoDispositivo.DIADEMA, scope: Prisma.ActivoWhereInput = {}) {
     const idCategoriaActivo = await this.idCategoria(tipoDispositivo);
-    const [total, disponibles, asignados, enGarantia, dadosDeBaja, valorTotal] = await Promise.all([
-      this.prisma.activo.count({ where: { idCategoriaActivo } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
-      this.prisma.activo.aggregate({ where: { idCategoriaActivo }, _sum: { valorActivo: true } }),
+    const [total, disponibles, asignados, enGarantia, dadosDeBaja, valorTotal, reservadosTraslado, enTransito] = await Promise.all([
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
+      this.prisma.activo.aggregate({ where: { AND: [scope], idCategoriaActivo }, _sum: { valorActivo: true } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.RESERVADO_TRASLADO } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_TRANSITO } } }),
     ]);
 
     return {
       total,
+      reservadosTraslado,
+      enTransito,
       disponibles,
       asignados,
       enGarantia,

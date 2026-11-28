@@ -1,3 +1,5 @@
+import { metaPaginaEnIngles, paginarConsulta } from '../../common/pagination/paginacion.util';
+import { exigirSinTraslado } from '../permisos/inventario-acceso.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoActivo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -71,13 +73,13 @@ export class ActivosService {
     };
   }
 
-  async findAll(filtros?: FiltrosActivo, paginacion: { page?: number; limit?: number } = {}) {
-    const page = Math.max(paginacion.page ?? 1, 1);
-    const limit = Math.min(Math.max(paginacion.limit ?? 10, 1), 100);
-    const where = this.construirWhere(filtros);
+  async findAll(filtros?: FiltrosActivo, paginacion: { page?: number; limit?: number } = {}, scope: Prisma.ActivoWhereInput = {}) {
+    const where: Prisma.ActivoWhereInput = { AND: [this.construirWhere(filtros), scope] };
 
-    const [activos, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: paginacion.page, limite: paginacion.limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: {
           estado: true,
@@ -89,11 +91,10 @@ export class ActivosService {
           asignaciones: { where: { fechaDevolucion: null }, include: { empleado: true }, take: 1 },
         },
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...rango,
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+    );
+    const activos = pagina.items;
 
     return {
       items: activos.map(({ asignaciones, ...activo }) => ({
@@ -104,7 +105,7 @@ export class ActivosService {
         identificadorPadre: activo.tipoActivo.identificadorPadre,
         ...this.calcularResponsableYPuesto(activo.categoria.nombreCategoria, asignaciones[0]?.empleado.nombre ?? null),
       })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 
@@ -114,8 +115,8 @@ export class ActivosService {
    * "Disponibles/Asignadas/...". agruparPor='tipoActivo' da el desglose por identificador padre
    * (útil para ver, dentro de un lote, cuántas unidades hay de cada tipo).
    */
-  async estadisticas(filtros: FiltrosActivo, agruparPor: 'estado' | 'tipoActivo' = 'estado') {
-    const where = this.construirWhere(filtros);
+  async estadisticas(filtros: FiltrosActivo, agruparPor: 'estado' | 'tipoActivo' = 'estado', scope: Prisma.ActivoWhereInput = {}) {
+    const where: Prisma.ActivoWhereInput = { AND: [this.construirWhere(filtros), scope] };
     const total = await this.prisma.activo.count({ where });
 
     if (agruparPor === 'tipoActivo') {
@@ -144,6 +145,8 @@ export class ActivosService {
 
     return {
       total,
+      reservadosTraslado: grupos.find(g => nombrePorId.get(g.idEstado) === EstadoActivo.RESERVADO_TRASLADO)?._count ?? 0,
+      enTransito: grupos.find(g => nombrePorId.get(g.idEstado) === EstadoActivo.EN_TRANSITO)?._count ?? 0,
       assigned,
       available,
       assignedRatio: total > 0 ? Math.round((assigned / total) * 1000) / 10 : 0,
@@ -162,9 +165,9 @@ export class ActivosService {
     }
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, scope?: Prisma.ActivoWhereInput) {
     const activo = await this.prisma.activo.findUnique({
-      where: { id },
+      where: { id, ...(scope ? { AND: [scope] } : {}) },
       include: {
         estado: true,
         categoria: true,
@@ -317,6 +320,7 @@ export class ActivosService {
         if (!activo) throw new NotFoundException('Activo no encontrado');
 
         const actual = await tx.activo.findUniqueOrThrow({ where: { id }, include: { estado: true, categoria: true } });
+        exigirSinTraslado(actual.estado.nombreEstado);
         const fueraDeAlcance =
           (alcance.soloCategoria !== undefined && actual.idCategoriaActivo !== alcance.soloCategoria) ||
           (alcance.excluirCategoria !== undefined && actual.idCategoriaActivo === alcance.excluirCategoria) ||
@@ -454,23 +458,26 @@ export class ActivosService {
    * El activo nunca se borra ni cambia de estado una vez dado de baja.
    */
   async cambiarEstado(activoId: number, nuevoEstado: EstadoActivo, usuarioId: number, motivo?: string) {
-    const activo = await this.prisma.activo.findUnique({
-      where: { id: activoId },
-      include: { estado: true },
-    });
-    if (!activo) throw new NotFoundException('Activo no encontrado');
-
-    if (activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
-      throw new BadRequestException(
-        'El activo está dado de baja de forma definitiva y no puede cambiar de estado',
-      );
-    }
-
-    const estadoDestino = await this.prisma.estado.findUniqueOrThrow({
-      where: { nombreEstado: nuevoEstado },
-    });
-
+    if (['RESERVADO_TRASLADO', 'EN_TRANSITO'].includes(nuevoEstado)) throw new BadRequestException('Usa el flujo de traslados para ese estado.');
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM activos WHERE id = ${activoId} FOR UPDATE`;
+      const activo = await tx.activo.findUnique({
+        where: { id: activoId },
+        include: { estado: true },
+      });
+      if (!activo) throw new NotFoundException('Activo no encontrado');
+
+      exigirSinTraslado(activo.estado.nombreEstado);
+      if (activo.estado.nombreEstado === EstadoActivo.DADO_DE_BAJA) {
+        throw new BadRequestException(
+          'El activo está dado de baja de forma definitiva y no puede cambiar de estado',
+        );
+      }
+
+      const estadoDestino = await tx.estado.findUniqueOrThrow({
+        where: { nombreEstado: nuevoEstado },
+      });
+
       const actualizado = await tx.activo.update({
         where: { id: activoId },
         data: { idEstado: estadoDestino.id },
@@ -489,16 +496,13 @@ export class ActivosService {
     });
   }
 
-  async findDisponibles(dto: AvailableAssetsDto) {
-    const page = dto.page ?? 1;
-    const limit = Math.min(dto.limit ?? 10, 100);
-    const skip = (page - 1) * limit;
-
+  async findDisponibles(dto: AvailableAssetsDto, scope: Prisma.ActivoWhereInput = {}) {
     const estadoDisponible = await this.prisma.estado.findUniqueOrThrow({
       where: { nombreEstado: EstadoActivo.DISPONIBLE },
     });
 
     const where: Prisma.ActivoWhereInput = {
+      AND: [scope],
       idEstado: estadoDisponible.id,
       // Igual que en construirWhere(): las diademas se eligen desde /dispositivos/disponibles.
       categoria: { nombreCategoria: { notIn: NOMBRES_CATEGORIAS_DISPOSITIVO } },
@@ -516,19 +520,19 @@ export class ActivosService {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.activo.findMany({
+    const pagina = await paginarConsulta(
+      { pagina: dto.page, limite: dto.limit },
+      () => this.prisma.activo.count({ where }),
+      (rango) => this.prisma.activo.findMany({
         where,
         include: { tipoActivo: true, sede: true },
-        skip,
-        take: limit,
+        ...rango,
         orderBy: { numeroActivo: 'asc' },
       }),
-      this.prisma.activo.count({ where }),
-    ]);
+    );
 
     return {
-      items: items.map((a) => ({
+      items: pagina.items.map((a) => ({
         id: a.id,
         numeroActivo: a.numeroActivo,
         serial: a.serial,
@@ -537,7 +541,7 @@ export class ActivosService {
         identificadorPadre: a.tipoActivo.identificadorPadre,
         sede: sedeDeActivo(a.sede),
       })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: metaPaginaEnIngles(pagina),
     };
   }
 

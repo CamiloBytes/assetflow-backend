@@ -17,6 +17,8 @@ enum EstadoLaboral {
 }
 
 enum EstadoActivo {
+  RESERVADO_TRASLADO
+  EN_TRANSITO
   DISPONIBLE
   ASIGNADO
   EN_GARANTIA
@@ -281,6 +283,11 @@ model UsuarioPermisoDenegado {
 }
 
 model UsuarioSistema {
+  trasladosSolicitados TrasladoActivo[] @relation("TrasladoSolicitante")
+  trasladosAutorizados TrasladoActivo[] @relation("TrasladoAutoriza")
+  trasladosRecibidos TrasladoActivo[] @relation("TrasladoRecibe")
+  trasladosCerrados TrasladoActivo[] @relation("TrasladoCierra")
+  trasladosNivel1 TrasladoActivo[] @relation("TrasladoNivel1")
   reservasActivo   ReservaActivo[]
   id               Int             @id @default(autoincrement())
   email            String          @unique
@@ -520,6 +527,7 @@ model CargaHistorica {
 // ==========================================================
 
 model Activo {
+  trasladosItems TrasladoItem[]
   id                       Int             @id @default(autoincrement())
   numeroActivo             String          @unique @map("numero_activo")
   idCategoriaActivo        Int             @map("id_categoria_activo")
@@ -935,6 +943,8 @@ model ActaDocumento {
 // `codigo` es el valor canónico y es el que debe terminar imprimiéndose en el acta; el texto que
 // llega hoy desde el frontend o desde RRHH se resuelve a esta tabla por alias.
 model Sede {
+  trasladosOrigen TrasladoActivo[] @relation("TrasladoOrigen")
+  trasladosDestino TrasladoActivo[] @relation("TrasladoDestino")
   id        Int      @id @default(autoincrement())
   codigo    String   @unique @map("codigo") // "77-1" | "77-2" | "TOBERIN" (canónico, el que va al acta)
   nombre    String   @map("nombre") // "Tobérín"
@@ -1172,4 +1182,67 @@ model UsuarioSedeCobertura {
   @@unique([idUsuario, idSede])
   @@index([idSede])
   @@map("usuario_sede_cobertura")
+}
+
+
+enum EstadoTraslado {
+  PENDIENTE_SALIDA
+  APROBADO_NIVEL_1
+  EN_TRANSITO
+  RECIBIDO
+  RECHAZADO
+  CANCELADO
+}
+
+model TrasladoActivo {
+  id Int @id @default(autoincrement())
+  codigoOperacion String @unique @map("codigo_operacion")
+  idSedeOrigen Int @map("id_sede_origen")
+  sedeOrigen Sede @relation("TrasladoOrigen", fields: [idSedeOrigen], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  idSedeDestino Int @map("id_sede_destino")
+  sedeDestino Sede @relation("TrasladoDestino", fields: [idSedeDestino], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  estado EstadoTraslado @default(PENDIENTE_SALIDA)
+  motivo String
+  idSolicitante Int @map("id_solicitante")
+  solicitante UsuarioSistema @relation("TrasladoSolicitante", fields: [idSolicitante], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  idAutoriza Int? @map("id_autoriza")
+  autoriza UsuarioSistema? @relation("TrasladoAutoriza", fields: [idAutoriza], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  idRecibe Int? @map("id_recibe")
+  recibe UsuarioSistema? @relation("TrasladoRecibe", fields: [idRecibe], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  idCierra Int? @map("id_cierra")
+  cierra UsuarioSistema? @relation("TrasladoCierra", fields: [idCierra], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Salida en dos niveles: un TECNICO_II de la sede origen revisa (nivel 1) y ADMIN_ACTIVOS_TI da la aprobación final (idAutoriza).
+  idAprobadorNivel1 Int? @map("id_aprobador_nivel1")
+  aprobadorNivel1 UsuarioSistema? @relation("TrasladoNivel1", fields: [idAprobadorNivel1], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fechaNivel1 DateTime? @map("fecha_nivel1")
+  // Datos del FA-F-22 capturados por el nivel 1 (vigilante, propiedad, tercero, observaciones) hasta la aprobación final.
+  datosSalida Json? @map("datos_salida")
+  fechaSolicitud DateTime @default(now()) @map("fecha_solicitud")
+  fechaSalida DateTime? @map("fecha_salida")
+  fechaRecepcion DateTime? @map("fecha_recepcion")
+  fechaCierre DateTime? @map("fecha_cierre")
+  motivoCierre String? @map("motivo_cierre")
+  // Instantáneas documentales del formato FA-F-22 (vigilante, propiedad, ciudad, fecha y elementos
+  // congelados). Se escriben en la misma transacción del paso y no se recalculan nunca.
+  actaSalida Json? @map("acta_salida")
+  actaEntrada Json? @map("acta_entrada")
+  items TrasladoItem[]
+  @@index([estado, idSedeOrigen])
+  @@index([estado, idSedeDestino])
+  @@map("traslados_activos")
+}
+
+model TrasladoItem {
+  id Int @id @default(autoincrement())
+  idTraslado Int @map("id_traslado")
+  traslado TrasladoActivo @relation(fields: [idTraslado], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  idActivo Int @map("id_activo")
+  activo Activo @relation(fields: [idActivo], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  numeroActivo String @map("numero_activo")
+  serial String?
+  // Un índice parcial SQL impide más de un traslado vigente por activo.
+  vigente Boolean @default(true)
+  @@unique([idTraslado, idActivo])
+  @@index([idActivo])
+  @@map("traslados_items")
 }
