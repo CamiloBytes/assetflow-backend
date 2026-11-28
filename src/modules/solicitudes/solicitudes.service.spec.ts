@@ -4,6 +4,7 @@ import { SolicitudesService } from './solicitudes.service';
 
 /** Fake Prisma en memoria: solo el subconjunto que usan aprobar/rechazar (los dos niveles). */
 class FakePrisma {
+  $queryRaw = async () => [];
   activos = new Map<number, any>();
   solicitudes = new Map<number, any>();
   historial: any[] = [];

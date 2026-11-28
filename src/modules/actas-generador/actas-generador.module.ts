@@ -36,6 +36,6 @@ import { RetornoYubikeyGenerator } from './generators/diadema/retorno-yubikey.ge
       inject: [EntregaDiademaGenerator, RetornoDiademaGenerator, EntregaYubikeyGenerator, RetornoYubikeyGenerator],
     },
   ],
-  exports: [ActasGeneradorService, FirmaService, StorageService],
+  exports: [ActasGeneradorService, FirmaService, StorageService, PdfBuilderService],
 })
 export class ActasGeneradorModule {}

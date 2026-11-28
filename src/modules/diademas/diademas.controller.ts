@@ -1,3 +1,4 @@
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { Throttle } from '@nestjs/throttler';
 import {
   BadRequestException,
@@ -42,6 +43,7 @@ export class DiademasController {
   constructor(
     private readonly diademasService: DiademasService,
     private readonly cargaHistoricaService: CargaHistoricaService,
+    private readonly acceso: InventarioAccesoService,
   ) {}
 
   @Get()
@@ -55,7 +57,7 @@ export class DiademasController {
   @ApiQuery({ name: 'idArea', required: false, type: Number, description: 'Solo unidades cuyo custodio ACTUAL pertenece a esta campaña/área (id de GET /areas)' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  findAll(
+  async findAll(
     @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('estado') estado?: EstadoActivo,
     @Query('q') q?: string,
@@ -65,6 +67,7 @@ export class DiademasController {
     @Query('sinSede') sinSede?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.diademasService.findAll({
       tipoDispositivo,
@@ -76,7 +79,7 @@ export class DiademasController {
       sinSede: sinSede === 'true' ? true : undefined,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
-    });
+    }, await this.acceso.filtro(user!));
   }
 
   @Get('disponibles')
@@ -86,7 +89,7 @@ export class DiademasController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
-  findDisponibles(
+  async findDisponibles(
     @Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo,
     @Query('q') q?: string,
     @Query('idSede') idSede?: string,
@@ -101,14 +104,15 @@ export class DiademasController {
       idSede ? Number(idSede) || undefined : undefined,
       tipoDispositivo,
       user?.id,
+      await this.acceso.filtro(user!),
     );
   }
 
   @Get('estadisticas')
   @ApiOperation({ summary: 'Estadísticas de diademas' })
   @ApiQuery({ name: 'tipoDispositivo', required: false, enum: TipoDispositivo })
-  estadisticas(@Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo) {
-    return this.diademasService.estadisticas(tipoDispositivo);
+  async estadisticas(@Query('tipoDispositivo', new ParseEnumPipe(TipoDispositivo, { optional: true })) tipoDispositivo?: TipoDispositivo, @CurrentUser() user?: AuthenticatedUser) {
+    return this.diademasService.estadisticas(tipoDispositivo, await this.acceso.filtro(user!));
   }
 
   // Debe ir ANTES de ":id" para evitar conflicto de ruta.
@@ -124,8 +128,8 @@ export class DiademasController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Obtener diadema por ID' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.diademasService.findOne(id);
+  async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.diademasService.findOne(id, await this.acceso.filtro(user));
   }
 
   // --- Alta de diademas (antes vivía en /activos; ver diademas.service.ts) ---

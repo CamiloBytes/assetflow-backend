@@ -125,12 +125,22 @@ export class NotificacionesGateway implements OnGatewayConnection, OnGatewayDisc
 
   /**
    * Cambio de disponibilidad de una unidad (bloqueo, liberación, asignación o devolución) para que
-   * las pantallas de asignación abiertas actualicen la lista sin recargar. Va a todo el que pueda
-   * asignar (no a "usuario:<id>"); el evento no lleva datos sensibles, solo el id y quién la bloqueó.
+   * las pantallas actualicen la lista sin recargar. Solo se envía a usuarios con acceso vigente
+   * de lectura a la sede del activo; nunca al room global de técnicos.
    */
-  emitirDisponibilidad(payload: EventoDisponibilidad): void {
-    const roles = [RolNombre.TECNICO, RolNombre.TECNICO_II, RolNombre.ADMIN_ACTIVOS_TI].map(roomRol);
-    this.server.to(roles).emit('dispositivo:disponibilidad', payload);
+  async emitirDisponibilidad(payload: EventoDisponibilidad): Promise<void> {
+    const activo = await this.prisma.activo.findUnique({ where: { id: payload.idActivo }, select: { idSede: true } });
+    if (!activo) return;
+    const usuarios = await this.prisma.usuarioSistema.findMany({
+      where: { estado: true, OR: [
+        { rol: { nombre: { in: [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA, RolNombre.INVITADO] } } },
+        ...(activo.idSede === null ? [] : [
+          { rol: { nombre: { in: [RolNombre.TECNICO, RolNombre.TECNICO_II] } }, idSede: activo.idSede },
+          { rol: { nombre: RolNombre.TECNICO_II }, sedesCobertura: { some: { idSede: activo.idSede, OR: [{ fechaFin: null }, { fechaFin: { gt: new Date() } }] } } },
+        ]),
+      ] }, select: { id: true },
+    });
+    if (usuarios.length) this.server.to(usuarios.map(u => roomUsuario(u.id))).emit('dispositivo:disponibilidad', payload);
   }
 
   /**

@@ -1,3 +1,4 @@
+import { TrasladosModule } from './modules/traslados/traslados.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -52,6 +53,7 @@ import { MailModule } from './shared/mail/mail.module';
     ScheduleModule.forRoot(),
 
     PrismaModule,
+    TrasladosModule,
     MailModule,
     CommonDomainModule,
 

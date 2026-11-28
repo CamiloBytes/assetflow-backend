@@ -9,6 +9,12 @@ export class PeriodoDto {
 }
 
 export class InventarioResumenDto {
+  @ApiProperty({ example: 0 })
+  reservadosTraslado: number;
+
+  @ApiProperty({ example: 0 })
+  enTransito: number;
+
   @ApiProperty({ example: 3831 })
   total: number;
 

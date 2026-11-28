@@ -105,6 +105,13 @@ describe('Cobertura de autorización de los controllers', () => {
     expect(problemas).toEqual([]);
   });
 
+  it('solo nivel 2 o administrador de activos pueden verificar traslados', () => {
+    expect(rolPuedeRecibir('ADMIN_SISTEMA', 'TRASLADOS_VERIFICAR')).toBe(false);
+    expect(rolPuedeRecibir('TECNICO', 'TRASLADOS_VERIFICAR')).toBe(false);
+    expect(rolPuedeRecibir('TECNICO_II', 'TRASLADOS_VERIFICAR')).toBe(true);
+    expect(rolPuedeRecibir('ADMIN_ACTIVOS_TI', 'TRASLADOS_VERIFICAR')).toBe(true);
+  });
+
   it('las capacidades del catálogo se usan en algún handler (sin entradas muertas)', () => {
     const usadas = new Set(handlersConPermiso().map((h) => h.clave));
     expect(CATALOGO_PERMISOS.map((c) => c.clave).filter((c) => !usadas.has(c))).toEqual([]);

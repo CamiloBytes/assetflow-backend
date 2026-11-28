@@ -32,7 +32,7 @@ export class EstadisticasActivosService {
     const inicio = new Date(ahora.getFullYear(), ahora.getMonth() - n, 1);
     const empleado = await this.sedeFiltro.empleado(filtros);
     const base: Prisma.AsignacionWhereInput = {
-      activo: { idCategoriaActivo: categoria.id },
+      activo: { idCategoriaActivo: categoria.id, ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}) },
       origenHistorico: false,
       ...(empleado ? { empleado } : {}),
     };
@@ -94,19 +94,19 @@ export class EstadisticasActivosService {
     // El stock no tiene sede: con filtro por sede no se descuenta.
     const stockDescontado = !filtros.idSede;
     const disponiblesGlobal = await this.prisma.activo.count({
-      where: { idCategoriaActivo: categoria.id, estado: { nombreEstado: EstadoActivo.DISPONIBLE } },
+      where: { ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}), idCategoriaActivo: categoria.id, estado: { nombreEstado: EstadoActivo.DISPONIBLE } },
     });
     const disponibles = stockDescontado ? disponiblesGlobal : 0;
 
     const hace12m = new Date(ahora.getFullYear() - 1, ahora.getMonth(), ahora.getDate());
     const costoReciente = await this.prisma.activo.aggregate({
-      where: { idCategoriaActivo: categoria.id, valorActivo: { not: null }, fechaIngreso: { gte: hace12m } },
+      where: { ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}), idCategoriaActivo: categoria.id, valorActivo: { not: null }, fechaIngreso: { gte: hace12m } },
       _avg: { valorActivo: true },
     });
     const costoHistorico = costoReciente._avg.valorActivo
       ? null
       : await this.prisma.activo.aggregate({
-          where: { idCategoriaActivo: categoria.id, valorActivo: { not: null } },
+          where: { ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}), idCategoriaActivo: categoria.id, valorActivo: { not: null } },
           _avg: { valorActivo: true },
         });
     const costoRaw = costoReciente._avg.valorActivo ?? costoHistorico?._avg.valorActivo ?? null;
@@ -158,12 +158,12 @@ export class EstadisticasActivosService {
         // Los temporales nacen INACTIVOS: no son retiros.
         esTemporal: false,
         fechaDesactivacion: { gte: desde, lte: hasta },
-        asignaciones: { some: { activo: { idCategoriaActivo: categoria.id } } },
+        asignaciones: { some: { activo: { idCategoriaActivo: categoria.id, ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}) } } },
       },
       select: {
         area: { select: { id: true, nombre: true } },
         asignaciones: {
-          where: { activo: { idCategoriaActivo: categoria.id } },
+          where: { activo: { idCategoriaActivo: categoria.id, ...(filtros.scopeActivo ? { AND: [filtros.scopeActivo] } : {}) } },
           select: { fechaDevolucion: true },
         },
       },

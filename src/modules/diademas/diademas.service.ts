@@ -228,7 +228,7 @@ export class DiademasService {
     sinSede?: boolean;
     page?: number;
     limit?: number;
-  }) {
+  }, scope: Prisma.ActivoWhereInput = {}) {
     const page = filtros?.page ?? 1;
     const limit = Math.min(filtros?.limit ?? 10, 100);
     const skip = (page - 1) * limit;
@@ -247,6 +247,7 @@ export class DiademasService {
     };
 
     const where: Prisma.ActivoWhereInput = {
+      AND: [scope],
       idCategoriaActivo: await this.idCategoria(filtros?.tipoDispositivo ?? TipoDispositivo.DIADEMA),
       ...(filtros?.estado ? { estado: { nombreEstado: filtros.estado } } : {}),
       ...(filtros?.idTipoActivo ? { idTipoActivo: filtros.idTipoActivo } : {}),
@@ -333,9 +334,9 @@ export class DiademasService {
     };
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, scope?: Prisma.ActivoWhereInput) {
     const activo = await this.prisma.activo.findFirst({
-      where: { id, categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
+      where: { id, ...(scope ? { AND: [scope] } : {}), categoria: { nombreCategoria: { in: NOMBRES_CATEGORIAS_DISPOSITIVO } } },
       include: {
         estado: true,
         tipoActivo: true,
@@ -365,9 +366,10 @@ export class DiademasService {
     };
   }
 
-  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA, idUsuario?: number) {
+  async findDisponibles(q?: string, page = 1, limit = 10, idSede?: number, tipoDispositivo = TipoDispositivo.DIADEMA, idUsuario?: number, scope: Prisma.ActivoWhereInput = {}) {
     const skip = (page - 1) * limit;
     const where: Prisma.ActivoWhereInput = {
+      AND: [scope],
       idCategoriaActivo: await this.idCategoria(tipoDispositivo),
       estado: { nombreEstado: EstadoActivo.DISPONIBLE },
       ...(idSede ? { idSede } : {}),
@@ -419,19 +421,23 @@ export class DiademasService {
     };
   }
 
-  async estadisticas(tipoDispositivo = TipoDispositivo.DIADEMA) {
+  async estadisticas(tipoDispositivo = TipoDispositivo.DIADEMA, scope: Prisma.ActivoWhereInput = {}) {
     const idCategoriaActivo = await this.idCategoria(tipoDispositivo);
-    const [total, disponibles, asignados, enGarantia, dadosDeBaja, valorTotal] = await Promise.all([
-      this.prisma.activo.count({ where: { idCategoriaActivo } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
-      this.prisma.activo.count({ where: { idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
-      this.prisma.activo.aggregate({ where: { idCategoriaActivo }, _sum: { valorActivo: true } }),
+    const [total, disponibles, asignados, enGarantia, dadosDeBaja, valorTotal, reservadosTraslado, enTransito] = await Promise.all([
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DISPONIBLE } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.ASIGNADO } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_GARANTIA } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.DADO_DE_BAJA } } }),
+      this.prisma.activo.aggregate({ where: { AND: [scope], idCategoriaActivo }, _sum: { valorActivo: true } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.RESERVADO_TRASLADO } } }),
+      this.prisma.activo.count({ where: { AND: [scope], idCategoriaActivo, estado: { nombreEstado: EstadoActivo.EN_TRANSITO } } }),
     ]);
 
     return {
       total,
+      reservadosTraslado,
+      enTransito,
       disponibles,
       asignados,
       enGarantia,

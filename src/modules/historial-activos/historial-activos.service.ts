@@ -55,9 +55,9 @@ export class HistorialActivosService {
    * (un CAMBIO toca dos). Devuelve los eventos, las asignaciones involucradas y las actas, de modo
    * que "qué salió y qué entró" se puede mostrar junto en lugar de inferido por fechas contiguas.
    */
-  async findByOperacion(codigoOperacion: string) {
+  async findByOperacion(codigoOperacion: string, scope?: Prisma.ActivoWhereInput) {
     const eventos = await this.prisma.historialActivo.findMany({
-      where: { codigoOperacion },
+      where: { codigoOperacion, ...(scope ? { activo: scope } : {}) },
       include: { usuario: { select: { id: true, nombre: true } } },
       orderBy: { fechaAccion: 'asc' },
     });
@@ -78,14 +78,19 @@ export class HistorialActivosService {
       ),
     ];
 
+    // Los eventos antiguos no siempre guardan idAsignacion. Resolver el vínculo por código
+    // evita ocultar documentos legítimos y no incluye actas de unidades de otra sede.
+    const idsRegistrosVisibles = scope && Object.keys(scope).length
+      ? (await this.prisma.asignacion.findMany({ where: { codigoOperacion, activo: scope }, select: { id: true } })).map(a => a.id)
+      : undefined;
     const [activos, asignaciones, actasDocumento] = await Promise.all([
       this.prisma.activo.findMany({
-        where: { id: { in: idsActivo } },
+        where: { id: { in: idsActivo }, ...(scope ? { AND: [scope] } : {}) },
         select: { id: true, numeroActivo: true, serial: true, idEstado: true, estado: { select: { nombreEstado: true } } },
       }),
       idsAsignacion.length
         ? this.prisma.asignacion.findMany({
-            where: { id: { in: idsAsignacion } },
+            where: { id: { in: idsAsignacion }, ...(scope ? { activo: scope } : {}) },
             select: {
               id: true,
               idActivo: true,
@@ -99,7 +104,7 @@ export class HistorialActivosService {
           })
         : Promise.resolve([]),
       this.prisma.actaDocumento.findMany({
-        where: { codigoOperacion },
+        where: { codigoOperacion, ...(idsRegistrosVisibles ? { idRegistro: { in: idsRegistrosVisibles } } : {}) },
         select: { id: true, tipoOperacion: true, consecutivo: true, nombreArchivo: true, estado: true, idRegistro: true },
       }),
     ]);
@@ -125,8 +130,8 @@ export class HistorialActivosService {
     };
   }
 
-  async findByActivo(idActivo: number, filtros: HistorialMovimientosQueryDto = {}) {
-    const where = this.construirWhere(idActivo, filtros);
+  async findByActivo(idActivo: number, filtros: HistorialMovimientosQueryDto = {}, scope?: Prisma.ActivoWhereInput) {
+    const where = { ...this.construirWhere(idActivo, filtros), ...(scope ? { activo: scope } : {}) };
 
     const total = await this.prisma.historialActivo.count({ where });
 

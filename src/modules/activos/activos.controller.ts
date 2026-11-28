@@ -1,3 +1,4 @@
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
@@ -21,11 +22,12 @@ export class ActivosController {
   constructor(
     private readonly activosService: ActivosService,
     private readonly excelHistoricoService: ExcelHistoricoActivosService,
+    private readonly acceso: InventarioAccesoService,
   ) {}
 
   // Todos los roles autenticados pueden consultar (técnicos necesitan ver inventario disponible)
   @Get()
-  findAll(
+  async findAll(
     @Query('estado') estado?: EstadoActivo,
     @Query('idCategoriaActivo') idCategoriaActivo?: string,
     @Query('idTipoActivo') idTipoActivo?: string,
@@ -39,10 +41,12 @@ export class ActivosController {
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.activosService.findAll(
       this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       { page: page ? Number(page) || undefined : undefined, limit: limit ? Number(limit) || undefined : undefined },
+      await this.acceso.filtro(user!),
     );
   }
 
@@ -50,7 +54,7 @@ export class ActivosController {
   @Get('estadisticas')
   @ApiOperation({ summary: 'Estadísticas del dashboard de activos' })
   @ApiResponse({ status: 200, description: 'Estadísticas calculadas desde la base de datos' })
-  estadisticas(
+  async estadisticas(
     @Query('agruparPor') agruparPor?: 'estado' | 'tipoActivo',
     @Query('estado') estado?: EstadoActivo,
     @Query('idCategoriaActivo') idCategoriaActivo?: string,
@@ -63,10 +67,12 @@ export class ActivosController {
     @Query('idSede') idSede?: string,
     @Query('sinSede') sinSede?: string,
     @Query('q') q?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.activosService.estadisticas(
       this.parsearFiltros({ estado, idCategoriaActivo, idTipoActivo, identificadorPadre, marca, modelo, idLoteCompra, idLoteCarga, idSede, sinSede, q }),
       agruparPor === 'tipoActivo' ? 'tipoActivo' : 'estado',
+      await this.acceso.filtro(user!),
     );
   }
 
@@ -74,13 +80,13 @@ export class ActivosController {
   @Get('disponibles')
   @ApiOperation({ summary: 'Activos disponibles para asignación (paginados)' })
   @ApiResponse({ status: 200, description: 'Lista paginada de activos con estado DISPONIBLE' })
-  findDisponibles(@Query() dto: AvailableAssetsDto) {
-    return this.activosService.findDisponibles(dto);
+  async findDisponibles(@Query() dto: AvailableAssetsDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.activosService.findDisponibles(dto, await this.acceso.filtro(user));
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.activosService.findOne(id);
+  async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.activosService.findOne(id, await this.acceso.filtro(user));
   }
 
   // Solo el Administrador de Activos de TI puede dar de alta activos individuales.

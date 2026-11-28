@@ -8,6 +8,7 @@ import { DiademasService } from './diademas.service';
  * SolicitudesService REAL que este llama (se prueba el flujo completo, no un mock de él).
  */
 class FakePrisma {
+  $queryRaw = async () => [];
   activos = new Map<number, any>();
   solicitudes = new Map<number, any>();
   historial: any[] = [];

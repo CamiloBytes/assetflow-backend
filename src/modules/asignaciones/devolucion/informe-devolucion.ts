@@ -87,6 +87,8 @@ export const ETIQUETA_RESULTADO: Record<ClasificacionMovimiento, string> = {
 };
 
 const ETIQUETA_ESTADO_FINAL: Record<EstadoActivo, string> = {
+  RESERVADO_TRASLADO: 'Reservado para traslado',
+  EN_TRANSITO: 'En tránsito',
   DISPONIBLE: 'Disponible',
   ASIGNADO: 'Asignado',
   EN_GARANTIA: 'En garantía',

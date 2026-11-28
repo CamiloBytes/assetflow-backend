@@ -1,3 +1,4 @@
+import { InventarioAccesoService } from '../permisos/inventario-acceso.service';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import * as fs from 'fs/promises';
@@ -100,6 +101,7 @@ export class AsignacionesService {
     private readonly casosUnidadAjena: CasosUnidadAjenaService,
     private readonly identificaciones: IdentificacionesPendientesService,
     private readonly reservas: ReservasActivoService,
+    private readonly acceso?: InventarioAccesoService,
   ) {}
 
   // =========================================================================
@@ -107,6 +109,7 @@ export class AsignacionesService {
   // =========================================================================
 
   async asignar(dto: CreateAsignacionDto, usuarioId: number) {
+    if (this.acceso) await this.acceso.exigir(await this.acceso.usuario(usuarioId), dto.idActivo, true);
     const tipoAsignacion = dto.tipoAsignacion ?? TipoAsignacion.PERMANENTE;
 
     // Validar que el activo exista y esté disponible
@@ -154,7 +157,7 @@ export class AsignacionesService {
       await this.validarExclusividadPorCategoria(tx, dto.idEmpleado!, activo);
 
       // Primero el claim atómico: si otro técnico ganó, se aborta sin gastar consecutivo.
-      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id);
+      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id, usuarioId);
 
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
 
@@ -264,7 +267,7 @@ export class AsignacionesService {
       await this.validarExclusividadPorCategoria(tx, empleadoId, activo);
 
       // Primero el claim atómico: si otro técnico ganó, se aborta sin gastar consecutivo.
-      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id);
+      await this.reclamarActivoDisponible(tx, dto.idActivo, activo.idEstado, estadoAsignado.id, usuarioId);
 
       const codigoOperacion = await this.consecutivoOperacion.generarParaTx(tx);
 
@@ -344,9 +347,17 @@ export class AsignacionesService {
     idActivo: number,
     idEstadoDisponible: number,
     idEstadoAsignado: number,
+    usuarioId?: number,
   ) {
+    let scope: Prisma.ActivoWhereInput | undefined;
+    if (this.acceso && usuarioId) {
+      await tx.$queryRaw`SELECT id FROM activos WHERE id = ${idActivo} FOR UPDATE`;
+      const user = await this.acceso.usuario(usuarioId, tx);
+      await this.acceso.exigir(user, idActivo, true, tx);
+      scope = await this.acceso.filtro(user, true);
+    }
     const reclamado = await tx.activo.updateMany({
-      where: { id: idActivo, idEstado: idEstadoDisponible },
+      where: { id: idActivo, idEstado: idEstadoDisponible, ...(scope ? { AND: [scope] } : {}) },
       data: { idEstado: idEstadoAsignado },
     });
     if (reclamado.count === 0) {
@@ -410,6 +421,11 @@ export class AsignacionesService {
       include: { activo: { include: { estado: true, categoria: true, loteCompra: true } }, empleado: true },
     });
     if (!asignacion) throw new NotFoundException('Asignación no encontrada');
+    if (this.acceso) {
+      const user = await this.acceso.usuario(usuarioId);
+      await this.acceso.exigir(user, asignacion.idActivo, true);
+      await this.acceso.exigir(user, dto.idActivoNuevo, true);
+    }
     if (asignacion.fechaDevolucion) {
       throw new BadRequestException('Esta asignación ya fue devuelta');
     }
@@ -515,7 +531,7 @@ export class AsignacionesService {
         },
       });
 
-      await this.reclamarActivoDisponible(tx, dto.idActivoNuevo, activoNuevo.idEstado, estadoAsignado.id);
+      await this.reclamarActivoDisponible(tx, dto.idActivoNuevo, activoNuevo.idEstado, estadoAsignado.id, usuarioId);
 
       const actaEntrega = await tx.acta.create({
         data: {
@@ -612,6 +628,7 @@ export class AsignacionesService {
       include: { activo: { include: { estado: true, categoria: true, loteCompra: true } } },
     });
     if (!asignacion) throw new NotFoundException('Asignación no encontrada');
+    if (this.acceso) await this.acceso.exigir(await this.acceso.usuario(usuarioId), asignacion.idActivo, true);
     if (asignacion.fechaDevolucion) {
       throw new BadRequestException('Esta asignación ya fue devuelta');
     }

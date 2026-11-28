@@ -1,5 +1,7 @@
 # Guía de consumo de la API — AQI AssesFlow (para el frontend)
 
+> **Traslados e inventario por sede:** consultar [la guía actualizada](docs/frontend-traslados-sedes.md) para el acceso automático por sede, las reservas de traslado y la verificación de salida/recepción.
+
 Esta guía documenta **todos** los endpoints disponibles hoy en el backend, cómo autenticarse,
 qué rol necesita cada uno y ejemplos reales de request/response. Está pensada para que el equipo
 de frontend pueda integrar sin tener que leer el código del backend.

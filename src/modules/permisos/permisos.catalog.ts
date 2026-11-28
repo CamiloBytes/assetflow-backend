@@ -20,6 +20,9 @@ export interface CapacidadDef {
 }
 
 export const CATALOGO_PERMISOS: CapacidadDef[] = [
+  { clave: 'TRASLADOS_CANCELAR', grupo: 'Traslados', etiqueta: 'Cancelar traslados pendientes', porDefecto: [T, T2, AA], sensible: true },
+  { clave: 'TRASLADOS_CREAR', grupo: 'Traslados', etiqueta: 'Solicitar y cancelar traslados propios', porDefecto: [T, T2], sensible: true },
+  { clave: 'TRASLADOS_VERIFICAR', grupo: 'Traslados', etiqueta: 'Autorizar salida, rechazar y confirmar recepción', porDefecto: [T2, AA], sensible: true },
   { clave: 'ASIGNACIONES_CREAR', grupo: 'Asignaciones y actas', etiqueta: 'Crear asignaciones', porDefecto: [T, T2, AA] },
   { clave: 'ASIGNACIONES_DEVOLVER', grupo: 'Asignaciones y actas', etiqueta: 'Registrar devoluciones y cambios de unidad', porDefecto: [T, T2, AA] },
   { clave: 'ACTAS_GENERAR', grupo: 'Asignaciones y actas', etiqueta: 'Generar y descargar actas', porDefecto: [AS, AA, T, T2] },

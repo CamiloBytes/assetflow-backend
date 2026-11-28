@@ -1,3 +1,4 @@
+import { exigirSinTraslado } from '../permisos/inventario-acceso.service';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaginacionQuery, paginarConsulta } from '../../common/pagination/paginacion.util';
 import { EstadoActivo, EstadoCasoUnidadAjena, EstadoSolicitud, Prisma, TipoSolicitud } from '@prisma/client';
@@ -73,6 +74,9 @@ export class SolicitudesService {
     rolSolicitante: RolNombre,
     opciones: { esperarCaso?: boolean } = {},
   ) {
+    await tx.$queryRaw`SELECT id FROM activos WHERE id = ${data.idActivo} FOR UPDATE`;
+    const paraSolicitud = await tx.activo.findUnique({ where: { id: data.idActivo }, include: { estado: true } });
+    if (paraSolicitud) exigirSinTraslado(paraSolicitud.estado.nombreEstado);
     const ahora = new Date();
     const datosCreacion: Prisma.SolicitudUncheckedCreateInput = { ...data };
     // Con un caso de revisión abierto, nadie deja la solicitud aprobada de entrada: un administrador
@@ -133,6 +137,10 @@ export class SolicitudesService {
   /** Efecto físico de una BAJA/REVISION aprobada sobre el activo — compartido entre la
    * resolución manual (resolver(), más abajo) y la auto-aprobación de crearParaTx() de arriba. */
   private async aplicarEfectoAprobacion(tx: Prisma.TransactionClient, tipo: TipoSolicitud, idActivo: number): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM activos WHERE id = ${idActivo} FOR UPDATE`;
+    const actual = await tx.activo.findUnique({ where: { id: idActivo }, include: { estado: true } });
+    if (actual) exigirSinTraslado(actual.estado.nombreEstado);
+
     if (tipo === TipoSolicitud.BAJA) {
       const estadoBaja = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DADO_DE_BAJA } });
       await tx.activo.update({ where: { id: idActivo }, data: { idEstado: estadoBaja.id } });
@@ -299,6 +307,9 @@ export class SolicitudesService {
     }
 
     const solicitud = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM activos WHERE id = ${dto.idActivo} FOR UPDATE`;
+      const actual = await tx.activo.findUnique({ where: { id: dto.idActivo }, include: { estado: true } });
+      if (actual) exigirSinTraslado(actual.estado.nombreEstado);
       const nueva = await tx.solicitud.create({
         data: {
           idActivo: dto.idActivo,

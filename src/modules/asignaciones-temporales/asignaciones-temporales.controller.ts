@@ -63,9 +63,9 @@ export class AsignacionesTemporalesController {
       },
     }),
   )
-  validar(@UploadedFile() archivo: Express.Multer.File | undefined, @Body() dto: DatosGeneralesCargaDto) {
+  validar(@UploadedFile() archivo: Express.Multer.File | undefined, @Body() dto: DatosGeneralesCargaDto, @CurrentUser() user: AuthenticatedUser) {
     if (!archivo) throw new BadRequestException('Debes adjuntar el archivo Excel en el campo "archivo".');
-    return this.cargaMasivaService.validar(archivo.buffer, dto, archivo.originalname);
+    return this.cargaMasivaService.validar(archivo.buffer, dto, archivo.originalname, user.id);
   }
 
   @Roles(...ROLES_OPERATIVOS)
