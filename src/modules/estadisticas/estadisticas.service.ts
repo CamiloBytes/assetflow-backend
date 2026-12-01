@@ -66,6 +66,7 @@ export class EstadisticasService {
         },
         asignaciones: {
           abiertas: asignaciones.abiertas,
+          realizadasPeriodo: asignaciones.realizadasPeriodo,
           cerradasPeriodo: asignaciones.cerradasPeriodo,
           duracionPromedioDias: asignaciones.duracionPromedioDias,
         },
@@ -79,7 +80,7 @@ export class EstadisticasService {
           vencenEn30Dias: garantias.vencenEn30Dias,
           vencenEn60Dias: garantias.vencenEn60Dias,
         },
-        actas: { generadasPeriodo: actas.totalGeneradas, tasaExito: actas.tasaExito },
+        actas: { generadasPeriodo: actas.totalGeneradas, tasaExito: actas.tasaExito, porTipoOperacion: actas.porTipoOperacion },
       };
     } catch (error) {
       this.logger.error('Dashboard failed', error);
@@ -256,6 +257,7 @@ export class EstadisticasService {
 
     return {
       abiertas,
+      realizadasPeriodo: creadasPeriodo.length,
       cerradasPeriodo: cerradasPeriodo.length,
       duracionPromedioDias: redondear(promedio(todasCerradas.map((a) => diasEntre(a.fechaAsignacion, a.fechaDevolucion!)))),
       porTipoAsignacion: { PERMANENTE: tipos.PERMANENTE ?? 0, TEMPORAL: tipos.TEMPORAL ?? 0 },
