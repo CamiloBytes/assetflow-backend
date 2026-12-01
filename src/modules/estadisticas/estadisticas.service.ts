@@ -66,7 +66,6 @@ export class EstadisticasService {
         },
         asignaciones: {
           abiertas: asignaciones.abiertas,
-          realizadasPeriodo: asignaciones.realizadasPeriodo,
           cerradasPeriodo: asignaciones.cerradasPeriodo,
           duracionPromedioDias: asignaciones.duracionPromedioDias,
         },
@@ -257,7 +256,6 @@ export class EstadisticasService {
 
     return {
       abiertas,
-      realizadasPeriodo: creadasPeriodo.length,
       cerradasPeriodo: cerradasPeriodo.length,
       duracionPromedioDias: redondear(promedio(todasCerradas.map((a) => diasEntre(a.fechaAsignacion, a.fechaDevolucion!)))),
       porTipoAsignacion: { PERMANENTE: tipos.PERMANENTE ?? 0, TEMPORAL: tipos.TEMPORAL ?? 0 },
