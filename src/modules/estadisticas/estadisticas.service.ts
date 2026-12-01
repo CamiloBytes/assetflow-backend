@@ -66,6 +66,7 @@ export class EstadisticasService {
         },
         asignaciones: {
           abiertas: asignaciones.abiertas,
+          realizadasPeriodo: asignaciones.realizadasPeriodo,
           cerradasPeriodo: asignaciones.cerradasPeriodo,
           duracionPromedioDias: asignaciones.duracionPromedioDias,
         },
@@ -104,7 +105,7 @@ export class EstadisticasService {
       this.prisma.estado.findMany(),
     ]);
     const [tipos, categorias] = await Promise.all([
-      this.prisma.tipoActivo.findMany({ where: { id: { in: gruposTipo.map((g) => g.idTipoActivo) } } }),
+      this.prisma.tipoActivo.findMany({ where: { id: { in: gruposTipo.map((g) => g.idTipoActivo) } }, include: { categoria: true } }),
       this.prisma.categoriaActivo.findMany({ where: { id: { in: gruposCategoria.map((g) => g.idCategoriaActivo) } } }),
     ]);
     const nombreEstado = new Map(estados.map((e) => [e.id, e.nombreEstado]));
@@ -125,6 +126,7 @@ export class EstadisticasService {
           identificadorPadre: tipo?.identificadorPadre ?? null,
           marca: tipo?.marca ?? null,
           modelo: tipo?.modelo ?? null,
+          categoria: tipo?.categoria?.nombreCategoria ?? null,
           cantidad: g._count,
           valorTotal: g._sum.valorActivo,
         };
@@ -255,6 +257,7 @@ export class EstadisticasService {
 
     return {
       abiertas,
+      realizadasPeriodo: creadasPeriodo.length,
       cerradasPeriodo: cerradasPeriodo.length,
       duracionPromedioDias: redondear(promedio(todasCerradas.map((a) => diasEntre(a.fechaAsignacion, a.fechaDevolucion!)))),
       porTipoAsignacion: { PERMANENTE: tipos.PERMANENTE ?? 0, TEMPORAL: tipos.TEMPORAL ?? 0 },

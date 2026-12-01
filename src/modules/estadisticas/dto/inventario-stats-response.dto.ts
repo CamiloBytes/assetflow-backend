@@ -24,6 +24,9 @@ export class PorTipoActivoDto {
   @ApiProperty({ example: 'H390', nullable: true })
   modelo: string | null;
 
+  @ApiProperty({ example: 'Diademas', nullable: true, description: 'Categoría del tipo de activo' })
+  categoria: string | null;
+
   @ApiProperty({ example: 1424 })
   cantidad: number;
 
