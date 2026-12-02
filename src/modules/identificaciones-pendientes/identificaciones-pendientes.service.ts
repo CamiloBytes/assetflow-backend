@@ -206,17 +206,17 @@ export class IdentificacionesPendientesService {
   /**
    * Se confirmó que la unidad que llegó ES la que tenía asignada. Qué sigue depende de la inspección
    * que ya hizo el técnico: si funciona, necesita su placa (solicitud REPLAQUETEO); si no, es una
-   * unidad dañada y la baja y el descuento siguen el camino normal.
+   * unidad que requiere baja y solo se genera un descuento si el checklist confirmó daño físico.
    */
   async confirmar(id: number, dto: ResolverIdentificacionDto, usuarioId: number, rol?: string) {
     const ident = await this.cargarPendiente(id);
     if (rol) exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), ident.activoEsperado.idSede);
-    const funcional = this.leerFuncionalidad(ident.asignacionOrigen.checklistDevolucion);
+    const respuestas = this.leerRespuestas(ident.asignacionOrigen.checklistDevolucion);
     const placa = ident.activoEsperado.numeroActivo;
 
     await this.prisma.$transaction(async (tx) => {
       await this.cerrar(tx, ident.id, EstadoIdentificacion.CONFIRMADA, dto, usuarioId);
-      if (funcional) {
+      if (respuestas.funcionalEfectivo) {
         await this.solicitudes.crearReplaqueteoPendienteTx(tx, {
           idActivo: ident.idActivoEsperado,
           idUsuario: usuarioId,
@@ -225,21 +225,24 @@ export class IdentificacionesPendientesService {
           idAsignacionOrigen: ident.idAsignacionOrigen,
         });
       } else {
-        await this.generarBajaYDescuento(tx, ident, usuarioId, 'Se confirmó que la unidad recibida sin placa es la asignada y no funciona.');
+        await this.generarSolicitudesPorIdentificacion(
+          tx, ident, usuarioId, 'Se confirmó que la unidad recibida sin placa es la asignada y no funciona.',
+          respuestas.danioFisico === true,
+        );
       }
       await this.registrarHistorial(tx, ident.idActivoEsperado, usuarioId, 'IDENTIFICACION_CONFIRMADA', ident.id, dto);
     });
     return this.obtener(id);
   }
 
-  /** Se descartó que sea la unidad asignada: esa sigue sin aparecer, así que procede su baja y su descuento. */
+  /** Se descartó que sea la unidad asignada: esa sigue sin aparecer y corresponde tramitar su baja. */
   async descartar(id: number, dto: ResolverIdentificacionDto, usuarioId: number, rol?: string) {
     const ident = await this.cargarPendiente(id);
     if (rol) exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), ident.activoEsperado.idSede);
 
     await this.prisma.$transaction(async (tx) => {
       await this.cerrar(tx, ident.id, EstadoIdentificacion.DESCARTADA, dto, usuarioId);
-      await this.generarBajaYDescuento(
+      await this.generarSolicitudesPorIdentificacion(
         tx,
         ident,
         usuarioId,
@@ -290,12 +293,12 @@ export class IdentificacionesPendientesService {
     return ident;
   }
 
-  private leerFuncionalidad(checklist: unknown): boolean {
+  private leerRespuestas(checklist: unknown) {
     const c = checklist as ChecklistDevolucionPersistido | null;
-    if (!c || c.version !== 2) {
+    if (!c || c.version !== 2 || typeof c.respuestas?.funcionalEfectivo !== 'boolean') {
       throw new BadRequestException('La devolución no tiene el registro de inspección esperado; no se puede resolver.');
     }
-    return c.respuestas.funcionalEfectivo;
+    return c.respuestas;
   }
 
   private cerrar(tx: Prisma.TransactionClient, id: number, estado: EstadoIdentificacion, dto: ResolverIdentificacionDto, usuarioId: number) {
@@ -324,20 +327,23 @@ export class IdentificacionesPendientesService {
   }
 
   /**
-   * BAJA + DESCUENTO de la unidad asignada, en la cola del administrador. Se registran como
+   * Solicitudes de la unidad asignada, en la cola del administrador. Se registran como
    * "primer nivel automático" (TECNICO_II) para que NO queden aprobadas de entrada: la decisión
    * final sobre un hecho que acaba de validarse sigue siendo del Administrador de Activos.
    */
-  private async generarBajaYDescuento(
+  private async generarSolicitudesPorIdentificacion(
     tx: Prisma.TransactionClient,
     ident: { idActivoEsperado: number; idAsignacionOrigen: number; activoEsperado: { numeroActivo: string } },
     usuarioId: number,
     razon: string,
+    danioFisico = false,
   ) {
-    for (const [tipo, detalle] of [
-      [TipoSolicitud.BAJA, 'Se genera baja de la unidad asignada'],
-      [TipoSolicitud.DESCUENTO, 'Se genera descuento por no devolver la unidad asignada'],
-    ] as const) {
+    const tipos: TipoSolicitud[] = [TipoSolicitud.BAJA];
+    if (danioFisico) tipos.push(TipoSolicitud.DESCUENTO);
+    for (const tipo of tipos) {
+      const detalle = tipo === TipoSolicitud.DESCUENTO
+        ? 'Se genera descuento por daño físico en la unidad asignada'
+        : 'Se genera baja de la unidad asignada';
       await this.solicitudes.crearParaTx(
         tx,
         {

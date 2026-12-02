@@ -197,10 +197,10 @@ escribía):
 | Situación | Clasificación | Efecto |
 |---|---|---|
 | Misma unidad, placa coincide, funcional | `DEVOLUCION_OK` | → `DISPONIBLE`, sin Solicitudes |
-| Misma unidad, dañada (con o sin placa) | `DANO_FISICO` | → `EN_REVISION` + Solicitud `BAJA` + `DESCUENTO` |
+| Misma unidad, no funcional (con o sin placa) | `DANO_FISICO` | → `EN_REVISION` + `BAJA`, con `DESCUENTO` solo si el checklist registra daño físico |
 | Sin placa, confirmada, funcional | `DEVOLUCION_OK` | Replaqueteo **inmediato en la misma fila** (`nuevaPlaca` obligatoria) → `DISPONIBLE` |
-| Sin placa, no se pudo confirmar | `SIN_PLACA_NO_IDENTIFICADA` | → `EN_REVISION` + `BAJA` + `DESCUENTO` (sin activo recibido que auditar) |
-| Placa de OTRA unidad (**el caso más importante**) | `DIADEMA_DIFERENTE` | Original → `EN_REVISION` + `BAJA` + `DESCUENTO`; unidad recibida → `EN_REVISION` + Solicitud `REVISION` propia |
+| Sin placa, no se pudo confirmar | `SIN_PLACA_NO_IDENTIFICADA` | → `EN_REVISION` e identificación pendiente |
+| Placa de OTRA unidad (**el caso más importante**) | `DIADEMA_DIFERENTE` | Original → `EN_REVISION` + `BAJA`; unidad recibida → `EN_REVISION` + Solicitud `REVISION` propia |
 
 Reglas duras (verificadas con tests, ver `asignaciones.service.spec.ts`):
 - La diadema **originalmente asignada** (`idActivo`) nunca se sustituye por la **físicamente

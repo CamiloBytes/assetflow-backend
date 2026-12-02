@@ -267,20 +267,20 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
   });
 
   // ---------------------------------------------------------------- escenario 3
-  it('3. no funcional -> DANO_FISICO, EN_REVISION, BAJA + DESCUENTO', async () => {
+  it('3. falla funcional sin daño físico genera solo BAJA', async () => {
     const { prisma, solicitudes, service } = armar();
 
     const r = await service.devolver(10, noFuncionalConPlaca('DIA-001'), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DANO_FISICO');
     expect(prisma.estadoDe(1)).toBe('EN_REVISION');
-    expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA', 'DESCUENTO']);
+    expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA']);
     expect(solicitudes.every((s) => s.idActivo === 1 && s.idAsignacionOrigen === 10)).toBe(true);
     expect(prisma.asignaciones.get(10).estadoDevolucion).toBe('CON_NOVEDAD');
   });
 
   it('no funcional con "Daño físico" como falla exige y conserva el tipo de daño', async () => {
-    const { service } = armar();
+    const { service, solicitudes } = armar();
     await expect(
       service.devolver(10, noFuncionalConPlaca('DIA-001', { fallasPrincipales: ['DANO_FISICO' as any] }), 1, RolNombre.TECNICO),
     ).rejects.toThrow(BadRequestException);
@@ -293,6 +293,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     );
     expect(r.respuestas.danioFisico).toBe(true);
     expect(r.respuestas.tiposDanio).toEqual(['DIADEMA_ROTA']);
+    expect(solicitudes.map((solicitud) => solicitud.tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO']);
   });
 
   // ---------------------------------------------------------------- escenarios 4, 5, 6
@@ -438,7 +439,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       expect(solicitudesServiceMock.registrarReplaqueteoAprobadoTx).toHaveBeenCalledTimes(1);
     });
 
-    it('sin placa + identidad confirmada pero NO funcional -> baja/descuento, sin replaquetado pendiente', async () => {
+    it('sin placa + identidad confirmada pero NO funcional -> solo baja, sin replaquetado pendiente', async () => {
       const { prisma, solicitudes, service } = armar();
 
       const r = await service.devolver(
@@ -450,13 +451,13 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
       expect(r.resultado).toBe('DANO_FISICO');
       expect(r.accionesPendientes).toEqual([]);
-      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA', 'DESCUENTO']);
+      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA']);
       expect(prisma.activos.get(1).numeroActivo).toBe('DIA-001');
     });
   });
 
   // ---------------------------------------------------------------- escenario 7
-  it('7. placa visible que NO coincide -> DIADEMA_DIFERENTE, ambas EN_REVISION, 3 Solicitudes, no se sustituye la original', async () => {
+  it('7. placa visible que NO coincide -> DIADEMA_DIFERENTE, ambas EN_REVISION, 2 solicitudes, no se sustituye la original', async () => {
     const { prisma, solicitudes, service } = armar({
       activos: [
         { id: 1, numeroActivo: 'DIA-001' }, // originalmente asignada
@@ -464,7 +465,11 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       ],
     });
 
-    const r = await service.devolver(10, okConPlaca('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
+    const r = await service.devolver(10, noFuncionalConPlaca('DIA-025', {
+      fallasPrincipales: ['DANO_FISICO' as any],
+      tiposDanio: ['DIADEMA_ROTA' as any],
+      observacionesDevolucion: 'Entregó una diadema distinta a la asignada',
+    }), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
     expect(r.placaCoincide).toBe(false);
@@ -475,7 +480,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     expect(prisma.asignaciones.get(10).idActivoRecibido).toBe(2);
     const porTipo = Object.fromEntries(solicitudes.map((s) => [s.tipoSolicitud, s]));
     expect(porTipo.BAJA.idActivo).toBe(1);
-    expect(porTipo.DESCUENTO.idActivo).toBe(1);
+    expect(porTipo.DESCUENTO).toBeUndefined();
     expect(porTipo.REVISION.idActivo).toBe(2);
     expect(r.observacionesGeneradas).toContain('NO corresponde al activo asignado (DIA-001)');
   });
@@ -486,7 +491,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     const r = await service.devolver(10, noFuncionalConPlaca('DIA-025', { observacionesDevolucion: 'Entregó una diadema distinta a la asignada' }), 1, RolNombre.TECNICO);
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
-    expect(solicitudes).toHaveLength(3);
+    expect(solicitudes.map((solicitud) => solicitud.tipoSolicitud)).toEqual(['BAJA', 'REVISION']);
   });
 
   // ---------------------------------------------------------------- escenarios 8, 9, 10
@@ -909,7 +914,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
   });
 
-  it('entregar una unidad ajena abre el caso de revisión con su observación y espera su resolución para la baja y el descuento', async () => {
+  it('entregar una unidad ajena abre el caso de revisión con su observación y espera su resolución para la baja', async () => {
     const { prisma, service, casosUnidadAjenaMock, solicitudesServiceMock } = armar({
       activos: [{ id: 1, numeroActivo: 'DIA-001' }, { id: 2, numeroActivo: 'DIA-025', idEstado: 2 }],
     });
@@ -926,9 +931,9 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       observacion: 'Entregó la diadema de otro compañero',
       codigoOperacion: 'MOV-2026-000001',
     });
-    // La baja y el descuento nacen "esperando al caso".
+    // La baja de la unidad asignada queda pendiente del caso.
     const opciones = solicitudesServiceMock.crearParaTx.mock.calls.map((c) => c[3]);
-    expect(opciones).toEqual([{ esperarCaso: true }, { esperarCaso: true }, undefined]);
+    expect(opciones).toEqual([{ esperarCaso: true }, undefined]);
   });
 
   it('el caso se abre ANTES de pasar la unidad ajena a revisión: guarda su estado tal como llegó', async () => {
@@ -951,8 +956,8 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     await service.devolver(10, noFuncionalConPlaca('DIA-001'), 1, RolNombre.TECNICO);
 
     expect(casosUnidadAjenaMock.abrirTx).not.toHaveBeenCalled();
-    // Genera baja y descuento como siempre, pero sin esperar a ningún caso.
-    expect(solicitudesServiceMock.crearParaTx.mock.calls.map((c) => c[3])).toEqual([{ esperarCaso: false }, { esperarCaso: false }]);
+    // La baja se genera sin esperar un caso de unidad ajena.
+    expect(solicitudesServiceMock.crearParaTx.mock.calls.map((c) => c[3])).toEqual([{ esperarCaso: false }]);
   });
 
   it('la unidad recibida ya DADO_DE_BAJA no se modifica (irreversible) y no genera Solicitud propia', async () => {
@@ -962,7 +967,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
     expect(r.resultado).toBe('DIADEMA_DIFERENTE');
     expect(prisma.estadoDe(2)).toBe('DADO_DE_BAJA'); // sin cambios
-    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO']); // sin REVISION
+    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA']); // sin REVISION
   });
 
   it('placa recibida inexistente en el sistema -> 400, no se procesa nada', async () => {
@@ -991,7 +996,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
     expect(entradaDevolucion.idUsuario).toBe(7);
     expect(entradaDevolucion.detalles.clasificacion).toBe('DIADEMA_DIFERENTE');
     expect(entradaDevolucion.detalles.numeroActivoRecibido).toBe('DIA-025');
-    expect(entradaDevolucion.detalles.idsSolicitudesGeneradas.length).toBe(3);
+    expect(entradaDevolucion.detalles.idsSolicitudesGeneradas).toHaveLength(2);
 
     const entradaRecibida = prisma.historial.find((h) => h.accion === 'RECIBIDA_EN_DEVOLUCION_AJENA');
     expect(entradaRecibida.idActivo).toBe(2);
@@ -1044,7 +1049,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       expect(prisma.historial.some((h) => h.accion === 'DEVOLUCION_EN_GARANTIA')).toBe(true);
     });
 
-    it('G2: mismo defecto pero garantía YA vencida -> EN_REVISION con BAJA + DESCUENTO', async () => {
+    it('G2: mismo defecto pero garantía YA vencida -> EN_REVISION con BAJA', async () => {
       const { prisma, solicitudes, service } = armar({
         activos: [
           {
@@ -1060,7 +1065,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
       expect(r.estadoFinal).toBe('EN_REVISION');
       expect(prisma.estadoDe(1)).toBe('EN_REVISION');
-      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA', 'DESCUENTO']);
+      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA']);
       expect(prisma.historial.some((h) => h.accion === 'DEVOLUCION_EN_GARANTIA')).toBe(false);
     });
 
@@ -1072,7 +1077,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
       const r = await service.devolver(10, defectoDeFabrica(), 1, RolNombre.TECNICO);
 
       expect(r.estadoFinal).toBe('EN_REVISION');
-      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA', 'DESCUENTO']);
+      expect(solicitudes.map((s) => s.tipoSolicitud).sort()).toEqual(['BAJA']);
     });
 
     it('G4: la garantía no aplica si la unidad es FUNCIONAL (no hay defecto que reclamar)', async () => {
@@ -1103,7 +1108,7 @@ describe('AsignacionesService.devolver — flujo de preguntas de inspección', (
 
       expect(r.resultado).toBe('DIADEMA_DIFERENTE');
       expect(prisma.estadoDe(1)).toBe('EN_REVISION');
-      expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO', 'REVISION']);
+      expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'REVISION']);
     });
   });
 });

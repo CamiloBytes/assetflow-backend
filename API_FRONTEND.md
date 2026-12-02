@@ -949,12 +949,12 @@ se le explica qué le falta.
 |---|---|---|---|
 | Misma unidad, placa visible y coincide, funcional (con o sin daño que **no** afecta el funcionamiento) | `DEVOLUCION_OK` | `DISPONIBLE` | Sin Solicitudes. El daño queda registrado en la inspección y en el acta. |
 | Funcional pero el daño **sí afecta** el funcionamiento | `DANO_FISICO` | `EN_REVISION` | Se trata como no funcional (ver siguiente fila). |
-| Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitudes `BAJA` + `DESCUENTO` (sección 13). |
+| Misma unidad, **no funcional** | `DANO_FISICO` | `EN_REVISION` | Solicitud `BAJA`; se agrega `DESCUENTO` si el checklist registra daño físico en esa misma unidad. |
 | No funcional + `defectoFabricante=true` + garantía del lote **vigente** | `DANO_FISICO` | `EN_GARANTIA` | Sin Solicitudes (la resuelve un humano; no hay endpoint de cambio manual de estado de diadema). |
 | Sin placa visible, identidad confirmada, funcional, **con** `nuevaPlaca` (solo admin) | `DEVOLUCION_OK` | `DISPONIBLE` | Replaquetea la misma fila y deja auditoría de la placa. |
 | Sin placa visible, identidad confirmada, funcional, **sin** `nuevaPlaca` | `SIN_PLACA_CONFIRMADA` | `EN_REVISION` | **Pendiente de replaquetado** (`accionesPendientes: ["REGISTRAR_NUEVA_PLACA"]`). Nunca queda `DISPONIBLE`. Sin Solicitudes de baja/descuento. Abre una solicitud **`REPLAQUETEO`** `PENDIENTE` (viene en `solicitudesGeneradas`; sin nivel 1: la aprueba `ADMIN_ACTIVOS_TI` con la placa, sección 13). `PATCH /asignaciones/:id/replaquetear` es el atajo del administrador y **aprueba esa misma solicitud**. |
-| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | **Sin baja ni descuento automáticos** (no hay evidencia de pérdida, solo de que no se sabe). Abre una **identificación pendiente** (sección 13) y `accionesPendientes: ["VALIDAR_IDENTIDAD"]`. La baja y el descuento solo proceden si la validación descarta que sea la unidad asignada. |
-| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | Abre un **caso de revisión** (sección 13): la baja y el descuento esperan a que se resuelva. La asignada: `BAJA` + `DESCUENTO`. La recibida: `EN_REVISION` + `REVISION` propia, **salvo que siga asignada a otro empleado**, caso en que no se toca (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
+| Sin placa visible, identidad **no** confirmada | `SIN_PLACA_NO_IDENTIFICADA` | `EN_REVISION` | **Sin baja ni descuento automáticos** (no hay evidencia de pérdida, solo de que no se sabe). Abre una **identificación pendiente** (sección 13) y `accionesPendientes: ["VALIDAR_IDENTIDAD"]`. Al resolver la identificación se evalúan la unidad confirmada y el daño registrado. |
+| Placa visible que **no** es la asignada (**el caso más importante**) | `DIADEMA_DIFERENTE` | `EN_REVISION` | Abre un **caso de revisión** (sección 13): la baja espera a que se resuelva. La asignada: `BAJA`. La recibida: `EN_REVISION` + `REVISION` propia, **salvo que siga asignada a otro empleado**, caso en que no se toca (nunca sustituye a la original: `idActivoRecibido` aparte de `idActivo`). |
 
 **Response 200:**
 ```json
@@ -1057,8 +1057,7 @@ ambas filas de historial y ambas actas comparten `codigoOperacion`). La unidad q
 
 La respuesta trae, además de `activoRetirado`, `activoEntregado` y `solicitudesGeneradas`, el bloque
 `devolucion: { resultado, estadoFinal, observacionesGeneradas, accionesPendientes, permisosRequeridos }`
-de la unidad retirada. Un cambio **no blanquea un daño real**: una unidad que sale dañada genera
-`BAJA`/`DESCUENTO` y la nueva se entrega igual. Mismas reglas de `403` para `nuevaPlaca`.
+de la unidad retirada. Una unidad no funcional genera `BAJA` cuando corresponde y se agrega `DESCUENTO` si el checklist confirma daño físico en esa unidad. La entrega de la nueva conserva sus validaciones, incluidas las de `nuevaPlaca`.
 
 #### Acta PDF de la devolución
 
@@ -1314,13 +1313,13 @@ Cuando una devolución o un cambio recibe una placa que pertenece a **otro** act
 (`resultado: "DIADEMA_DIFERENTE"`), el backend abre un **caso de revisión** además de las
 solicitudes de siempre. Es lo que consultan los usuarios de validación.
 
-- La **unidad asignada** (la que debía devolver) queda `EN_REVISION` con su `BAJA` y su `DESCUENTO`.
+- La **unidad asignada** (la que debía devolver) queda `EN_REVISION` con su `BAJA`.
 - La **unidad recibida** no se da por recibida como del empleado: **su asignación y su estado no se
   tocan**. Si seguía asignada a otro empleado, ese titular se conserva y la devolución se registra
   igual (antes respondía `400` y no quedaba evidencia).
 - La observación del técnico (`observacionesDevolucion`) es **obligatoria** en este caso (mínimo 10
   caracteres). Una placa de otra categoría se rechaza con `400` (error de captura).
-- **Mientras el caso está `ABIERTO`, la baja y el descuento no se pueden aprobar** (ni
+- **Mientras el caso está `ABIERTO`, la baja y cualquier descuento histórico asociado no se pueden aprobar** (ni
   `aprobar-nivel1` ni `aprobar`: `400` con el número del caso). Rechazarlas sí se puede. Si quien
   registró la devolución es `ADMIN_ACTIVOS_TI`, tampoco quedan aprobadas de entrada: pasan a su cola
   final como `APROBADA_NIVEL_1` y esperan igual.
@@ -1368,10 +1367,10 @@ empleado ya entregó la unidad que este tenía asignada, y este entregó la suya
 
 | `resolucion` | Efecto |
 |---|---|
-| `DEVOLUCION_INCORRECTA_CONFIRMADA` | Sí entregó una unidad distinta. Cierra el caso y la baja y el descuento **siguen su curso** normal |
-| `INTERCAMBIO_ENTRE_EMPLEADOS` | Dos empleados se intercambiaron las unidades. Exige el caso espejo (`400` si no existe) y **cierra los dos casos**, anulando la baja y el descuento de ambos |
-| `PRESTAMO_AUTORIZADO` | Se anulan la baja y el descuento |
-| `ERROR_DE_CAPTURA` | Se anulan la baja y el descuento |
+| `DEVOLUCION_INCORRECTA_CONFIRMADA` | Sí entregó una unidad distinta. Cierra el caso y la baja **sigue su curso** normal. Aplica también a descuentos históricos asociados |
+| `INTERCAMBIO_ENTRE_EMPLEADOS` | Dos empleados se intercambiaron las unidades. Exige el caso espejo (`400` si no existe) y **cierra los dos casos**, anulando las bajas y los descuentos históricos asociados de ambos |
+| `PRESTAMO_AUTORIZADO` | Se anula la baja y cualquier descuento histórico asociado |
+| `ERROR_DE_CAPTURA` | Se anula la baja y cualquier descuento histórico asociado |
 | `DATO_INCONSISTENTE` | Solo libera el caso: decide la cola normal de solicitudes |
 
 Al **anular** (`INTERCAMBIO_ENTRE_EMPLEADOS`, `PRESTAMO_AUTORIZADO`, `ERROR_DE_CAPTURA`) la baja y el
@@ -1445,10 +1444,10 @@ sabe; `SOLO_MODELO` (otras unidades del mismo modelo en `DISPONIBLE`/`EN_REVISIO
 
 | Acción | Qué significa | Qué sigue |
 |---|---|---|
-| `confirmar` | La unidad que llegó **es** la que tenía asignada | Si **funciona**: solicitud `REPLAQUETEO` (necesita su placa). Si **no funciona**: `BAJA` + `DESCUENTO` |
-| `descartar` | **No** es la asignada: esa no fue devuelta | `BAJA` + `DESCUENTO` de la unidad asignada |
+| `confirmar` | La unidad que llegó **es** la que tenía asignada | Si **funciona**: solicitud `REPLAQUETEO` (necesita su placa). Si **no funciona**: `BAJA` y, con daño físico registrado, `DESCUENTO` |
+| `descartar` | **No** es la asignada: esa no fue devuelta | `BAJA` de la unidad asignada |
 
-La baja y el descuento nacen en la cola del administrador **sin aprobarse** (como "primer nivel
+Las solicitudes generadas nacen en la cola del administrador **sin aprobarse** (como "primer nivel
 automático"): la decisión final sigue siendo de `ADMIN_ACTIVOS_TI`.
 
 ## 14. Historial de activos
