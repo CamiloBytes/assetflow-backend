@@ -1220,7 +1220,7 @@ sistema no se cambia con `PATCH /activos/:id/estado` ni con ninguna otra solicit
 excepción** es una solicitud `REPLAQUETEO` aprobada (más abajo), que es como se reactiva una
 unidad que reaparece (ver `POST /dispositivos/:id/reaparicion`, sección 20.8). Si se **aprueba** una
 `REVISION`, el activo pasa a `DISPONIBLE`.
-Rechazar cualquiera de las dos deja el activo tal cual (`EN_REVISION`).
+Rechazar una `BAJA` o `REVISION` conserva el estado del activo. Al rechazar un `DESCUENTO` en cualquiera de los dos niveles, el equipo pasa de `EN_REVISION` a `DISPONIBLE` si no tiene una asignación abierta ni un caso abierto de unidad ajena.
 
 #### `REPLAQUETEO` — la unidad espera una placa del área encargada
 
@@ -1291,7 +1291,7 @@ no está `PENDIENTE`.
 { "observacionesRespuesta": "No procede, fue un error de registro" }
 ```
 **Termina el proceso aquí mismo**: la solicitud queda `RECHAZADA` sin llegar al Administrador de
-Activos. Envía correo al solicitante.
+Activos. Aplica la misma regla de disponibilidad para `DESCUENTO` que el rechazo final y envía correo al solicitante.
 
 ---
 

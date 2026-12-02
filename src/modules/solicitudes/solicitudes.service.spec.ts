@@ -58,6 +58,13 @@ class FakePrisma {
       Object.assign(activo, data);
       return activo;
     },
+    updateMany: async ({ where, data }: any) => {
+      const activo = this.activos.get(where.id);
+      const asignado = [...this.asignaciones.values()].some(a => a.idActivo === where.id && a.fechaDevolucion === null);
+      if (!activo || this.estadoDe(activo.id) !== where.estado.nombreEstado || asignado) return { count: 0 };
+      Object.assign(activo, data);
+      return { count: 1 };
+    },
   };
 
   estado = {
@@ -177,6 +184,41 @@ describe('SolicitudesService — aprobación en dos niveles (Solicitudes generad
     await service.aprobar(3, 2, {});
 
     expect(prisma.estadoDe(2)).toBe('DISPONIBLE');
+  });
+
+  it.each(['primer nivel', 'final', 'manual'])('rechazar DESCUENTO (%s) libera el equipo y registra el cambio', async nivel => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1 });
+    prisma.seedSolicitud({
+      id: 1, idActivo: 1, tipoSolicitud: 'DESCUENTO',
+      idAsignacionOrigen: nivel === 'manual' ? null : 10,
+      estadoSolicitud: nivel === 'final' ? 'APROBADA_NIVEL_1' : 'PENDIENTE',
+    });
+    const service = crearService(prisma);
+
+    const resultado = nivel === 'primer nivel'
+      ? await service.rechazarNivel1(1, 50, {})
+      : await service.rechazar(1, 9, {});
+
+    expect(resultado.estadoSolicitud).toBe('RECHAZADA');
+    expect(prisma.estadoDe(1)).toBe('DISPONIBLE');
+    expect(prisma.historial[0].detalles).toMatchObject({ estadoAnterior: 'EN_REVISION', estadoNuevo: 'DISPONIBLE' });
+  });
+
+  it('rechazar DESCUENTO conserva el estado de un equipo con asignación abierta o dado de baja', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1 });
+    prisma.asignaciones.set(10, { idActivo: 1, fechaDevolucion: null });
+    prisma.seedActivo({ id: 2, idEstado: 4 });
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'DESCUENTO' });
+    prisma.seedSolicitud({ id: 2, idActivo: 2, tipoSolicitud: 'DESCUENTO' });
+    const service = crearService(prisma);
+
+    await service.rechazar(1, 9, {});
+    await service.rechazar(2, 9, {});
+
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
+    expect(prisma.estadoDe(2)).toBe('DADO_DE_BAJA');
   });
 
   it('rechazar REVISION en nivel 2 -> el activo NO cambia (sigue EN_REVISION)', async () => {
@@ -465,6 +507,14 @@ describe('SolicitudesService — la baja y el descuento esperan al caso de unida
     prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'BAJA', idAsignacionOrigen: 10, estadoSolicitud: 'APROBADA_NIVEL_1' });
 
     await expect(service.rechazar(1, 9, {})).resolves.toMatchObject({ estadoSolicitud: 'RECHAZADA' });
+  });
+
+  it('rechazar el descuento con caso ABIERTO conserva el equipo en revisión', async () => {
+    const { prisma, service } = conCaso('ABIERTO');
+    prisma.seedSolicitud({ id: 1, idActivo: 1, tipoSolicitud: 'DESCUENTO', idAsignacionOrigen: 10 });
+
+    await expect(service.rechazarNivel1(1, 50, {})).resolves.toMatchObject({ estadoSolicitud: 'RECHAZADA' });
+    expect(prisma.estadoDe(1)).toBe('EN_REVISION');
   });
 
   it('con el caso RESUELTO se aprueban con normalidad', async () => {

@@ -366,6 +366,22 @@ export class SolicitudesService {
     return this.resolver(solicitudId, usuarioAprobadorId, EstadoSolicitud.RECHAZADA, dto);
   }
 
+  private async actualizarDecision(
+    tx: Prisma.TransactionClient,
+    id: number,
+    estadoEsperado: EstadoSolicitud,
+    data: Prisma.SolicitudUncheckedUpdateInput,
+  ) {
+    try {
+      return await tx.solicitud.update({ where: { id, estadoSolicitud: estadoEsperado }, data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new BadRequestException('Esta solicitud ya cambió de estado. Actualiza antes de resolverla.');
+      }
+      throw error;
+    }
+  }
+
   /**
    * Aprobación de primer nivel (TECNICO_II), solo para Solicitudes generadas automáticamente
    * por una devolución irregular (idAsignacionOrigen != null). No cambia el estado del activo
@@ -385,14 +401,11 @@ export class SolicitudesService {
     }
     await this.exigirCasoResuelto(solicitud);
 
-    const actualizada = await this.prisma.solicitud.update({
-      where: { id: solicitudId },
-      data: {
-        estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1,
-        idUsuarioApruebaNivel1: usuarioId,
-        fechaAprobacionNivel1: new Date(),
-        observacionesNivel1: dto.observacionesRespuesta,
-      },
+    const actualizada = await this.actualizarDecision(this.prisma, solicitudId, EstadoSolicitud.PENDIENTE, {
+      estadoSolicitud: EstadoSolicitud.APROBADA_NIVEL_1,
+      idUsuarioApruebaNivel1: usuarioId,
+      fechaAprobacionNivel1: new Date(),
+      observacionesNivel1: dto.observacionesRespuesta,
     });
 
     // Gap detectado: hasta ahora nadie se enteraba de que una solicitud quedó lista para la
@@ -415,6 +428,27 @@ export class SolicitudesService {
     exigirSedeEditable(await this.sedesAcceso.accesoDe(usuarioId, rol), idSede);
   }
 
+  private async liberarActivoPorRechazoDeDescuento(
+    tx: Prisma.TransactionClient,
+    solicitud: { tipoSolicitud: TipoSolicitud; idActivo: number; idAsignacionOrigen: number | null },
+  ) {
+    if (solicitud.tipoSolicitud !== TipoSolicitud.DESCUENTO) return;
+    if (solicitud.idAsignacionOrigen !== null && await tx.casoUnidadAjena.findFirst({
+      where: { idAsignacionOrigen: solicitud.idAsignacionOrigen, estado: EstadoCasoUnidadAjena.ABIERTO },
+    })) return;
+
+    const disponible = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.DISPONIBLE } });
+    const { count } = await tx.activo.updateMany({
+      where: {
+        id: solicitud.idActivo,
+        estado: { nombreEstado: EstadoActivo.EN_REVISION },
+        asignaciones: { none: { fechaDevolucion: null } },
+      },
+      data: { idEstado: disponible.id },
+    });
+    if (count) return { estadoAnterior: EstadoActivo.EN_REVISION, estadoNuevo: EstadoActivo.DISPONIBLE };
+  }
+
   /** Rechazo de primer nivel: termina el proceso aquí mismo, no llega al Administrador de Activos. */
   async rechazarNivel1(solicitudId: number, usuarioId: number, dto: ResolverSolicitudDto, rol?: string) {
     const solicitud = await this.prisma.solicitud.findUnique({
@@ -431,27 +465,25 @@ export class SolicitudesService {
     }
 
     const actualizada = await this.prisma.$transaction(async (tx) => {
-      const solicitudActualizada = await tx.solicitud.update({
-        where: { id: solicitudId },
-        data: {
-          estadoSolicitud: EstadoSolicitud.RECHAZADA,
-          idUsuarioApruebaNivel1: usuarioId,
-          fechaAprobacionNivel1: new Date(),
-          observacionesNivel1: dto.observacionesRespuesta,
-          // Se dejan también los campos de decisión final para que quede claro, consultando
-          // solo esos campos, que el proceso terminó (sin necesidad de mirar el nivel 1 aparte).
-          idUsuarioAprueba: usuarioId,
-          fechaRespuesta: new Date(),
-          observacionesRespuesta: dto.observacionesRespuesta,
-        },
+      const solicitudActualizada = await this.actualizarDecision(tx, solicitudId, EstadoSolicitud.PENDIENTE, {
+        estadoSolicitud: EstadoSolicitud.RECHAZADA,
+        idUsuarioApruebaNivel1: usuarioId,
+        fechaAprobacionNivel1: new Date(),
+        observacionesNivel1: dto.observacionesRespuesta,
+        // Se dejan también los campos de decisión final para que quede claro, consultando
+        // solo esos campos, que el proceso terminó (sin necesidad de mirar el nivel 1 aparte).
+        idUsuarioAprueba: usuarioId,
+        fechaRespuesta: new Date(),
+        observacionesRespuesta: dto.observacionesRespuesta,
       });
 
+      const cambioEstado = await this.liberarActivoPorRechazoDeDescuento(tx, solicitud);
       await tx.historialActivo.create({
         data: {
           idActivo: solicitud.idActivo,
           idUsuario: usuarioId,
           accion: 'SOLICITUD_RECHAZADA_NIVEL_1',
-          detalles: { idSolicitud: solicitudId, observaciones: dto.observacionesRespuesta },
+          detalles: { idSolicitud: solicitudId, observaciones: dto.observacionesRespuesta, ...cambioEstado },
         },
       });
 
@@ -509,15 +541,12 @@ export class SolicitudesService {
     if (decision === EstadoSolicitud.APROBADA) await this.exigirCasoResuelto(solicitud);
 
     const resultado = await this.prisma.$transaction(async (tx) => {
-      const solicitudActualizada = await tx.solicitud.update({
-        where: { id: solicitudId },
-        data: {
-          estadoSolicitud: decision,
-          idUsuarioAprueba: usuarioAprobadorId,
-          fechaRespuesta: new Date(),
-          observacionesRespuesta: dto.observacionesRespuesta,
-          ...(aprobandoReplaqueteo ? { placaNueva: placa } : {}),
-        },
+      const solicitudActualizada = await this.actualizarDecision(tx, solicitudId, estadoResoluble, {
+        estadoSolicitud: decision,
+        idUsuarioAprueba: usuarioAprobadorId,
+        fechaRespuesta: new Date(),
+        observacionesRespuesta: dto.observacionesRespuesta,
+        ...(aprobandoReplaqueteo ? { placaNueva: placa } : {}),
       });
 
       // Si se aprueba BAJA -> DADO_DE_BAJA; si se aprueba REVISION -> vuelve a DISPONIBLE
@@ -545,12 +574,15 @@ export class SolicitudesService {
         await this.aplicarEfectoAprobacion(tx, solicitud.tipoSolicitud, solicitud.idActivo);
       }
 
+      const cambioEstado = decision === EstadoSolicitud.RECHAZADA
+        ? await this.liberarActivoPorRechazoDeDescuento(tx, solicitud)
+        : undefined;
       await tx.historialActivo.create({
         data: {
           idActivo: solicitud.idActivo,
           idUsuario: usuarioAprobadorId,
           accion: `SOLICITUD_${decision}`,
-          detalles: { idSolicitud: solicitudId, observaciones: dto.observacionesRespuesta },
+          detalles: { idSolicitud: solicitudId, observaciones: dto.observacionesRespuesta, ...cambioEstado },
         },
       });
 
