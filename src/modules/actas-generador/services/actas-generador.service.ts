@@ -31,6 +31,7 @@ export interface ListarActasFiltros extends PaginacionQuery {
   documento?: string;
   tipoOperacion?: TipoOperacionActa;
   estado?: EstadoActaDocumento;
+  conDescuento?: 'true';
   desde?: Date;
   hasta?: Date;
 }
@@ -510,10 +511,18 @@ export class ActasGeneradorService {
   }
 
   /** Listado de todas las actas. `documento` es exacto; `q` busca en documento, nombre, consecutivo y archivo. */
-  listar(filtros: ListarActasFiltros) {
+  async listar(filtros: ListarActasFiltros) {
     const where: Prisma.ActaDocumentoWhereInput = {};
+    if (filtros.conDescuento) {
+      const origenes = await this.prisma.solicitud.findMany({
+        where: { tipoSolicitud: 'DESCUENTO', idAsignacionOrigen: { not: null } },
+        select: { idAsignacionOrigen: true },
+      });
+      where.tipoOperacion = TipoOperacionActa.DEVOLUCION;
+      where.idRegistro = { in: origenes.map((o) => o.idAsignacionOrigen!) };
+    }
     if (filtros.documento) where.documentoColaborador = filtros.documento;
-    if (filtros.tipoOperacion) where.tipoOperacion = filtros.tipoOperacion;
+    if (filtros.tipoOperacion && !filtros.conDescuento) where.tipoOperacion = filtros.tipoOperacion;
     if (filtros.estado) where.estado = filtros.estado;
     if (filtros.desde || filtros.hasta) {
       where.fecha = { ...(filtros.desde ? { gte: filtros.desde } : {}), ...(filtros.hasta ? { lte: filtros.hasta } : {}) };

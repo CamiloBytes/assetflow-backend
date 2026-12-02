@@ -56,6 +56,12 @@ export class EstadisticasService {
           valorTotal: inventario.valorTotalInventario,
         },
         solicitudes: {
+          descuentos: {
+            generados: solicitudes.porTipo.DESCUENTO?.total ?? 0,
+            pendientes: solicitudes.porTipo.DESCUENTO?.pendientes ?? 0,
+            aprobadas: solicitudes.porTipo.DESCUENTO?.aprobadas ?? 0,
+            rechazadas: solicitudes.porTipo.DESCUENTO?.rechazadas ?? 0,
+          },
           pendientes: {
             bajas: solicitudes.porTipo.BAJA?.pendientes ?? 0,
             descuentos: solicitudes.porTipo.DESCUENTO?.pendientes ?? 0,
@@ -80,7 +86,7 @@ export class EstadisticasService {
           vencenEn30Dias: garantias.vencenEn30Dias,
           vencenEn60Dias: garantias.vencenEn60Dias,
         },
-        actas: { generadasPeriodo: actas.totalGeneradas, tasaExito: actas.tasaExito, porTipoOperacion: actas.porTipoOperacion },
+        actas: { generadasPeriodo: actas.totalGeneradas, tasaExito: actas.tasaExito, porTipoOperacion: actas.porTipoOperacion, conDescuento: actas.conDescuento },
       };
     } catch (error) {
       this.logger.error('Dashboard failed', error);
@@ -413,8 +419,17 @@ export class EstadisticasService {
         fecha: { gte: desde, lte: hasta },
         ...(textosSede ? { OR: textosSede.map((t) => ({ sede: { equals: t, mode: 'insensitive' as const } })) } : {}),
       },
-      select: { fecha: true, estado: true, tipoOperacion: true, tipoActivo: true, sede: true },
+      select: { fecha: true, estado: true, tipoOperacion: true, tipoActivo: true, sede: true, idRegistro: true },
     });
+    const devoluciones = actas.filter((a) => a.tipoOperacion === 'DEVOLUCION');
+    const origenes = devoluciones.length
+      ? await this.prisma.solicitud.findMany({
+          where: { tipoSolicitud: TipoSolicitud.DESCUENTO, idAsignacionOrigen: { in: devoluciones.map((a) => a.idRegistro) } },
+          select: { idAsignacionOrigen: true },
+        })
+      : [];
+    const idsConDescuento = new Set(origenes.map((o) => o.idAsignacionOrigen));
+    const conDescuento = devoluciones.filter((a) => idsConDescuento.has(a.idRegistro)).length;
 
     const total = actas.length;
     const porEstado = contarPor(actas, (a) => a.estado);
@@ -432,6 +447,7 @@ export class EstadisticasService {
 
     return {
       totalGeneradas: total,
+      conDescuento,
       porEstado,
       tasaExito: total > 0 ? redondear(((total - errores) / total) * 100) : 100,
       porTipoOperacion: contarPor(actas, (a) => a.tipoOperacion),
