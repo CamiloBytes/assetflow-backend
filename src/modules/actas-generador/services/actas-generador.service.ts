@@ -398,8 +398,8 @@ export class ActasGeneradorService {
   /**
    * Identidad real (nombre, documento, cargo) del usuario autenticado que firma un acta como
    * técnico — nunca se arma a partir de lo que mande el frontend. El cargo sale del rol real
-   * (ver CARGO_POR_ROL); documento cae a "No identificado" solo para cuentas creadas antes de
-   * que este campo existiera (no se inventa un número).
+   * (ver CARGO_POR_ROL). La cédula es OBLIGATORIA: sin ella responde 400 (no se inventa un número);
+   * el técnico la registra una vez en Mi perfil.
    */
   private async resolverIdentidadUsuario(usuarioId: number): Promise<{ nombre: string; documento: string; cargo: string }> {
     const usuario = await this.prisma.usuarioSistema.findUnique({
@@ -409,9 +409,12 @@ export class ActasGeneradorService {
     if (!usuario) {
       throw new BadRequestException('El usuario autenticado no existe; no se puede atribuir su identidad en el acta.');
     }
+    if (!usuario.documento) {
+      throw new BadRequestException('Falta tu cédula: regístrala en Mi perfil antes de generar actas.');
+    }
     return {
       nombre: usuario.nombre || usuario.email,
-      documento: usuario.documento || 'No identificado',
+      documento: usuario.documento,
       cargo: CARGO_POR_ROL[usuario.rol.nombre as RolNombre] ?? usuario.rol.nombre,
     };
   }
