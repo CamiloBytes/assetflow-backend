@@ -409,7 +409,7 @@ export class AsignacionesService {
    *
    * La devolución de la unidad saliente se procesa con `procesarDevolucion()`, es decir hereda
    * TODAS las reglas ya existentes (DANO_FISICO, DIADEMA_DIFERENTE, sin placa, garantía). Un cambio
-   * con la unidad vieja dañada sigue generando baja/descuento: el cambio no blanquea un daño real.
+   * con la unidad vieja no funcional genera baja, y descuento si tiene daño físico registrado.
    */
   async cambiar(asignacionId: number, dto: CambioDiademaDto, usuarioId: number, rolUsuario: RolNombre) {
     // Primero el cuestionario: un 403 (placa sin permiso) o un 400 (inspección incompleta) no debe
@@ -1054,8 +1054,7 @@ export class AsignacionesService {
 
     // Llegó sin placa y no se pudo confirmar cuál es: no hay evidencia de pérdida ni de culpa, solo de
     // que no se sabe. Se deja la identificación pendiente (con lo observado, para compararla después)
-    // y la unidad asignada en revisión; la baja y el descuento solo proceden si la validación
-    // descarta que sea la asignada. Antes se generaban solos.
+    // y la unidad asignada en revisión. La validación posterior decide qué solicitudes aplicar.
     if (clasificacion === ClasificacionMovimiento.SIN_PLACA_NO_IDENTIFICADA) {
       const identificacion = await this.identificaciones.abrirTx(tx, {
         idAsignacionOrigen: asignacion.id,
@@ -1102,8 +1101,7 @@ export class AsignacionesService {
       decision: { resultado: clasificacion, estadoFinal: EstadoActivo.EN_REVISION, accionesPendientes: [] },
     });
 
-    // Si entregó la unidad de otro, el caso de revisión debe resolverse antes de que la baja y el
-    // descuento puedan aprobarse; por eso ni siquiera un administrador las deja aprobadas de entrada.
+    // La baja de la unidad asignada espera a que se resuelva el caso de unidad ajena.
     const esUnidadAjena = Boolean(activoRecibido && !placaCoincide && diademaIdentificada !== true);
 
     const solicitudBaja = await this.solicitudesService.crearParaTx(
@@ -1118,19 +1116,21 @@ export class AsignacionesService {
       rolUsuario,
       { esperarCaso: esUnidadAjena },
     );
-    const solicitudDescuento = await this.solicitudesService.crearParaTx(
-      tx,
-      {
-        idActivo: activoOriginal.id,
-        idUsuarioSolicita: usuarioId,
-        tipoSolicitud: TipoSolicitud.DESCUENTO,
-        motivo: `${motivoBase} Se genera descuento por incumplimiento en la devolución correcta.`,
-        idAsignacionOrigen: asignacion.id,
-      },
-      rolUsuario,
-      { esperarCaso: esUnidadAjena },
-    );
-    const solicitudesGeneradas = [solicitudBaja, solicitudDescuento];
+    const solicitudesGeneradas = [solicitudBaja];
+    const solicitudDescuento = esLaMismaUnidad && respuestas.danioFisico
+      ? await this.solicitudesService.crearParaTx(
+          tx,
+          {
+            idActivo: activoOriginal.id,
+            idUsuarioSolicita: usuarioId,
+            tipoSolicitud: TipoSolicitud.DESCUENTO,
+            motivo: `${motivoBase} Se genera descuento por daño físico en la unidad asignada.`,
+            idAsignacionOrigen: asignacion.id,
+          },
+          rolUsuario,
+        )
+      : undefined;
+    if (solicitudDescuento) solicitudesGeneradas.push(solicitudDescuento);
 
     await tx.historialActivo.create({
       data: {
@@ -1146,7 +1146,7 @@ export class AsignacionesService {
           fallasPrincipales: respuestas.fallasPrincipales,
           defectoFabricante: respuestas.defectoFabricante,
           idSolicitudBaja: solicitudBaja.id,
-          idSolicitudDescuento: solicitudDescuento.id,
+          ...(solicitudDescuento ? { idSolicitudDescuento: solicitudDescuento.id } : {}),
         },
       },
     });

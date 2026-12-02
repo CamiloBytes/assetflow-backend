@@ -65,8 +65,8 @@ class FakePrisma {
     this.activos.set(id, { id, numeroActivo, serial: null, idTipoActivo: 1, estadoNombre: 'EN_REVISION', ...over });
   }
 
-  seedAsignacion(id: number, funcional: boolean) {
-    this.asignaciones.set(id, { id, checklistDevolucion: { version: 2, respuestas: { funcionalEfectivo: funcional }, decision: {} } });
+  seedAsignacion(id: number, funcional: boolean, danioFisico = false) {
+    this.asignaciones.set(id, { id, checklistDevolucion: { version: 2, respuestas: { funcionalEfectivo: funcional, danioFisico }, decision: {} } });
   }
 }
 
@@ -131,10 +131,10 @@ describe('IdentificacionesPendientesService.abrirTx', () => {
 });
 
 describe('IdentificacionesPendientesService.confirmar / descartar', () => {
-  async function conIdentificacion(funcional: boolean) {
+  async function conIdentificacion(funcional: boolean, danioFisico = false) {
     const prisma = new FakePrisma();
     prisma.seedActivo(1, 'DIA-001');
-    prisma.seedAsignacion(10, funcional);
+    prisma.seedAsignacion(10, funcional, danioFisico);
     const ctx = crear(prisma);
     const ident = await abrir(ctx.service, prisma);
     jest.spyOn(ctx.service, 'obtener').mockResolvedValue({} as any);
@@ -155,25 +155,28 @@ describe('IdentificacionesPendientesService.confirmar / descartar', () => {
     expect(prisma.historial.at(-1)).toMatchObject({ idActivo: 1, accion: 'IDENTIFICACION_CONFIRMADA' });
   });
 
-  it('confirmar una unidad que NO funciona -> baja y descuento, en la cola del administrador (no aprobados de entrada)', async () => {
-    const { service, solicitudes, ident } = await conIdentificacion(false);
+  it.each([
+    [false, ['BAJA']],
+    [true, ['BAJA', 'DESCUENTO']],
+  ])('confirmar una unidad no funcional con daño físico %s genera %j', async (danioFisico, tipos) => {
+    const { service, solicitudes, ident } = await conIdentificacion(false, danioFisico);
 
     await service.confirmar(ident.id, dto, 9);
 
     expect(solicitudes.crearReplaqueteoPendienteTx).not.toHaveBeenCalled();
-    expect(solicitudes.crearParaTx.mock.calls.map((c: any[]) => c[1].tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO']);
+    expect(solicitudes.crearParaTx.mock.calls.map((c: any[]) => c[1].tipoSolicitud)).toEqual(tipos);
     // Con el rol TECNICO_II quedan en "primer nivel automático", no aprobadas.
     expect(solicitudes.crearParaTx.mock.calls.every((c: any[]) => c[2] === 'TECNICO_II')).toBe(true);
     expect(solicitudes.crearParaTx.mock.calls[0][1]).toMatchObject({ idActivo: 1, idAsignacionOrigen: 10 });
   });
 
-  it('descartar -> la unidad asignada no apareció: procede su baja y su descuento', async () => {
-    const { prisma, service, solicitudes, ident } = await conIdentificacion(true);
+  it('descartar genera solo baja aunque se haya observado daño en la unidad sin identificar', async () => {
+    const { prisma, service, solicitudes, ident } = await conIdentificacion(false, true);
 
     await service.descartar(ident.id, dto, 9);
 
     expect(prisma.identificaciones.get(ident.id)).toMatchObject({ estado: 'DESCARTADA', idUsuarioResuelve: 9 });
-    expect(solicitudes.crearParaTx.mock.calls.map((c: any[]) => c[1].tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO']);
+    expect(solicitudes.crearParaTx.mock.calls.map((c: any[]) => c[1].tipoSolicitud)).toEqual(['BAJA']);
     expect(solicitudes.crearReplaqueteoPendienteTx).not.toHaveBeenCalled();
     expect(prisma.historial.at(-1)).toMatchObject({ accion: 'IDENTIFICACION_DESCARTADA' });
   });

@@ -270,7 +270,7 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     expect(prisma.asignaciones.get(10).fechaDevolucion).toBeInstanceOf(Date);
   });
 
-  it('el cambio NO blanquea un daño real: unidad saliente dañada queda EN_REVISION con BAJA y DESCUENTO, y aun así se entrega la nueva', async () => {
+  it('el cambio con falla de conector genera solo BAJA para la saliente y entrega la nueva', async () => {
     const prisma = new FakePrisma();
     prisma.seedActivo({ id: 1, numeroActivo: 'DIA-001', idCategoriaActivo: 1, estadoInicial: 'ASIGNADO' });
     prisma.seedActivo({ id: 2, numeroActivo: 'DIA-002', idCategoriaActivo: 1 });
@@ -293,7 +293,7 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     );
 
     expect(prisma.estadoDe(1)).toBe('EN_REVISION');
-    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO']);
+    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA']);
     // El empleado no se queda sin herramienta: la entrega ocurre igual.
     expect(prisma.estadoDe(2)).toBe('ASIGNADO');
   });
@@ -361,8 +361,8 @@ describe('AsignacionesService.cambiar — CAMBIO como una sola operación', () =
     expect(res.clasificacionDevolucion).toBe('DIADEMA_DIFERENTE');
     expect(prisma.estadoDe(1)).toBe('EN_REVISION');
     expect(prisma.estadoDe(3)).toBe('EN_REVISION');
-    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'DESCUENTO', 'REVISION']);
-    expect(solicitudes[2].idActivo).toBe(3);
+    expect(solicitudes.map((s) => s.tipoSolicitud)).toEqual(['BAJA', 'REVISION']);
+    expect(solicitudes[1].idActivo).toBe(3);
   });
 
   it('rechaza el cambio si el empleado ya tiene OTRA unidad de la misma categoría abierta', async () => {
