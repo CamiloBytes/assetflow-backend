@@ -57,10 +57,11 @@ export class EstadisticasService {
         },
         solicitudes: {
           descuentos: {
-            generados: solicitudes.porTipo.DESCUENTO?.total ?? 0,
-            pendientes: solicitudes.porTipo.DESCUENTO?.pendientes ?? 0,
-            aprobadas: solicitudes.porTipo.DESCUENTO?.aprobadas ?? 0,
-            rechazadas: solicitudes.porTipo.DESCUENTO?.rechazadas ?? 0,
+            // Concretados: aprobación final (APROBADA, que en los de dos niveles ya pasó por el nivel 1)
+            // con la decisión tomada dentro del periodo.
+            generados: solicitudes.descuentos.concretados,
+            enProceso: solicitudes.descuentos.enProceso,
+            rechazadas: solicitudes.descuentos.rechazados,
           },
           pendientes: {
             bajas: solicitudes.porTipo.BAJA?.pendientes ?? 0,
@@ -152,7 +153,7 @@ export class EstadisticasService {
     const { desde, hasta } = resolverPeriodo(filtros);
     const whereBase: Prisma.SolicitudWhereInput = { ...(filtros.scopeActivo ? { activo: filtros.scopeActivo } : {}), fechaSolicitud: { gte: desde, lte: hasta } };
 
-    const [todas, pendientes, descuentosAprobados] = await Promise.all([
+    const [todas, pendientes, descuentosAprobados, descuentosConcretados] = await Promise.all([
       this.prisma.solicitud.findMany({
         where: whereBase,
         select: { tipoSolicitud: true, estadoSolicitud: true, fechaSolicitud: true, fechaRespuesta: true },
@@ -171,7 +172,16 @@ export class EstadisticasService {
           this.logger.warn('No se pudo calcular valorTotalDescuentosAprobados');
           return [];
         }),
+      this.prisma.solicitud.count({
+        where: {
+          ...(filtros.scopeActivo ? { activo: filtros.scopeActivo } : {}),
+          tipoSolicitud: TipoSolicitud.DESCUENTO,
+          estadoSolicitud: EstadoSolicitud.APROBADA,
+          fechaRespuesta: { gte: desde, lte: hasta },
+        },
+      }),
     ]);
+    const descuentosDelPeriodo = todas.filter((s) => s.tipoSolicitud === TipoSolicitud.DESCUENTO);
 
     const porTipo: Record<string, { total: number; pendientes: number; aprobadas: number; rechazadas: number }> = {};
     for (const s of todas) {
@@ -202,6 +212,11 @@ export class EstadisticasService {
 
     const ahora = new Date();
     return {
+      descuentos: {
+        concretados: descuentosConcretados,
+        enProceso: descuentosDelPeriodo.filter((s) => s.estadoSolicitud === EstadoSolicitud.PENDIENTE || s.estadoSolicitud === EstadoSolicitud.APROBADA_NIVEL_1).length,
+        rechazados: descuentosDelPeriodo.filter((s) => s.estadoSolicitud === EstadoSolicitud.RECHAZADA).length,
+      },
       porEstado: contarPor(todas, (s) => s.estadoSolicitud),
       porTipo,
       tendenciaMensual: mesesOrdenados(tendencia),
