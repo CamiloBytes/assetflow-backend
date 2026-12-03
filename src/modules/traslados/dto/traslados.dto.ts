@@ -1,15 +1,12 @@
+import { Type } from 'class-transformer';
 import { RecortarTexto, TextoObligatorio } from '../../../common/transforms/recortar-texto.transform';
 import { EnteroPositivo } from '../../../common/transforms/entero-positivo.transform';
-import { ArrayMinSize, ArrayMaxSize, ArrayUnique, IsArray, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMinSize, ArrayMaxSize, ArrayUnique, IsArray, IsEnum, IsInt, IsObject, IsOptional, IsString, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { EstadoTraslado } from '@prisma/client';
 import { PaginacionQueryDto } from '../../../common/pagination/paginacion.dto';
 export class MotivoTrasladoDto {
   @RecortarTexto()
   @IsString() @MinLength(3) @MaxLength(1000) motivo: string;
-}
-export class CrearTrasladoDto extends MotivoTrasladoDto {
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ArrayUnique() @EnteroPositivo() @IsInt({ each: true }) @Min(1, { each: true }) idsActivos: number[];
-  @EnteroPositivo() @IsInt() @Min(1) idSedeDestino: number;
 }
 export class ListarTrasladosDto extends PaginacionQueryDto {
   @IsOptional() @IsEnum(EstadoTraslado) estado?: EstadoTraslado;
@@ -29,4 +26,15 @@ export class AutorizarSalidaDto {
   @ValidateIf(o => o.propiedadElementos === PropiedadElementos.TERCERO)
   @TextoObligatorio(150) nombreTercero?: string;
   @TextoObligatorio(500) observaciones: string;
+}
+
+export class CrearTrasladoDto extends MotivoTrasladoDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ArrayUnique() @EnteroPositivo() @IsInt({ each: true }) @Min(1, { each: true }) idsActivos: number[];
+  @EnteroPositivo() @IsInt() @Min(1) idSedeDestino: number;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => AutorizarSalidaDto)
+  datosSalida?: AutorizarSalidaDto;
 }

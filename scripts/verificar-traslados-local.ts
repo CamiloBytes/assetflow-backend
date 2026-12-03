@@ -107,7 +107,7 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   await request(`/activos/${gDestino.id}`, t1, 'GET', undefined, 404);
   await request(`/historial-activos/activo/${gDestino.id}`, t1, 'GET', undefined, 404);
   await request(`/reservas-activo/${gDestino.id}`, t1, 'POST', {}, 403);
-  const crear = (u: number, ids = [dOrigen.id, yOrigen.id], dest = destino, esperado = 201) => request('/traslados', u, 'POST', { idsActivos: ids, idSedeDestino: dest, motivo: 'Traslado de prueba' }, esperado);
+  const crear = (u: number, ids = [dOrigen.id, yOrigen.id], dest = destino, esperado = 201) => request('/traslados', u, 'POST', { idsActivos: ids, idSedeDestino: dest, motivo: 'Traslado de prueba', ...([t2, t2Destino].includes(u) ? { datosSalida: SAL } : {}) }, esperado);
   await crear(as, undefined, undefined, 403);
   await crear(t2, [gDestino.id], origen, 403); // cobertura VER no permite operar
   let tr = await crear(t1); traslados.push(tr.id);
@@ -191,10 +191,21 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   tr = await crear(tDestino, [dOrigen.id], origen); traslados.push(tr.id);
   await request(`/traslados/${tr.id}/cancelar`, t1, 'PATCH', { motivo: 'No es su solicitud' }, 403);
   await request(`/traslados/${tr.id}/cancelar`, tDestino, 'PATCH', { motivo: 'Cancelación de prueba' });
-  // Solicitante nivel 2 no autoriza su propia salida.
+  // La solicitud creada por nivel 2 queda lista para el administrador, con los datos del acta.
+  await request('/traslados', t2, 'POST', { idsActivos: [gOrigen.id], idSedeDestino: destino, motivo: 'Sin datos del acta' }, 400);
   tr = await crear(t2, [gOrigen.id], destino); traslados.push(tr.id);
-  await request(`/traslados/${tr.id}/aprobar-nivel-1`, t2, 'PATCH', SAL, 403);
-  await request(`/traslados/${tr.id}/cancelar`, aa, 'PATCH', { motivo: 'Cerrar prueba' });
+  assert.equal(tr.estado, 'APROBADO_NIVEL_1');
+  assert.equal(tr.idAprobadorNivel1, t2);
+  assert(tr.fechaNivel1);
+  assert.equal(tr.fechaSalida, null);
+  assert.equal((await db.activo.findUniqueOrThrow({ where: { id: gOrigen.id }, include: { estado: true } })).estado.nombreEstado, 'RESERVADO_TRASLADO');
+  assert((await request('/traslados?estado=APROBADO_NIVEL_1', aa)).items.some((item: { id: number }) => item.id === tr.id));
+  assert.equal(await db.historialActivo.count({ where: { idActivo: gOrigen.id, codigoOperacion: tr.codigoOperacion, accion: 'TRASLADO_APROBADO_NIVEL_1' } }), 1);
+  assert(await db.notificacion.findFirst({ where: { tipo: 'TRASLADO_APROBADO_NIVEL_1', idUsuario: aa, datos: { path: ['idTraslado'], equals: tr.id } } }));
+  await request(`/traslados/${tr.id}/autorizar-salida`, t2, 'PATCH', undefined, 403);
+  assert.equal((await request(`/traslados/${tr.id}/autorizar-salida`, aa, 'PATCH')).estado, 'EN_TRANSITO');
+  const salidaNivel2 = await db.trasladoActivo.findUniqueOrThrow({ where: { id: tr.id } });
+  assert.equal((salidaNivel2.actaSalida as { nombreVigilante: string }).nombreVigilante, SAL.nombreVigilante);
   // Dos solicitudes concurrentes sobre la misma unidad: solo una gana.
   const carreras = await Promise.all([0,1].map(() => fetch(`${base}/api/v1/traslados`, { method: 'POST', headers: { Cookie: `aqi_access_token=${jwt.sign({ sub: tDestino })}`, 'Content-Type':'application/json' }, body: JSON.stringify({ idsActivos:[dOrigen.id], idSedeDestino:origen, motivo:'Carrera de prueba' }) })));
   assert.deepEqual(carreras.map(r=>r.status).sort(), [201,409]);
