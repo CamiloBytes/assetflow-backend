@@ -33,9 +33,10 @@ Conservar los contratos de paginación actuales del inventario (`items` y `pagin
 
 Mostrar «Reservado para traslado» y «En tránsito» como estados propios. Ninguno es seleccionable para asignación ni permite correcciones/cambios de estado genéricos. Los resúmenes de inventario añaden `reservadosTraslado` y `enTransito`; el desglose general por estado también incluye ambos.
 
-**La salida se aprueba en dos niveles; la recepción, en uno.**
+**La salida requiere validación de nivel 2 y aprobación final de Activos TI. La recepción se confirma en un paso.**
 
 1. **Nivel 1** (`PATCH /traslados/:id/aprobar-nivel-1`): un **TECNICO_II con EDITAR en la sede origen**, distinto del solicitante. Captura los datos del acta (vigilante, propiedad…). Estado → `APROBADO_NIVEL_1`; los equipos siguen `RESERVADO_TRASLADO`.
+   Si el solicitante es **TECNICO_II**, captura los datos del acta al crear. La solicitud queda `APROBADO_NIVEL_1` y pasa directamente a la bandeja y notificación del administrador. Los equipos quedan reservados en origen.
 2. **Aprobación final** (`PATCH /traslados/:id/autorizar-salida`, sin body): solo **ADMIN_ACTIVOS_TI**. Estado → `EN_TRANSITO`, se congela el acta y se habilitan los PDF. El administrador no puede dar el nivel 1 ni saltarse ese paso (409).
 3. **Recepción** (`confirmar-recepcion`): un solo paso, TECNICO_II con EDITAR en la sede destino (o ADMIN_ACTIVOS_TI).
 
@@ -67,7 +68,8 @@ POST `/traslados` — respuesta 201:
 
 - Selección de 1 a 500 activos, sin duplicados, disponibles, todos en una misma sede origen activa y distinta de destino.
 - Motivo obligatorio entre 3 y 1000 caracteres; se recortan espacios externos.
-- El solicitante debe tener acceso EDITAR a origen. No enviar `idSedeOrigen`, usuario, código ni estado.
+- El solicitante debe tener acceso EDITAR a origen. La sede origen se obtiene de los activos.
+- Para `TECNICO_II`, incluir `datosSalida` con los mismos campos del formulario de salida de esta guía. La respuesta inicial es `APROBADO_NIVEL_1`. Para `TECNICO`, la respuesta inicial es `PENDIENTE_SALIDA`.
 - Se permiten categorías distintas en un grupo, incluidas diademas y YubiKey.
 - No se aceptan activos con asignación personal abierta, reserva de asignación vigente o solicitud pendiente incompatible. Una reserva de traslado no vence a los cinco minutos: se libera rechazando/cancelando o recibiendo el traslado.
 - La operación es todo o nada. Al crear, los activos pasan inmediatamente a RESERVADO_TRASLADO y salen de disponibles, pero siguen visibles en el inventario de origen.
@@ -95,6 +97,7 @@ La respuesta incluye también `sedeOrigen`, `sedeDestino`, fechas de solicitud/s
 ## Bandejas y detalle
 
 - GET `/traslados?estado=PENDIENTE_SALIDA&idSedeOrigen=1&pagina=1&limite=10`.
+- GET `/traslados?estado=APROBADO_NIVEL_1&pagina=1&limite=10` para la aprobación final.
 - GET `/traslados?estado=EN_TRANSITO&idSedeDestino=2&pagina=1&limite=10`.
 - GET `/traslados/:id` devuelve el traslado con sus unidades y sedes; 404 si no es visible.
 
@@ -141,7 +144,7 @@ actas de asignación.
 
 ### Formulario de salida (`PATCH /traslados/:id/aprobar-nivel-1`)
 
-Lo llena el técnico de nivel 1 (conoce al vigilante de su sede); la aprobación final del admin no pide nada más. Sin estos datos responde 400:
+Lo llena el técnico nivel 2, al crear su propio traslado o al verificar el de un técnico de nivel 1. El administrador usa esos datos para la aprobación final. Sin estos datos responde 400:
 
 ```json
 {

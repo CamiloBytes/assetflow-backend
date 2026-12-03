@@ -67,6 +67,15 @@ export class TrasladosService {
   private async bloquearActivos(tx: Prisma.TransactionClient, ids: number[]) {
     await tx.$queryRaw`SELECT id FROM activos WHERE id IN (${Prisma.join([...ids].sort((a,b) => a-b))}) ORDER BY id FOR UPDATE`;
   }
+  private validarDatosSalida(datos?: AutorizarSalidaDto) {
+    const dto = plainToInstance(AutorizarSalidaDto, datos ?? {});
+    const declarados = validateSync(dto).length ? null : leerDatosSalida(dto);
+    if (!declarados) {
+      throw new BadRequestException('Completa los datos del acta de salida, incluidos los nombres de los vigilantes.');
+    }
+    return declarados;
+  }
+
   async crear(dto: CrearTrasladoDto, user: AuthenticatedUser) {
     if (!dto.idsActivos.length || new Set(dto.idsActivos).size !== dto.idsActivos.length) throw new BadRequestException('Selecciona equipos sin repetir.');
     const traslado = await this.ejecutar(async tx => {
@@ -76,6 +85,7 @@ export class TrasladosService {
       const origen = activos[0].idSede;
       if (!origen || activos.some(a => a.idSede !== origen)) throw new BadRequestException('Todos los equipos deben pertenecer a una misma sede origen.');
       await this.editable(user, origen);
+      const datosSalida = user.rol === RolNombre.TECNICO_II ? this.validarDatosSalida(dto.datosSalida) : null;
       if (origen === dto.idSedeDestino) throw new BadRequestException('Origen y destino deben ser distintos.');
       if (await tx.sede.count({ where: { id: { in: [origen, dto.idSedeDestino] }, estado: true } }) !== 2) throw new BadRequestException('Origen y destino deben ser sedes activas.');
       if (activos.some(a => a.estado.nombreEstado !== EstadoActivo.DISPONIBLE)) throw new ConflictException('Todos los equipos deben estar disponibles.');
@@ -88,26 +98,47 @@ export class TrasladosService {
       if (asignaciones || reservas || pendientes) throw new ConflictException('Hay equipos asignados, reservados o con trámites pendientes.');
       const reservado = await tx.estado.findUniqueOrThrow({ where: { nombreEstado: EstadoActivo.RESERVADO_TRASLADO } });
       const codigoOperacion = await this.consecutivo.generarParaTx(tx);
-      const creado = await tx.trasladoActivo.create({ data: { codigoOperacion, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo, idSolicitante: user.id,
-        items: { create: activos.map(a => ({ idActivo: a.id, numeroActivo: a.numeroActivo, serial: a.serial })) } }, include: detalle });
+      const creado = await tx.trasladoActivo.create({
+        data: {
+          codigoOperacion, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo, idSolicitante: user.id,
+          ...(datosSalida ? {
+            estado: EstadoTraslado.APROBADO_NIVEL_1, idAprobadorNivel1: user.id, fechaNivel1: new Date(), datosSalida: { ...datosSalida },
+          } : {}),
+          items: { create: activos.map(a => ({ idActivo: a.id, numeroActivo: a.numeroActivo, serial: a.serial })) },
+        },
+        include: detalle,
+      });
       const resultado = await tx.activo.updateMany({ where: { id: { in: ids }, idSede: origen, estado: { nombreEstado: EstadoActivo.DISPONIBLE } }, data: { idEstado: reservado.id } });
       if (resultado.count !== ids.length) throw new ConflictException('Los equipos cambiaron de estado.');
       await tx.reservaActivo.deleteMany({ where: { idActivo: { in: ids } } });
+      const historial = activos.map(activo => ({
+        idActivo: activo.id, idUsuario: user.id, codigoOperacion,
+        detalles: { idTraslado: creado.id, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo },
+      }));
       await tx.historialActivo.createMany({
-        data: activos.map(activo => ({
-          idActivo: activo.id, idUsuario: user.id, accion: 'TRASLADO_SOLICITADO', codigoOperacion,
-          detalles: { idTraslado: creado.id, idSedeOrigen: origen, idSedeDestino: dto.idSedeDestino, motivo: dto.motivo },
-        })),
+        data: historial.flatMap(registro => {
+          const solicitado = { ...registro, accion: 'TRASLADO_SOLICITADO' };
+          if (!datosSalida) return [solicitado];
+          return [solicitado, {
+            ...registro,
+            accion: 'TRASLADO_APROBADO_NIVEL_1',
+            detalles: { ...registro.detalles, automatico: true, nombreVigilante: datosSalida.nombreVigilante, propiedadElementos: datosSalida.propiedadElementos },
+          }];
+        }),
       });
       return creado;
     });
-    await this.notificar(traslado, 'TRASLADO_SOLICITADO', traslado.idSedeOrigen);
+    if (traslado.estado === EstadoTraslado.APROBADO_NIVEL_1) {
+      await this.notificar(traslado, 'TRASLADO_APROBADO_NIVEL_1', undefined, true);
+    } else {
+      await this.notificar(traslado, 'TRASLADO_SOLICITADO', traslado.idSedeOrigen);
+    }
     return presentarTraslado(traslado);
   }
 
   /**
    * Transiciones. La SALIDA tiene dos niveles: `nivel1` (TECNICO_II de la sede origen, otra persona que el
-   * solicitante; captura los datos del FA-F-22) y `salida` (aprobación final, solo ADMIN_ACTIVOS_TI). La
+   * solicitante de nivel 1; captura los datos del FA-F-22) y `salida` (aprobación final, solo ADMIN_ACTIVOS_TI). La
    * recepción es de un solo paso (TECNICO_II de la sede destino).
    */
   async resolver(id: number, accion: 'nivel1' | 'salida' | 'recepcion' | 'rechazar' | 'cancelar', user: AuthenticatedUser, motivo?: string, datos?: AutorizarSalidaDto) {
@@ -133,11 +164,7 @@ export class TrasladosService {
         await this.editable(user, actual.idSedeOrigen, true);
         if (actual.idSolicitante === user.id) throw new ForbiddenException('Otra persona debe aprobar la salida.');
       } else await this.editable(user, recepcion ? actual.idSedeDestino : actual.idSedeOrigen, true);
-      const dtoSalida = nivel1 && datos ? plainToInstance(AutorizarSalidaDto, datos) : null;
-      if (nivel1 && (!dtoSalida || validateSync(dtoSalida).length)) {
-        throw new BadRequestException('Indica los datos del acta, incluidos los nombres de los vigilantes.');
-      }
-      const declarados = leerDatosSalida(dtoSalida);
+      const declarados = nivel1 ? this.validarDatosSalida(datos) : null;
       const guardados = leerDatosSalida(actual.datosSalida);
       if (salida && !guardados) {
         throw new ConflictException('Faltan los datos del acta de salida (vigilante y propiedad). Reinicia la aprobación.');
