@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { TipoAsignacion } from '@prisma/client';
 import { AsignacionesService } from './asignaciones.service';
 import { CreateAsignacionDto } from './dto/create-asignacion.dto';
@@ -259,6 +259,22 @@ describe('AsignacionesService.asignar — concurrencia', () => {
       return original(args);
     };
     await expect(service.asignar(dto({ idActivo: 1, idEmpleado: 5 }), 1)).rejects.toThrow(/ya fue asignado/);
+    expect(prisma.asignaciones.size).toBe(0);
+  });
+  it('relee la reserva dentro de la transacción: si otro técnico reservó tras la comprobación temprana, responde 409 y no borra su reserva', async () => {
+    const prisma = new FakePrisma();
+    prisma.seedActivo({ id: 1, numeroActivo: 'AQ-001', idCategoriaActivo: 1 });
+    prisma.seedEmpleado({ id: 5 });
+    const borrar = jest.spyOn(prisma.reservaActivo, 'deleteMany');
+    const service = crearService(prisma);
+    const reservas = (service as any).reservas;
+    // La comprobación temprana (sin tx) pasa; la de dentro de la transacción ve la reserva ajena.
+    reservas.exigirLibrePara
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => { throw new ConflictException('reservado por otro'); });
+    await expect(service.asignar(dto({ idActivo: 1, idEmpleado: 5 }), 1)).rejects.toThrow(/reservado por otro/);
+    expect(reservas.exigirLibrePara).toHaveBeenLastCalledWith(1, 1, expect.anything());
+    expect(borrar).not.toHaveBeenCalled();
     expect(prisma.asignaciones.size).toBe(0);
   });
 });
