@@ -34,7 +34,9 @@ export class ActaTrasladoService {
     if (!acta) throw new ConflictException(SIN_DATOS);
 
     const firmas = await this.firmas.cargar();
-    const buffer = await this.pdf.renderizarABuffer(definirActaTraslado(acta, firmas));
+    const fechaActa = guardadaSalida?.fechaActa;
+    const nombreVigilante = !salida && fechaActa ? guardadaSalida?.vigilanteEntradaPrevisto ?? acta.nombreVigilante : acta.nombreVigilante;
+    const buffer = await this.pdf.renderizarABuffer(definirActaTraslado({ ...acta, fechaActa, nombreVigilante }, firmas, t.codigoOperacion));
     const sede = salida ? acta.sedeOrigen.codigo : acta.sedeDestino.codigo;
     return { buffer, nombreArchivo: `${CODIGO_FORMATO}-${etapa}-${seguro(sede)}-${seguro(t.codigoOperacion)}.pdf` };
   }

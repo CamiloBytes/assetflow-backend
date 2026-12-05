@@ -183,8 +183,44 @@ entrada sale con los elementos y la propiedad de la salida, pero con el **vigila
 Responden `application/pdf` con `Content-Disposition: attachment`; descargar con `fetch(..., { credentials:
 'include' })` y `blob()` (o `apiGetBlob`) y abrir/imprimir el blob. Requieren poder **leer el traslado** y la
 capacidad **`ACTAS_GENERAR`** (`GET /permisos/mias`): mostrar los botones solo con ambas. Se pueden descargar
-e imprimir desde cualquiera de las dos sedes (la de origen puede bajar también la entrada, y viceversa). Un
-traslado de varias hojas repite el formato en cada una (`Hoja n de N`).
+e imprimir desde cualquiera de las dos sedes. Un `TECNICO_II` con lectura del traslado y
+`ACTAS_GENERAR` ve ambos botones en el detalle a partir de la aprobación final.
+
+Con hasta tres equipos, el formato FA-F-22 muestra una fila por unidad en el acta. Con cuatro o más,
+el formato firmado muestra una fila por categoría con su cantidad y `ADJUNTO` en modelo, marca,
+serial y placa. El mismo PDF incluye un adjunto con el detalle de todas las unidades y repite
+los encabezados cuando la tabla ocupa varias páginas. En traslados mixtos, el adjunto incluye la
+descripción de cada unidad. Las actas guardadas sin categoría usan la descripción registrada para
+el resumen.
+El detalle registrado al autorizar la salida se reutiliza también en el ejemplar de entrada.
+
+### Corregir la fecha del acta
+
+En el detalle del traslado, muestra **Editar fecha del acta** cuando el usuario tenga rol
+`ADMIN_ACTIVOS_TI`, permiso `TRASLADOS_VERIFICAR` y un acta de salida disponible. El campo de
+fecha se precarga con `fechaActa` (formato `AAAA-MM-DD`), incluida en el listado y el detalle.
+Su valor inicial es el día de la aprobación final en Colombia.
+
+Al cambiar la fecha, vuelve a pedir el **vigilante de turno en origen** (`nombreVigilante`) y el
+**vigilante de turno en destino** (`nombreVigilanteEntrada`). Abre ambos campos vacíos y exige
+los dos nombres, con un máximo de 150 caracteres por campo.
+
+Envía `PATCH /api/v1/traslados/:id/actas/fecha` con este cuerpo:
+
+```json
+{
+  "fechaActa": "2026-12-04",
+  "nombreVigilante": "Vigilante de origen",
+  "nombreVigilanteEntrada": "Vigilante de destino"
+}
+```
+
+La respuesta `200` devuelve `{ "fechaActa": "2026-12-04" }`. Las próximas descargas imprimen
+la nueva fecha y el nombre correspondiente a cada sede, incluso si el traslado ya fue recibido.
+`fechaSalida` y `fechaRecepcion` conservan las marcas operativas. El historial de los equipos
+registra la fecha y los nombres anteriores y nuevos.
+La API responde `400` si la fecha o algún nombre es inválido, `403` para otros roles y `409`
+cuando el traslado aún no tiene acta.
 
 `GET /traslados` y `GET /traslados/:id` incluyen ahora `actas: { salida: boolean, entrada: boolean }` para
 habilitar cada botón (ambas son `true` desde que se autoriza la salida). Las

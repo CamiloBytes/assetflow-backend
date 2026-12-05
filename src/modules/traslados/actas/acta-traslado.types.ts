@@ -1,6 +1,8 @@
 export type SedeActa = { id: number; codigo: string; nombre: string; ciudad: string | null };
 
 export type ElementoActa = {
+  /** Las actas guardadas antes del resumen por categoría pueden omitirla. */
+  categoria?: string | null;
   descripcion: string | null;
   modelo: string | null;
   marca: string | null;
@@ -22,6 +24,8 @@ export type ActaTrasladoSnapshot = {
   ciudad: string | null;
   /** Instante del paso confirmado, ISO UTC; el PDF lo muestra en horario de Colombia. */
   fecha: string | null;
+  /** Fecha documental AAAA-MM-DD. La corrección se guarda en la salida. */
+  fechaActa?: string;
   /** Vacío en la entrada provisional (antes de recibir): el vigilante lo escribe a mano. */
   nombreVigilante: string;
   propiedadElementos: 'ATLANTIC' | 'TERCERO' | null;

@@ -363,7 +363,15 @@ export class AsignacionesService {
     if (reclamado.count === 0) {
       throw new ConflictException('El activo ya fue asignado por otro usuario');
     }
-    await tx.reservaActivo.deleteMany({ where: { idActivo } });
+    // Relectura bajo el bloqueo del activo: otro técnico pudo reservarlo después de la comprobación
+    // temprana. Si la reserva ajena sigue vigente, el 409 revierte también el reclamo de estado.
+    if (usuarioId) await this.reservas.exigirLibrePara(idActivo, usuarioId, tx);
+    await tx.reservaActivo.deleteMany({
+      where: {
+        idActivo,
+        ...(usuarioId ? { OR: [{ idUsuario: usuarioId }, { expiraEn: { lt: new Date() } }] } : {}),
+      },
+    });
   }
 
   /**
