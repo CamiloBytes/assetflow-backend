@@ -1,5 +1,5 @@
 import { isISO8601 } from 'class-validator';
-import { PropiedadElementos } from '../dto/traslados.dto';
+import { FORMATO_FECHA_ACTA, PropiedadElementos } from '../dto/traslados.dto';
 import type { ActaTrasladoSnapshot, ElementoActa, SedeActa } from './acta-traslado.types';
 
 const objeto = (valor: unknown): valor is Record<string, unknown> =>
@@ -17,7 +17,7 @@ function sede(valor: unknown): valor is SedeActa {
 }
 
 function elemento(valor: unknown): valor is ElementoActa {
-  return objeto(valor) && typeof valor.placa === 'string' && opcional(valor.descripcion) &&
+  return objeto(valor) && typeof valor.placa === 'string' && opcional(valor.categoria) && opcional(valor.descripcion) &&
     opcional(valor.modelo) && opcional(valor.marca) && opcional(valor.serial);
 }
 
@@ -26,11 +26,16 @@ function propiedad(valor: Record<string, unknown>): boolean {
     (valor.propiedadElementos === PropiedadElementos.TERCERO && texto(valor.nombreTercero));
 }
 
+export function esFechaActa(valor: unknown): valor is string {
+  return typeof valor === 'string' && FORMATO_FECHA_ACTA.test(valor) && isISO8601(valor, { strict: true });
+}
+
 export function leerActaTraslado(valor: unknown, etapa: ActaTrasladoSnapshot['etapa']): ActaTrasladoSnapshot | null {
   if (!objeto(valor) || valor.version !== 1 || valor.etapa !== etapa ||
       !sede(valor.sedeOrigen) || !sede(valor.sedeDestino) || !opcional(valor.ciudad) ||
       !(valor.fecha === null || (typeof valor.fecha === 'string' && isISO8601(valor.fecha, { strict: true }) &&
         Number.isFinite(Date.parse(valor.fecha)))) ||
+      (valor.fechaActa !== undefined && !esFechaActa(valor.fechaActa)) ||
       !texto(valor.nombreVigilante) || !propiedad(valor) || !opcional(valor.nombreTercero) ||
       !opcional(valor.observaciones) || !opcional(valor.vigilanteEntradaPrevisto) ||
       !Array.isArray(valor.elementos) || !valor.elementos.length || !valor.elementos.every(elemento)) {

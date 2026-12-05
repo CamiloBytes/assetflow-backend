@@ -5,7 +5,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { TrasladosService } from './traslados.service';
-import { AutorizarSalidaDto, CrearTrasladoDto, ListarTrasladosDto, MotivoTrasladoDto } from './dto/traslados.dto';
+import { AutorizarSalidaDto, CambiarFechaActaTrasladoDto, CrearTrasladoDto, ListarTrasladosDto, MotivoTrasladoDto } from './dto/traslados.dto';
 import { ActaTrasladoService, EtapaActa } from './actas/acta-traslado.service';
 @Controller({ path: 'traslados', version: '1' })
 export class TrasladosController {
@@ -28,6 +28,10 @@ export class TrasladosController {
   cancelar(@Param('id', ParseIntPipe) id: number, @Body() dto: MotivoTrasladoDto, @CurrentUser() user: AuthenticatedUser) { return this.service.resolver(id, 'cancelar', user, dto.motivo); }
 
   // Formato FA-F-22: PDF generado al descargar (no se guarda en disco). Lectura del traslado + ACTAS_GENERAR.
+  @Patch(':id/actas/fecha') @Roles(RolNombre.ADMIN_ACTIVOS_TI) @Permiso('TRASLADOS_VERIFICAR')
+  cambiarFechaActa(@Param('id', ParseIntPipe) id: number, @Body() dto: CambiarFechaActaTrasladoDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.cambiarFechaActa(id, dto, user);
+  }
   @Get(':id/actas/salida/archivo') @Permiso('ACTAS_GENERAR')
   actaSalida(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser, @Res({ passthrough: true }) res: Response) { return this.descargar(id, 'SALIDA', user, res); }
   @Get(':id/actas/entrada/archivo') @Permiso('ACTAS_GENERAR')

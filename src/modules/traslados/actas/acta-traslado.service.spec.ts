@@ -16,7 +16,8 @@ const base = { codigoOperacion: 'MOV-2026-000001', estado: 'RECIBIDO', fechaSali
 const montar = (t: Record<string, unknown> | Error, firmasOk = true) => {
   const traslados = { obtenerCompleto: jest.fn().mockImplementation(() => t instanceof Error ? Promise.reject(t) : Promise.resolve(t)) };
   const f = { cargar: jest.fn().mockImplementation(() => firmasOk ? Promise.resolve(firmas) : Promise.reject(new ConflictException('sin firmas'))) };
-  return { service: new ActaTrasladoService(traslados as never, f as never, new PdfBuilderService()), traslados, f };
+  const pdf = new PdfBuilderService();
+  return { service: new ActaTrasladoService(traslados as never, f as never, pdf), traslados, f, pdf };
 };
 
 describe('descarga del acta FA-F-22', () => {
@@ -33,6 +34,22 @@ describe('descarga del acta FA-F-22', () => {
     const e = await service.generar(1, 'ENTRADA', user);
     expect(e.nombreArchivo).toBe('FA-F-22-ENTRADA-77-2-MOV-2026-000001.pdf');
     expect(e.buffer.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+  it.each(['EN_TRANSITO', 'RECIBIDO'])('imprime la fecha corregida y el vigilante de cada sede cuando el traslado está %s', async estado => {
+    const { service, pdf } = montar({
+      ...base, estado, actaSalida: {
+        ...base.actaSalida, fechaActa: '2026-12-04', nombreVigilante: 'Vigilante origen nuevo', vigilanteEntradaPrevisto: 'Vigilante destino nuevo',
+      },
+    });
+    const renderizar = jest.spyOn(pdf, 'renderizarABuffer');
+    await service.generar(1, 'SALIDA', user);
+    await service.generar(1, 'ENTRADA', user);
+    const [salida, entrada] = renderizar.mock.calls.map(([definicion]) => JSON.stringify(definicion.content));
+    expect(salida).toContain('"text":"04/12/2026"');
+    expect(salida).toContain('"text":"Vigilante origen nuevo"');
+    expect(entrada).toContain('"text":"04/12/2026"');
+    expect(entrada).toContain('"text":"Vigilante destino nuevo"');
+    expect(base.actaSalida.fecha).toBe('2026-11-20T19:35:00.000Z');
   });
   it('la entrada provisional marca ENTRADA, conserva elementos/propiedad y imprime el vigilante destino previsto y la misma fecha y observaciones de la salida', () => {
     const e = entradaProvisional({ ...snap('SALIDA'), vigilanteEntradaPrevisto: ' Gómez ', nombreTercero: 'ACME', propiedadElementos: 'TERCERO' });

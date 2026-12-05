@@ -14,6 +14,7 @@ const sedeActa = (s: SedeFuente): SedeActa => ({ id: s.id, codigo: s.codigo, nom
 /** Una fila por activo (cantidad 1). Lo ausente queda en null y el PDF lo imprime como NA. */
 export function elementosDeItems(items: ItemFuente[]): ElementoActa[] {
   return items.map(i => ({
+    categoria: limpio(i.activo.categoria?.nombreCategoria),
     // Sin descripción propia del tipo se usa el nombre de la categoría (DIADEMA, YUBIKEY…), no un dato inventado.
     descripcion: limpio(i.activo.tipoActivo?.descripcion) ?? limpio(i.activo.categoria?.nombreCategoria),
     modelo: limpio(i.activo.tipoActivo?.modelo),

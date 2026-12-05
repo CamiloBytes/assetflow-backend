@@ -8,20 +8,23 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { SedesAccesoService, exigirSedeEditable } from '../permisos/sedes-acceso.service';
 import { ConsecutivoOperacionService } from '../common/services/consecutivo-operacion.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
-import { AutorizarSalidaDto, CrearTrasladoDto, ListarTrasladosDto } from './dto/traslados.dto';
-import { leerActaTraslado, leerDatosSalida } from './actas/acta-traslado.validacion';
+import { AutorizarSalidaDto, CambiarFechaActaTrasladoDto, CrearTrasladoDto, ListarTrasladosDto } from './dto/traslados.dto';
+import { esFechaActa, leerActaTraslado, leerDatosSalida } from './actas/acta-traslado.validacion';
+import { fechaDocumental } from './actas/acta-traslado.layout';
 import { snapshotEntrada, snapshotSalida } from './actas/acta-traslado.snapshot';
 import type { ActaTrasladoSnapshot } from './actas/acta-traslado.types';
 import { paginarConsulta } from '../../common/pagination/paginacion.util';
 
 const detalle = { items: { orderBy: { id: 'asc' } }, sedeOrigen: true, sedeDestino: true } satisfies Prisma.TrasladoActivoInclude;
 
-/** Las instantáneas del FA-F-22 (elementos, vigilantes) no viajan en las respuestas del traslado: solo si hay acta descargable. */
+/** Expone los metadatos del FA-F-22 sin enviar las instantáneas. */
 export function presentarTraslado<T extends { actaSalida?: unknown; actaEntrada?: unknown; datosSalida?: unknown }>(t: T) {
   const { actaSalida, actaEntrada, datosSalida, ...resto } = t;
-  const previsto = leerDatosSalida(datosSalida)?.nombreVigilanteEntrada ?? null;
+  const salida = leerActaTraslado(actaSalida, 'SALIDA');
+  const previsto = salida?.vigilanteEntradaPrevisto ?? leerDatosSalida(datosSalida)?.nombreVigilanteEntrada ?? null;
   // Ambas se descargan desde la salida (la entrada sale en blanco hasta recibir); sin datos de salida no hay acta.
-  return { ...resto, vigilanteEntradaPrevisto: previsto, actas: { salida: actaSalida != null, entrada: actaSalida != null || actaEntrada != null } };
+  return { ...resto, vigilanteEntradaPrevisto: previsto, fechaActa: salida ? fechaDocumental(salida) : null,
+    actas: { salida: actaSalida != null, entrada: actaSalida != null || actaEntrada != null } };
 }
 @Injectable()
 export class TrasladosService {
@@ -66,6 +69,44 @@ export class TrasladosService {
   }
   private async bloquearActivos(tx: Prisma.TransactionClient, ids: number[]) {
     await tx.$queryRaw`SELECT id FROM activos WHERE id IN (${Prisma.join([...ids].sort((a,b) => a-b))}) ORDER BY id FOR UPDATE`;
+  }
+  private async obtenerParaActualizar(tx: Prisma.TransactionClient, id: number) {
+    await tx.$queryRaw`SELECT id FROM traslados_activos WHERE id = ${id} FOR UPDATE`;
+    const traslado = await tx.trasladoActivo.findUnique({ where: { id }, include: detalle });
+    if (!traslado) throw new NotFoundException('Traslado no encontrado');
+    return traslado;
+  }
+
+  async cambiarFechaActa(id: number, datos: CambiarFechaActaTrasladoDto, user: AuthenticatedUser) {
+    if (user.rol !== RolNombre.ADMIN_ACTIVOS_TI) throw new ForbiddenException('Solo el administrador de activos TI puede modificar la fecha del acta.');
+    const dto = plainToInstance(CambiarFechaActaTrasladoDto, datos ?? {});
+    const { fechaActa, nombreVigilante, nombreVigilanteEntrada } = dto;
+    if (!esFechaActa(fechaActa)) throw new BadRequestException('Ingresa una fecha válida en formato AAAA-MM-DD.');
+    if (validateSync(dto).length) throw new BadRequestException('Ingresa el nombre del vigilante de salida y el de entrada.');
+    return this.ejecutar(async tx => {
+      const traslado = await this.obtenerParaActualizar(tx, id);
+      await this.editable(user, traslado.idSedeOrigen, true);
+      const acta = leerActaTraslado(traslado.actaSalida, 'SALIDA');
+      if (!acta || !traslado.fechaSalida || (traslado.estado !== EstadoTraslado.EN_TRANSITO && traslado.estado !== EstadoTraslado.RECIBIDO)) {
+        throw new ConflictException('El traslado debe tener un acta de salida generada para modificar su fecha.');
+      }
+      const fechaAnterior = fechaDocumental(acta);
+      if (fechaActa === fechaAnterior) return { fechaActa };
+
+      await tx.trasladoActivo.update({
+        where: { id },
+        data: { actaSalida: { ...acta, fechaActa, nombreVigilante, vigilanteEntradaPrevisto: nombreVigilanteEntrada } },
+      });
+      await tx.historialActivo.createMany({ data: traslado.items.map(({ idActivo }) => ({
+        idActivo, idUsuario: user.id, accion: 'TRASLADO_FECHA_ACTA_MODIFICADA', codigoOperacion: traslado.codigoOperacion,
+        detalles: {
+          idTraslado: id, fechaAnterior, fechaActa, nombreVigilante, nombreVigilanteEntrada,
+          nombreVigilanteAnterior: acta.nombreVigilante,
+          nombreVigilanteEntradaAnterior: acta.vigilanteEntradaPrevisto ?? null,
+        },
+      })) });
+      return { fechaActa };
+    });
   }
   private validarDatosSalida(datos?: AutorizarSalidaDto) {
     const dto = plainToInstance(AutorizarSalidaDto, datos ?? {});
@@ -144,9 +185,7 @@ export class TrasladosService {
   async resolver(id: number, accion: 'nivel1' | 'salida' | 'recepcion' | 'rechazar' | 'cancelar', user: AuthenticatedUser, motivo?: string, datos?: AutorizarSalidaDto) {
     const E = EstadoTraslado;
     const traslado = await this.ejecutar(async tx => {
-      await tx.$queryRaw`SELECT id FROM traslados_activos WHERE id = ${id} FOR UPDATE`;
-      const actual = await tx.trasladoActivo.findUnique({ where: { id }, include: detalle });
-      if (!actual) throw new NotFoundException('Traslado no encontrado');
+      const actual = await this.obtenerParaActualizar(tx, id);
       const recepcion = accion === 'recepcion', nivel1 = accion === 'nivel1', salida = accion === 'salida';
       const admitidos: Record<typeof accion, EstadoTraslado[]> = { nivel1: [E.PENDIENTE_SALIDA], salida: [E.APROBADO_NIVEL_1], recepcion: [E.EN_TRANSITO], rechazar: [E.PENDIENTE_SALIDA, E.APROBADO_NIVEL_1], cancelar: [E.PENDIENTE_SALIDA, E.APROBADO_NIVEL_1] };
       if (!admitidos[accion].includes(actual.estado)) throw new ConflictException('El traslado no admite esta transición o ya fue resuelto.');

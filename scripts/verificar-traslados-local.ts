@@ -111,6 +111,9 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   await crear(as, undefined, undefined, 403);
   await crear(t2, [gDestino.id], origen, 403); // cobertura VER no permite operar
   let tr = await crear(t1); traslados.push(tr.id);
+  const rutaFecha = `/traslados/${tr.id}/actas/fecha`;
+  const correccionFecha = { fechaActa: '2026-12-04', nombreVigilante: 'Nuevo vigilante salida', nombreVigilanteEntrada: 'Nuevo vigilante entrada' };
+  await request(rutaFecha, aa, 'PATCH', correccionFecha, 409);
   assert.equal((await db.activo.findUniqueOrThrow({ where: { id: dOrigen.id }, include: { estado: true } })).estado.nombreEstado, 'RESERVADO_TRASLADO');
   assert.equal((await request(`/dispositivos/disponibles?q=${tag}`, t1)).pagination.total, 0);
   assert.equal((await request('/dispositivos/estadisticas', t1)).reservadosTraslado, 1);
@@ -131,7 +134,27 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   assert.equal((await db.activo.findUniqueOrThrow({ where: { id: dOrigen.id }, include: { estado: true } })).estado.nombreEstado, 'RESERVADO_TRASLADO', 'el nivel 1 no mueve equipos');
   await request(`/traslados/${tr.id}/actas/salida/archivo`, t1, 'GET', undefined, 409); // aún sin aprobación final
   await request(`/traslados/${tr.id}/autorizar-salida`, t2, 'PATCH', undefined, 403); // el técnico no da la final
-  assert.equal((await request(`/traslados/${tr.id}/autorizar-salida`, aa, 'PATCH')).estado, 'EN_TRANSITO');
+  const autorizado = await request(`/traslados/${tr.id}/autorizar-salida`, aa, 'PATCH');
+  assert.equal(autorizado.estado, 'EN_TRANSITO');
+  assert.equal(autorizado.fechaActa, new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota', dateStyle: 'short' }).format(new Date(autorizado.fechaSalida)));
+  await request(rutaFecha, t2, 'PATCH', correccionFecha, 403);
+  await request(rutaFecha, as, 'PATCH', correccionFecha, 403);
+  await request(rutaFecha, aa, 'PATCH', { ...correccionFecha, fechaActa: '2026-02-30' }, 400);
+  await request(rutaFecha, aa, 'PATCH', { ...correccionFecha, nombreVigilante: undefined }, 400);
+  await request(rutaFecha, aa, 'PATCH', { ...correccionFecha, nombreVigilanteEntrada: '   ' }, 400);
+  assert.deepEqual(await request(rutaFecha, aa, 'PATCH', correccionFecha), { fechaActa: correccionFecha.fechaActa });
+  await request(rutaFecha, aa, 'PATCH', correccionFecha);
+  const historialFechas = () => db.historialActivo.findMany({ where: { idActivo: dOrigen.id, accion: 'TRASLADO_FECHA_ACTA_MODIFICADA', codigoOperacion: autorizado.codigoOperacion } });
+  const registrosFecha = await historialFechas();
+  assert.equal(registrosFecha.length, 1);
+  assert.equal(registrosFecha[0].idUsuario, aa);
+  assert.deepEqual(registrosFecha[0].detalles, {
+    idTraslado: tr.id, fechaAnterior: autorizado.fechaActa, ...correccionFecha,
+    nombreVigilanteAnterior: SAL.nombreVigilante, nombreVigilanteEntradaAnterior: SAL.nombreVigilanteEntrada,
+  });
+  const conFechaCorregida = await request(`/traslados/${tr.id}`, t2);
+  assert.equal(conFechaCorregida.fechaActa, correccionFecha.fechaActa);
+  assert.equal(conFechaCorregida.fechaSalida, autorizado.fechaSalida);
   const dirFirmas = `${process.env.ACTAS_STORAGE_PATH}/firmas/traslados/fijas`;
   assert(existsSync(dirFirmas), 'la carpeta privada de firmas fijas se crea sola');
   assert.match((await request(`/traslados/${tr.id}/actas/salida/archivo`, t1, 'GET', undefined, 409)).message, /firmas fijas/);
@@ -139,17 +162,19 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   writeFileSync(`${dirFirmas}/autorizador.png`, png); writeFileSync(`${dirFirmas}/autorizado.png`, 'no es png');
   assert.match((await request(`/traslados/${tr.id}/actas/salida/archivo`, t1, 'GET', undefined, 409)).message, /autorizado\.png/);
   writeFileSync(`${dirFirmas}/autorizado.png`, png);
-  const pdfSalida = await descargar(`/traslados/${tr.id}/actas/salida/archivo`, t1);
+  // Nivel 2 puede descargar los dos ejemplares tras la aprobación final.
+  const pdfSalida = await descargar(`/traslados/${tr.id}/actas/salida/archivo`, t2);
+  assert.equal((pdfSalida.buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length, 1);
   assert.equal(pdfSalida.r.headers.get('content-type'), 'application/pdf');
   assert.match(pdfSalida.r.headers.get('content-disposition')!, new RegExp(`^attachment; filename="FA-F-22-SALIDA-${tag}-0-MOV-\\d{4}-\\d+\\.pdf"$`));
   assert.equal(pdfSalida.buf.subarray(0, 5).toString(), '%PDF-');
   await descargar(`/traslados/${tr.id}/actas/salida/archivo`, tDestino); // desde la sede destino también
   // La sede origen imprime LAS DOS actas al autorizar la salida, sin esperar la recepción.
-  const entradaPrevia = await descargar(`/traslados/${tr.id}/actas/entrada/archivo`, t1);
+  const entradaPrevia = await descargar(`/traslados/${tr.id}/actas/entrada/archivo`, t2);
   assert.equal(entradaPrevia.buf.subarray(0, 5).toString(), '%PDF-');
   assert.match(entradaPrevia.r.headers.get('content-disposition')!, new RegExp(`filename="FA-F-22-ENTRADA-${tag}-1-MOV-`));
   assert.equal((await db.trasladoActivo.findUniqueOrThrow({ where: { id: tr.id } })).actaEntrada, null, 'la entrada provisional no se guarda');
-  assert.equal((await request(`/traslados/${tr.id}`, t1)).vigilanteEntradaPrevisto, 'Vigilante Entrada');
+  assert.equal((await request(`/traslados/${tr.id}`, t1)).vigilanteEntradaPrevisto, correccionFecha.nombreVigilanteEntrada);
   await request(`/traslados/${tr.id}/aprobar-nivel-1`, t2, 'PATCH', { nombreVigilante: 'V', nombreVigilanteEntrada: 'W', propiedadElementos: 'ATLANTIC', observaciones: 'x' }, 409);
   assert.deepEqual((await request(`/traslados/${tr.id}`, t1)).actas, { salida: true, entrada: true });
   await descargar(`/traslados/${tr.id}/actas/salida/archivo`, as); // ADMIN_SISTEMA: lectura global + ACTAS_GENERAR
@@ -167,11 +192,18 @@ async function descargar(ruta: string, usuario: number, esperado = 200) {
   assert.equal((await request(`/traslados/${tr.id}`, t1)).estado, 'RECIBIDO');
   // FA-F-22 de entrada: vigilante propio, elementos congelados de la salida, nada persistido como PDF.
   const guardado = await db.trasladoActivo.findUniqueOrThrow({ where: { id: tr.id } }) as any;
-  assert.equal(guardado.actaSalida.nombreVigilante, 'Vigilante Salida'); assert.equal(guardado.actaEntrada.nombreVigilante, 'Vigilante Entrada');
+  assert.equal(guardado.actaSalida.nombreVigilante, correccionFecha.nombreVigilante);
+  assert.equal(guardado.actaEntrada.nombreVigilante, correccionFecha.nombreVigilanteEntrada);
   assert.equal(guardado.actaSalida.propiedadElementos, 'ATLANTIC'); assert.equal(guardado.actaEntrada.propiedadElementos, 'ATLANTIC');
   assert.deepEqual(guardado.actaEntrada.elementos, guardado.actaSalida.elementos); assert.equal(guardado.actaEntrada.observaciones, 'Equipos en buen estado');
   assert(guardado.actaSalida.elementos.length >= 1);
   const detalleTraslado = await request(`/traslados/${tr.id}`, t1);
+  assert.equal(detalleTraslado.fechaActa, correccionFecha.fechaActa);
+  await request(rutaFecha, aa, 'PATCH', { fechaActa: '2026-12-05', nombreVigilante: 'Vigilante salida 5', nombreVigilanteEntrada: 'Vigilante entrada 5' });
+  const trasCorregirRecepcion = await request(`/traslados/${tr.id}`, t2);
+  assert.equal(trasCorregirRecepcion.fechaActa, '2026-12-05');
+  assert.equal(trasCorregirRecepcion.vigilanteEntradaPrevisto, 'Vigilante entrada 5');
+  assert.equal(trasCorregirRecepcion.fechaRecepcion, detalleTraslado.fechaRecepcion);
   assert.deepEqual(detalleTraslado.actas, { salida: true, entrada: true }); assert(!('actaSalida' in detalleTraslado) && !('actaEntrada' in detalleTraslado));
   const marcaAntes = JSON.stringify(guardado.actaSalida.elementos);
   await db.tipoActivo.updateMany({ where: { id: { in: tipos } }, data: { marca: 'MARCA-CAMBIADA' } }); await db.activo.updateMany({ where: { id: dOrigen.id }, data: { serial: `${tag}-NUEVO` } });

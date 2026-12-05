@@ -11,8 +11,8 @@ describe('instantáneas del FA-F-22', () => {
   const salida = snapshotSalida({ sedeOrigen: origen, sedeDestino: destino, fecha: new Date('2026-11-20T19:35:00Z'), nombreVigilante: '  Samiento ', observaciones: '  ', propiedadElementos: PropiedadElementos.ATLANTIC, nombreTercero: 'ignorado', items });
   it('congela una fila por activo y deja null lo ausente', () => {
     expect(salida.elementos).toEqual([
-      { descripcion: 'DIADEMA', modelo: null, marca: 'LOGITECH', serial: 'SN1', placa: 'EC-D1' },
-      { descripcion: null, modelo: null, marca: null, serial: null, placa: 'EC-D2' }]);
+      { categoria: 'DIADEMA', descripcion: 'DIADEMA', modelo: null, marca: 'LOGITECH', serial: 'SN1', placa: 'EC-D1' },
+      { categoria: null, descripcion: null, modelo: null, marca: null, serial: null, placa: 'EC-D2' }]);
     expect(salida).toMatchObject({ etapa: 'SALIDA', ciudad: 'BARRANQUILLA', nombreVigilante: 'Samiento', observaciones: null, nombreTercero: null });
   });
   it('la entrada reutiliza elementos y propiedad de la salida, con vigilante y ciudad propios', () => {
