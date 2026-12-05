@@ -27,7 +27,7 @@ La [corrección de fecha del FA-F-22](frontend-traslados-sedes.md#corregir-la-fe
 
 ## Verificación local
 
-Antes de ejecutar Prisma, seeds o pruebas, carga `.env.local` con `set -a; . ./.env.local; set +a` y comprueba que la URL apunta a `127.0.0.1:5433/asses_flow_local` sin imprimir credenciales. Ejecuta `npm run build` y `npm test`. Para cambios en traslados, usa además `npx ts-node scripts/verificar-traslados-local.ts` con el mismo entorno local.
+Antes de ejecutar Prisma, seeds o pruebas, carga `.env.local` con `set -a; . ./.env.local; set +a` y comprueba que la URL apunta a `127.0.0.1:5433/asses_flow_local` sin imprimir credenciales. Ejecuta `npm run build` y `npm test`. Para cambios en traslados, usa además `npx ts-node scripts/verificar-traslados-local.ts` con el mismo entorno local. Para cambios en reservas o en el reclamo de activos de asignar y cambiar, ejecuta `npx ts-node scripts/verificar-reserva-asignacion-local.ts`: inyecta una reserva ajena tras la comprobación temprana y verifica el 409, la reversión del estado y la reserva intacta.
 
 ## Medición de la serie mensual
 
