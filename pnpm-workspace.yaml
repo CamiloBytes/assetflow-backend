@@ -7,7 +7,6 @@ overrides:
   # Todas son parches dentro de la misma major que usa el padre.
   multer: '>=2.5.0'
   proxy-addr: '>=2.0.8'
-  tar: '>=7.5.22'
   lodash: '>=4.18.1'
   js-yaml: '>=4.3.2'
   body-parser: '>=1.20.9 <2'
@@ -17,13 +16,18 @@ overrides:
   # la misma major que usa el padre. Las de herramientas de desarrollo no llegan a la imagen.
   handlebars: '>=4.7.10'
   tmp: '>=0.2.6'
-  glob: '>=14.0.2'
-  minimatch: '>=11.0.1'
+  glob: '>=14.0.6 <15'
+  minimatch: '>=11.0.8 <12'
   'picomatch@4': '>=4.0.4 <5'
   'ajv@8': '>=8.18.0 <9'
   'qs@6': '>=6.16.1 <7'
   'fast-uri@3': '>=3.1.9 <4'
   'webpack@5': '>=5.104.1 <6'
+  # Versiones corregidas para las transitivas de Jest, Socket.IO y el compilador.
+  'cross-spawn@7': '>=7.1.0 <8'
+  'engine.io@6': '>=6.6.12 <7'
+  'ws@8': '>=8.23.0 <9'
+  'terser@5': '>=5.51.3 <6'
 
 allowBuilds:
   '@nestjs/core': true
