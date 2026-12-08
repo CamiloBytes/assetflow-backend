@@ -12,6 +12,7 @@
 | Necesidad | Entrada, resultado y ejemplo | Qué verificar |
 |---|---|---|
 | [Validación HTTP](../src/main.ts) | `ValidationPipe` transforma el cuerpo o query a su DTO, aplica `class-validator` y rechaza campos desconocidos. | Las llamadas internas necesitan su propia validación cuando reciben datos sin pasar por HTTP. |
+| [Escucha HTTP](../docs/seguridad-login-https.md) | `BACKEND_BIND_HOST` fija la dirección del proceso. En arranque directo el valor predeterminado es `127.0.0.1`. | En Docker, la dirección interna del contenedor y la publicación en loopback del host se configuran por separado. |
 | [IDs](../src/common/transforms/entero-positivo.transform.ts) y [booleanos](../src/common/transforms/strict-boolean.transform.ts) | `@EnteroPositivo() @IsInt()` convierte enteros positivos y cadenas decimales. En un arreglo, usar también `@IsArray()` y `@IsInt({ each: true })`. `@StrictBoolean() @IsBoolean()` convierte `"false"` a `false` y acepta las formas documentadas de 0 y 1. | Opcionalidad, validación de cada elemento, límites propios del dominio y entradas multipart. |
 | [Texto](../src/common/transforms/recortar-texto.transform.ts) | `@RecortarTexto()` recorta los extremos. `@TextoObligatorio(150)` exige una cadena no vacía de hasta 150 caracteres. | Límites, mensajes específicos y diferencia entre ausencia y cadena vacía. |
 | [Lotes](../src/modules/activos/dto/datos-base-lote.dto.ts) y [licencias](../src/modules/licencias/dto/datos-comunes-licencia.dto.ts) | Extiende el DTO base para heredar los campos comunes y agrega los campos específicos. Dispositivos aporta `tipoDispositivo` y delega la creación del lote a `ActivosService.createLote`. | DTO anidado para unidades, permisos de la ruta y campos editables frente a campos de alta. |
@@ -24,6 +25,8 @@
 | [Notificaciones](../src/modules/notificaciones/notificaciones.service.ts) | `notificarUsuario(id, aviso)` o `notificarRol(rol, aviso, { idSede, excluirUsuarioId })`. El aviso contiene tipo, título, mensaje y datos. Ejecuta envíos independientes después de confirmar la operación. | Alcance por sede y rol, exclusiones y registro del destino cuando un envío falla. |
 
 La [corrección de fecha del FA-F-22](frontend-traslados-sedes.md#corregir-la-fecha-del-acta) pide también los vigilantes de origen y destino. La salida guarda los datos documentales que se usan en ambos ejemplares y el historial de activos registra el cambio.
+
+La [consulta de descuentos](../src/modules/solicitudes/solicitudes.service.ts) limita el listado, el conteo y el detalle a solicitudes resueltas dentro del alcance por sede del técnico. La cédula se toma de la asignación de origen.
 
 ## Verificación local
 

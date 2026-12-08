@@ -1270,6 +1270,16 @@ Cada fila trae `activo`, `usuarioSolicita`, `usuarioApruebaNivel1`, `usuarioApru
 
 ### Aprobación de primer nivel (`TECNICO_II`) — solo Solicitudes de devolución
 
+### `GET /solicitudes/descuentos` y `GET /solicitudes/descuentos/:id`
+
+El permiso `DESCUENTOS_VER_HISTORIAL` habilita la consulta para `TECNICO`. Ambas rutas solo devuelven solicitudes `DESCUENTO` aprobadas o rechazadas de las sedes de lectura del técnico, según la sede actual del activo.
+
+El listado acepta `pagina`, `limite` y `cedula`. La cédula compara el documento completo del colaborador de la asignación de origen y conserva los ceros iniciales. Sin ese filtro se incluyen las solicitudes manuales, con `asignacionOrigen: null`. La respuesta paginada incluye `items`, `total`, `pagina`, `limite` y `totalPaginas`. Ordena por `fechaRespuesta` descendente, con el ID como desempate.
+
+Cada fila contiene `id`, `estadoSolicitud`, `fechaSolicitud`, `fechaRespuesta`, `motivo`, `activo.numeroActivo`, `activo.sede` (nombre o relación nula) y `asignacionOrigen.empleado` (nombre e identificación cuando existe). El detalle agrega `usuarioSolicita`, `usuarioApruebaNivel1`, `usuarioAprueba`, `fechaAprobacionNivel1`, `observacionesNivel1` y `observacionesRespuesta`. Si existe asignación de origen, agrega `fechaDevolucion`, `estadoDevolucion`, `clasificacionObservacion` y `observacionesDevolucion` dentro de `asignacionOrigen`.
+
+Un permiso ausente devuelve `403`. Un descuento fuera del alcance o un ID que no corresponde a un descuento resuelto devuelve `404` en el detalle.
+
 ### `GET /solicitudes/pendientes-nivel1` — solo `TECNICO_II` (el Administrador de Activos ya no ve ni actúa en esta cola; recibe la solicitud cuando se aprueba)
 
 Cola de Solicitudes generadas por una devolución (`idAsignacionOrigen != null`) que siguen

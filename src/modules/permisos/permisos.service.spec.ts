@@ -116,11 +116,14 @@ describe('PermisosService (siembra inicial)', () => {
     return { svc: new PermisosService(db as never), db, createMany };
   };
 
-  it('siembra aunque la tabla solo tenga la fila ACTIVOS_EDITAR que deja la migración', async () => {
+  it('siembra aunque la tabla solo tenga capacidades introducidas por migraciones', async () => {
     const { svc, db, createMany } = montar(0);
     await svc.onModuleInit();
-    expect(db.rolPermiso.count).toHaveBeenCalledWith({ where: { capacidad: { notIn: ['ACTIVOS_EDITAR', 'TRASLADOS_CREAR', 'TRASLADOS_VERIFICAR', 'TRASLADOS_CANCELAR'] } } });
-    expect(createMany).toHaveBeenCalled();
+    expect(db.rolPermiso.count).toHaveBeenCalledWith({ where: { capacidad: { notIn: expect.arrayContaining(['ACTIVOS_EDITAR', 'DESCUENTOS_VER_HISTORIAL']) } } });
+    expect(createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([{ idRol: 1, capacidad: 'DESCUENTOS_VER_HISTORIAL' }]),
+      skipDuplicates: true,
+    });
   });
 
   it('no siembra si ya hay permisos configurados', async () => {
@@ -128,4 +131,21 @@ describe('PermisosService (siembra inicial)', () => {
     await svc.onModuleInit();
     expect(createMany).not.toHaveBeenCalled();
   });
+});
+
+it('el técnico hereda el historial de descuentos salvo denegación individual', async () => {
+  const svc = new PermisosService({
+    rolPermiso: {
+      count: jest.fn().mockResolvedValue(1),
+      findMany: jest.fn().mockResolvedValue([
+        { capacidad: 'DESCUENTOS_VER_HISTORIAL', rol: { nombre: 'TECNICO' } },
+        { capacidad: 'DESCUENTOS_VER_HISTORIAL', rol: { nombre: 'TECNICO_II' } },
+      ]),
+    },
+    usuarioPermisoDenegado: { findMany: jest.fn().mockResolvedValue([{ idUsuario: 5, capacidad: 'DESCUENTOS_VER_HISTORIAL' }]) },
+  } as never);
+  await svc.onModuleInit();
+  expect(svc.tiene('TECNICO', 'DESCUENTOS_VER_HISTORIAL', 6)).toBe(true);
+  expect(svc.tiene('TECNICO', 'DESCUENTOS_VER_HISTORIAL', 5)).toBe(false);
+  expect(svc.tiene('TECNICO_II', 'DESCUENTOS_VER_HISTORIAL', 6)).toBe(false);
 });

@@ -5,6 +5,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Permiso } from '../../common/decorators/permiso.decorator';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
+import { ListarDescuentosQueryDto } from './dto/listar-descuentos.query.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 import { ReporteBajasSemanalService } from './reporte-bajas-semanal.service';
@@ -48,6 +49,20 @@ export class SolicitudesController {
   @Get('historial')
   findHistorial(@Query() filtros: ListarHistorialSolicitudesQueryDto) {
     return this.solicitudesService.findHistorial(filtros);
+  }
+
+  @Roles(RolNombre.TECNICO)
+  @Permiso('DESCUENTOS_VER_HISTORIAL')
+  @Get('descuentos')
+  listarDescuentos(@Query() filtros: ListarDescuentosQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.solicitudesService.listarDescuentos(filtros, user);
+  }
+
+  @Roles(RolNombre.TECNICO)
+  @Permiso('DESCUENTOS_VER_HISTORIAL')
+  @Get('descuentos/:id')
+  detalleDescuento(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.solicitudesService.detalleDescuento(id, user);
   }
 
   @Roles(RolNombre.ADMIN_ACTIVOS_TI)

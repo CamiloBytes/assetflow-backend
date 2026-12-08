@@ -103,6 +103,7 @@ async function bootstrap() {
   app.useGlobalFilters(new AllExceptionsFilter());
 
   const puerto = config.get<number>('PORT') ?? 3000;
+  const direccion = config.getOrThrow<string>('BACKEND_BIND_HOST');
   const nodeEnv = config.get<string>('NODE_ENV') ?? 'development';
   // En producción la superficie de la API no se publica sin credenciales: /api/docs y el JSON
   // OpenAPI enumeran todos los endpoints y el rol que exige cada uno. Para revisarlo en un
@@ -120,8 +121,8 @@ async function bootstrap() {
     SwaggerModule.setup('api/docs', app, document);
   }
 
-  await app.listen(puerto);
-  logger.log(`🚀 AQI AssesFlow corriendo en http://localhost:${puerto}/api/v1`);
+  await app.listen(puerto, direccion);
+  logger.log(`AQI AssesFlow escucha en ${direccion}, puerto ${puerto}`);
   if (swaggerHabilitado) {
     logger.log(`📖 Swagger UI disponible en http://localhost:${puerto}/api/docs`);
   }

@@ -18,6 +18,20 @@ const rechaza = (extra: Record<string, unknown>) => {
 };
 
 describe('env.validation', () => {
+  describe('BACKEND_BIND_HOST', () => {
+    it('escucha solo en loopback por defecto', () => {
+      expect(acepta({}).BACKEND_BIND_HOST).toBe('127.0.0.1');
+    });
+
+    it('acepta la dirección de red interna que usa la imagen Docker', () => {
+      expect(acepta({ BACKEND_BIND_HOST: '0.0.0.0' }).BACKEND_BIND_HOST).toBe('0.0.0.0');
+    });
+
+    it.each(['', 'localhost:4000', 'http://127.0.0.1'])('rechaza una dirección inválida %s', valor => {
+      rechaza({ BACKEND_BIND_HOST: valor });
+    });
+  });
+
   describe('TRUST_PROXY', () => {
     it('es opcional', () => {
       expect(acepta({})).toBeDefined();

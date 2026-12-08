@@ -3,6 +3,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RolNombre } from '../../common/enums/rol.enum';
 import { CATALOGO_PERMISOS, CLAVES_PERMISOS, rolPuedeRecibir } from './permisos.catalog';
 
+const CAPACIDADES_INTRODUCIDAS_POR_MIGRACIONES = [
+  'ACTIVOS_EDITAR',
+  'TRASLADOS_CREAR',
+  'TRASLADOS_VERIFICAR',
+  'TRASLADOS_CANCELAR',
+  'DESCUENTOS_VER_HISTORIAL',
+];
+
 @Injectable()
 export class PermisosService implements OnModuleInit {
   private readonly logger = new Logger(PermisosService.name);
@@ -19,11 +27,13 @@ export class PermisosService implements OnModuleInit {
 
   /**
    * Siembra solo con la tabla vacía: un rol que el admin deja sin permisos no se repuebla.
-   * Las migraciones que insertan una capacidad nueva (ACTIVOS_EDITAR) dejan esa fila en una BD recién
+   * Las migraciones que insertan capacidades dejan esas filas en una BD recién
    * creada; no cuenta como "ya configurada", o los roles quedarían sin ningún permiso por defecto.
    */
   private async sembrarSiVacia() {
-    const configuradas = await this.prisma.rolPermiso.count({ where: { capacidad: { notIn: ['ACTIVOS_EDITAR', 'TRASLADOS_CREAR', 'TRASLADOS_VERIFICAR', 'TRASLADOS_CANCELAR'] } } });
+    const configuradas = await this.prisma.rolPermiso.count({
+      where: { capacidad: { notIn: CAPACIDADES_INTRODUCIDAS_POR_MIGRACIONES } },
+    });
     if (configuradas > 0) return;
     const roles = await this.prisma.rol.findMany();
     const idPorNombre = new Map(roles.map((r) => [r.nombre as string, r.id]));

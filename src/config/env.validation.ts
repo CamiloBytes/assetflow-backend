@@ -2,6 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
   IsIn,
+  IsIP,
   IsNumber,
   IsOptional,
   IsString,
@@ -24,6 +25,9 @@ class EnvironmentVariables {
 
   @IsNumber()
   PORT: number;
+
+  @IsIP()
+  BACKEND_BIND_HOST: string = '127.0.0.1';
 
   @IsString()
   DATABASE_URL: string;

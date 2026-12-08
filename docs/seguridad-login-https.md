@@ -22,6 +22,8 @@ Navegador → HTTPS :443 Nginx → frontend 127.0.0.1:3000
 
 TLS 1.2/1.3 termina en Nginx. El tramo HTTP interno queda limitado a loopback del mismo host. Si el proxy está en otra máquina, este ejemplo no aplica: ese tramo también debe protegerse mediante TLS y configurar las IPs reales de confianza.
 
+Al ejecutar Nest directamente, `BACKEND_BIND_HOST` usa `127.0.0.1` por defecto. La imagen Docker fija `0.0.0.0` dentro del contenedor y Docker Compose publica el puerto del backend únicamente en `127.0.0.1` del host.
+
 Configurar el entorno de despliegue (no se modificó `.env` ni ninguna conexión de BD):
 
 ```env

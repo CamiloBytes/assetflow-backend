@@ -8,6 +8,7 @@ import { RolNombre } from '../../common/enums/rol.enum';
 import { SedesAccesoService, esSoloLectura, exigirSedeEditable, filtroSedesActivo } from '../permisos/sedes-acceso.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { CreateSolicitudDto } from './dto/create-solicitud.dto';
+import { ListarDescuentosQueryDto } from './dto/listar-descuentos.query.dto';
 import { ListarHistorialSolicitudesQueryDto } from './dto/listar-historial-solicitudes.query.dto';
 import { ResolverSolicitudDto } from './dto/resolver-solicitud.dto';
 import { cerrarPendienteDeReplaqueteo } from '../asignaciones/devolucion/replaqueteo-devolucion';
@@ -20,6 +21,17 @@ const CORREO_ADMIN_ACTIVOS_TI = 'admin.activos.ti@tuempresa.com'; // TODO: mover
 // "Administrador de Activos" para efectos de aprobación final: ambos roles pueden resolver de
 // forma definitiva (ver @Roles(...) en solicitudes.controller.ts).
 const ROLES_ADMIN_ACTIVO = [RolNombre.ADMIN_ACTIVOS_TI, RolNombre.ADMIN_SISTEMA] as const;
+const ESTADOS_RESUELTOS = [EstadoSolicitud.APROBADA, EstadoSolicitud.RECHAZADA];
+const EMPLEADO_DESCUENTO = { select: { nombre: true, identificacion: true } } as const;
+const DESCUENTO_LISTADO = {
+  id: true,
+  motivo: true,
+  estadoSolicitud: true,
+  fechaSolicitud: true,
+  fechaRespuesta: true,
+  activo: { select: { numeroActivo: true, sede: { select: { nombre: true } } } },
+  asignacionOrigen: { select: { empleado: EMPLEADO_DESCUENTO } },
+} satisfies Prisma.SolicitudSelect;
 
 /** Solo TECNICO (nivel 1) exige el visto bueno de TECNICO_II antes de llegar al Administrador de
  * Activos. Cualquier otro rol autorizado a registrar una devolución (TECNICO_II, ADMIN_ACTIVOS_TI)
@@ -665,12 +677,65 @@ export class SolicitudesService {
     return acceso ? { ...pagina, items: pagina.items.map((i) => ({ ...i, soloLectura: esSoloLectura(acceso, i.activo.idSede) })) } : pagina;
   }
 
+  private async filtroDescuentosResueltos(user: { id: number; rol: string }): Promise<Prisma.SolicitudWhereInput> {
+    const acceso = await this.sedesAcceso.accesoDe(user.id, user.rol);
+    const activo = filtroSedesActivo(acceso);
+    return {
+      tipoSolicitud: TipoSolicitud.DESCUENTO,
+      estadoSolicitud: { in: ESTADOS_RESUELTOS },
+      ...(activo ? { activo } : {}),
+    };
+  }
+
+  async listarDescuentos(filtros: ListarDescuentosQueryDto, user: { id: number; rol: string }) {
+    const where: Prisma.SolicitudWhereInput = {
+      ...await this.filtroDescuentosResueltos(user),
+      ...(filtros.cedula ? { asignacionOrigen: { empleado: { identificacion: filtros.cedula } } } : {}),
+    };
+    return paginarConsulta(
+      filtros,
+      () => this.prisma.solicitud.count({ where }),
+      (rango) => this.prisma.solicitud.findMany({
+        where,
+        select: DESCUENTO_LISTADO,
+        orderBy: [{ fechaRespuesta: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
+        ...rango,
+      }),
+    );
+  }
+
+  async detalleDescuento(id: number, user: { id: number; rol: string }) {
+    const descuento = await this.prisma.solicitud.findFirst({
+      where: { ...await this.filtroDescuentosResueltos(user), id },
+      select: {
+        ...DESCUENTO_LISTADO,
+        usuarioSolicita: { select: { nombre: true } },
+        usuarioApruebaNivel1: { select: { nombre: true } },
+        usuarioAprueba: { select: { nombre: true } },
+        fechaAprobacionNivel1: true,
+        observacionesNivel1: true,
+        observacionesRespuesta: true,
+        asignacionOrigen: {
+          select: {
+            empleado: EMPLEADO_DESCUENTO,
+            fechaDevolucion: true,
+            estadoDevolucion: true,
+            clasificacionObservacion: true,
+            observacionesDevolucion: true,
+          },
+        },
+      },
+    });
+    if (!descuento) throw new NotFoundException('Descuento no encontrado');
+    return descuento;
+  }
+
   /** Solicitudes ya resueltas (aprobadas o rechazadas, en cualquier nivel), la más reciente primero. */
   findHistorial(filtros: ListarHistorialSolicitudesQueryDto) {
     const { estado, tipo, desde, hasta, q } = filtros;
     const fin = hasta ? new Date(hasta.getTime() + 24 * 60 * 60 * 1000 - 1) : undefined;
     const where: Prisma.SolicitudWhereInput = {
-      estadoSolicitud: estado ?? { in: [EstadoSolicitud.APROBADA, EstadoSolicitud.RECHAZADA] },
+      estadoSolicitud: estado ?? { in: ESTADOS_RESUELTOS },
       ...(tipo ? { tipoSolicitud: tipo } : {}),
       ...(desde || fin ? { fechaRespuesta: { ...(desde ? { gte: desde } : {}), ...(fin ? { lte: fin } : {}) } } : {}),
       ...(q

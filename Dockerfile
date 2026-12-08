@@ -56,6 +56,8 @@ RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
 USER aqi
 
+# Nginx y el mapeo de puertos de Docker llegan por la interfaz de red interna del contenedor.
+ENV BACKEND_BIND_HOST=0.0.0.0
 EXPOSE 4000
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
